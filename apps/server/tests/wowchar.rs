@@ -101,11 +101,8 @@ async fn popup_is_gated_and_guild_is_opt_in(pool: PgPool) {
     let v: Value =
         serde_json::from_str(&api(&app, "GET", &url, Some(&t), None).await.text).unwrap();
     assert_eq!(v["guild"]["name"], "Horde Elite", "{v}");
-    assert_eq!(
-        v["guild"]["armory"],
-        "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/area-52/horde-elite",
-        "{v}"
-    );
+    // Name-only cached summary: no official guild realm, so the name stays unlinked.
+    assert!(v["guild"]["armory"].is_null(), "{v}");
     let p: Value = serde_json::from_str(
         &api(&app, "GET", "/api/v1/users/popper/profile", Some(&t), None)
             .await
@@ -119,11 +116,7 @@ async fn popup_is_gated_and_guild_is_opt_in(pool: PgPool) {
         .find(|c| c["name"] == "Thrall")
         .unwrap();
     assert_eq!(card["guild"], "Horde Elite", "{p}");
-    assert_eq!(
-        card["guild_armory"],
-        "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/area-52/horde-elite",
-        "{p}"
-    );
+    assert!(card["guild_armory"].is_null(), "{p}");
 
     // unverified and unknown characters are not served
     assert_eq!(

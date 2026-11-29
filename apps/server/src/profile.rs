@@ -514,7 +514,13 @@ async fn profile(
         crate::wowchar::warm_guilds(
             &st,
             c.iter()
-                .filter(|x| x["show_guild"] == true && x["guild"].is_null() && x["hidden"] == false)
+                .filter(|x| x["show_guild"] == true && x["hidden"] == false)
+                .filter(|x| {
+                    x["guild"].is_null()
+                        || (x["game_id"] == "wow"
+                            && x["guild"].is_string()
+                            && x["guild_armory"].is_null())
+                })
                 .filter_map(|x| x["id"].as_str().and_then(|i| i.parse().ok()))
                 .collect(),
         );
