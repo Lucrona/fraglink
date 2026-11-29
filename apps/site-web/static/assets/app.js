@@ -683,8 +683,8 @@ const syncWowCardFromDetails = (c, d) => {
   if (d.faction) c.faction = String(d.faction).toUpperCase();
   if (d.guild && d.guild.name && c.show_guild) {
     c.guild = d.guild.name;
-    const href = wowGuildArmory(c, d);
-    if (href) c.guild_armory = href;
+    const href = wowGuildArmory(null, d) || "";
+    c.guild_armory = href || null;
   }
   const id = String(c.id || "");
   if (!id || typeof document === "undefined" || !document.querySelectorAll) return;

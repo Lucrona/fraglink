@@ -264,7 +264,7 @@ async fn detail(
         // first open: fetch now (others opening it at the same time wait on the same lock)
         let _ = refresh(&st, id).await;
         cached = load(&st, id).await?;
-    } else if !fresh(&cached) {
+    } else if !fresh(&cached) || needs_official_guild_armory(&game, show_guild, &cached) {
         let st2 = st.clone();
         tokio::spawn(async move {
             let _ = refresh(&st2, id).await;
@@ -294,8 +294,42 @@ async fn detail(
     Ok(Json(data))
 }
 
-/// Attach a guild Armory URL to a stored summary that only has the name, using
-/// the official URL when present, otherwise the character's realm as a fallback.
+/// True when a cached Retail summary has a guild name but no official guild
+/// realm yet, so a normal details refresh should fill it in. Forever needs no
+/// realm. Hours and sessions are not involved; `refresh` only writes the
+/// summary and Blizzard card metadata (`apply_blizzard_profile`).
+fn needs_official_guild_armory(
+    game: &str,
+    show_guild: bool,
+    cached: &Option<(String, Value, DateTime<Utc>)>,
+) -> bool {
+    if !show_guild || game != "wow" {
+        return false;
+    }
+    let Some((status, data, _)) = cached.as_ref() else {
+        return false;
+    };
+    if status != "ok" {
+        return false;
+    }
+    let Some(guild) = data.get("guild") else {
+        return false;
+    };
+    if !guild
+        .get("name")
+        .and_then(|n| n.as_str())
+        .is_some_and(|s| !s.is_empty())
+    {
+        return false;
+    }
+    crate::wow::guild_armory_url(game, data["region"].as_str().unwrap_or(""), guild, None).is_none()
+        && !data["guild"]["armory"]
+            .as_str()
+            .is_some_and(crate::wow::guild_armory_url_ok)
+}
+
+/// Attach an official guild Armory URL when the stored summary already has the
+/// guild's own realm (or href). Name-only caches stay unlinked until refresh.
 async fn fill_guild_armory(st: &AppState, id: Uuid, game: &str, data: &mut Value) {
     if data
         .get("guild")
@@ -311,25 +345,19 @@ async fn fill_guild_armory(st: &AppState, id: Uuid, game: &str, data: &mut Value
     {
         return;
     }
-    let row: Option<(String, String)> =
-        sqlx::query_as("SELECT region, realm_slug FROM wow_characters WHERE id = $1")
-            .bind(id)
-            .fetch_optional(&st.db)
-            .await
-            .ok()
-            .flatten();
-    let (db_region, db_realm) = row.unwrap_or_default();
+    let row: Option<String> = sqlx::query_scalar("SELECT region FROM wow_characters WHERE id = $1")
+        .bind(id)
+        .fetch_optional(&st.db)
+        .await
+        .ok()
+        .flatten();
+    let db_region = row.unwrap_or_default();
     let region = data["region"]
         .as_str()
         .filter(|s| !s.is_empty())
         .unwrap_or(&db_region)
         .to_string();
-    let realm = data["realm_slug"]
-        .as_str()
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&db_realm)
-        .to_string();
-    if let Some(url) = crate::wow::guild_armory_url(game, &region, &data["guild"], Some(&realm)) {
+    if let Some(url) = crate::wow::guild_armory_url(game, &region, &data["guild"], None) {
         data["guild"]["armory"] = json!(url);
     }
 }
@@ -434,14 +462,18 @@ async fn set_guild(
     Ok(Json(json!({ "ok": true, "show_guild": r.show_guild })))
 }
 
-/// Profile cards: kick off a fetch for shown-guild characters with no summary yet.
+/// Profile cards: fetch a summary for shown-guild characters that have none
+/// yet, or a Retail guild name but no official guild-realm URL. Uses the
+/// normal `refresh` path (Blizzard profile + summary only; no hours or sessions).
 pub fn warm_guilds(st: &AppState, ids: Vec<Uuid>) {
     if ids.is_empty() {
         return;
     }
     let st = st.clone();
     tokio::spawn(async move {
-        for id in ids.into_iter().take(10) {
+        // Enough to cover a full Retail roster without a long stampede; `refresh`
+        // is serial and backs off on 429s.
+        for id in ids.into_iter().take(30) {
             let _ = refresh(&st, id).await;
         }
     });
@@ -1281,9 +1313,7 @@ pub fn summarise(p: &Parts) -> Value {
         .map(|g| json!({ "name": g, "rank": p.rank }))
         .unwrap_or(Value::Null);
     if !guild.is_null() {
-        if let Some(url) =
-            crate::wow::guild_armory_url("wow", p.region, &r["guild"], r["realm"]["slug"].as_str())
-        {
+        if let Some(url) = crate::wow::guild_armory_url("wow", p.region, &r["guild"], None) {
             guild["armory"] = json!(url);
         }
     }
@@ -1370,10 +1400,8 @@ mod tests {
         assert!(v["collections"]["pets"].is_null());
         assert!(v["mplus"]["rating"].is_null());
         assert_eq!(v["guild"]["rank"], 2);
-        assert_eq!(
-            v["guild"]["armory"],
-            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim"
-        );
+        // Name-only guild on the fixture: no official realm, so no link.
+        assert!(v["guild"]["armory"].is_null(), "{v:?}");
         assert_eq!(v["pvp"]["honorable_kills"], 13007);
         assert!(v.get("played_s").is_none());
     }

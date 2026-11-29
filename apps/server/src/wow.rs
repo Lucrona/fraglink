@@ -531,13 +531,15 @@ fn slugs_from_guild_href(href: &str, region: &str) -> Option<(Option<String>, St
 /// Forever (no realm in the path; verified for Dad Guild US):
 /// `https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/guild/{guild-slug}`.
 ///
-/// `fallback_realm_slug` is used only when the guild object has no realm of its
-/// own (cached name-only summaries).
+/// Retail links are only built when the guild's own realm is known (from the
+/// Blizzard guild object or its `key.href`). The character's realm is not
+/// used as a stand-in: connected-realm fallbacks open a 500 Armory page.
+/// `_fallback_realm_slug` is kept so existing call sites compile; it is ignored.
 pub fn guild_armory_url(
     game_id: &str,
     region: &str,
     guild: &serde_json::Value,
-    fallback_realm_slug: Option<&str>,
+    _fallback_realm_slug: Option<&str>,
 ) -> Option<String> {
     let name = guild["name"].as_str().filter(|s| !s.is_empty())?;
     let region = armory_region(region)?;
@@ -567,13 +569,7 @@ pub fn guild_armory_url(
                     .filter(|s| !s.is_empty())
                     .map(str::to_string)
             })
-            .or_else(|| href_slugs.and_then(|(r, _)| r))
-            .or_else(|| {
-                fallback_realm_slug
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(str::to_string)
-            })?;
+            .or_else(|| href_slugs.and_then(|(r, _)| r))?;
         let realm = armory_seg(&realm)?;
         format!(
             "https://worldofwarcraft.blizzard.com/en-us/worldsoul/{region}/armory/guild/{realm}/{gslug}"
@@ -584,11 +580,13 @@ pub fn guild_armory_url(
     guild_armory_url_ok(&url).then_some(url)
 }
 
-/// Prefer a stored official URL; otherwise build one from the guild name.
+/// Prefer a stored official URL. Retail name-only rows stay unlinked until a
+/// details refresh stores the guild's own realm. Forever can still be built
+/// from the guild name (no realm in the path).
 pub fn resolve_guild_armory(
     game_id: &str,
     region: &str,
-    fallback_realm_slug: Option<&str>,
+    _fallback_realm_slug: Option<&str>,
     stored: Option<&str>,
     guild_name: Option<&str>,
 ) -> Option<String> {
@@ -596,12 +594,10 @@ pub fn resolve_guild_armory(
         return Some(u.to_string());
     }
     let name = guild_name.filter(|s| !s.is_empty())?;
-    guild_armory_url(
-        game_id,
-        region,
-        &serde_json::json!({ "name": name }),
-        fallback_realm_slug,
-    )
+    if game_id != "wow_forever" {
+        return None;
+    }
+    guild_armory_url(game_id, region, &serde_json::json!({ "name": name }), None)
 }
 
 /// Why one entry was refused (flag kind, message).
@@ -2938,10 +2934,25 @@ mod tests {
         use serde_json::json;
         // Live OCE/US Retail page, fetched 30 Nov 2026:
         // https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim
+        // Official realm on the guild object (character realm must not be used).
         assert_eq!(
-            guild_armory_url("wow", "us", &json!({ "name": "Seraphim" }), Some("frostmourne")).as_deref(),
+            guild_armory_url(
+                "wow",
+                "us",
+                &json!({ "name": "Seraphim", "realm": { "slug": "frostmourne" } }),
+                Some("barthilas")
+            )
+            .as_deref(),
             Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim")
         );
+        // Name-only cache + character realm: leave unlinked.
+        assert!(guild_armory_url(
+            "wow",
+            "us",
+            &json!({ "name": "Seraphim" }),
+            Some("frostmourne")
+        )
+        .is_none());
         // Connected realm: character on Dath'Remar, guild realm is Khaz'goroth.
         let crz = json!({
             "name": "From the Ashes",
@@ -2975,15 +2986,24 @@ mod tests {
         assert!(!guild_armory_url_ok(
             "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/../x"
         ));
+        assert!(
+            resolve_guild_armory("wow", "us", Some("area-52"), None, Some("Horde Elite"),)
+                .is_none()
+        );
         assert_eq!(
             resolve_guild_armory(
                 "wow",
                 "us",
-                Some("area-52"),
-                None,
-                Some("Horde Elite"),
-            ).as_deref(),
-            Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/area-52/horde-elite")
+                Some("dathremar"),
+                Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/khazgoroth/from-the-ashes"),
+                Some("From the Ashes"),
+            )
+            .as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/khazgoroth/from-the-ashes")
+        );
+        assert_eq!(
+            resolve_guild_armory("wow_forever", "us", None, None, Some("Dad Guild")).as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/guild/dad-guild")
         );
     }
 
