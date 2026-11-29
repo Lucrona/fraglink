@@ -140,6 +140,9 @@ fn looks_junk(name: &str) -> bool {
         || contains_phrase(name, "workshop tools")
         || contains_phrase(name, "mod tools")
         || contains_phrase(name, "modding tools")
+        || contains_phrase(name, "creation kit")
+        || contains_phrase(name, "level editor")
+        || contains_phrase(name, "map editor")
         || contains_phrase(name, "developer tools")
         || contains_phrase(name, "companion app")
         || contains_phrase(name, "character creator")
@@ -417,6 +420,26 @@ mod tests {
             auto_hide(&sig("How 2 Escape - Companion App")),
             Some(HideReason::JunkName)
         );
+        assert_eq!(
+            auto_hide(&sig("Skyrim Special Edition: Creation Kit")),
+            Some(HideReason::JunkName)
+        );
+        assert_eq!(
+            auto_hide(&sig("Halo Level Editor")),
+            Some(HideReason::JunkName)
+        );
+        assert_eq!(
+            auto_hide(&sig(" Warcraft III World Map Editor ")),
+            Some(HideReason::JunkName)
+        );
+        // Real games, including ones with kit/mod/level in the name, stay listed.
+        assert_eq!(
+            auto_hide(&sig("The Elder Scrolls V: Skyrim Special Edition")),
+            None
+        );
+        assert_eq!(auto_hide(&sig("Garry's Mod")), None);
+        assert_eq!(auto_hide(&sig("Next Level")), None);
+        assert_eq!(auto_hide(&sig("Kitaria Fables")), None);
         assert_eq!(auto_hide(&sig("test")), Some(HideReason::BogusName));
         assert_eq!(auto_hide(&sig("Counter-Strike 2")), None);
     }
