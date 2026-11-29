@@ -499,8 +499,13 @@ const BRAND = { steam: ["Steam", "#66c0f4", "M11.979 0C5.678 0 .511 4.86.022 11.
 const pages = {};
 
 /* ---------- /changelog: All / App / Website tabs, 8 entries a page ---------- */
-/* Entries staff publish in Admin > Changelog come from the API and slot in by date. */
-const clDate = s => { const t = Date.parse(s); return isNaN(t) ? 0 : t; };
+/* Published entries from the API replace the shipped HTML. The static file is
+   only the no-JS / API-down fallback, so it has to carry the same history. */
+const clDate = s => {
+  const m = String(s).match(/(\d{1,2}\s+\w+\s+\d{4})/);
+  const t = Date.parse(m ? m[1] : s);
+  return isNaN(t) ? 0 : t;
+};
 function clSection(e) {
   const list = (h, items, html) => items && items.length ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
   const sec = document.createElement("section");
@@ -515,14 +520,16 @@ pages.changelog = async () => {
     const r = await fetch(API + "/changelog");
     const d = r.ok ? await r.json() : { entries: [] };
     if (d.entries && d.entries.length) {
-      const fresh = d.entries.map(e => ({ el: clSection(e), t: Date.parse(e.date + "T00:00:00"), db: 1 }));
-      const old = $$(".changelog section[data-k]").map(el => ({ el, t: clDate(el.querySelector("h2").lastChild.textContent.trim()), db: 0 }));
-      [...fresh, ...old].sort((a, b) => b.t - a.t || b.db - a.db).forEach(x => pager.before(x.el));
+      // Don't keep the fallback sections: concatenating them hid mid-November
+      // history behind stale 24 Nov / 4 Nov rows and duplicated 29–30 Nov.
+      $$(".changelog section[data-k]").forEach(el => el.remove());
+      d.entries.forEach(e => pager.before(clSection(e)));
     }
   } catch (e) { /* the shipped entries still show */ }
-  const PER = 8, secs = $$(".changelog section[data-k]"), tabs = $$(".cl-tabs button");
+  const PER = 8, tabs = $$(".cl-tabs button");
   let f = "All", p = 1;
   const render = () => {
+    const secs = $$(".changelog section[data-k]");
     const shown = secs.filter(s => { s.hidden = true; return f === "All" || s.dataset.k === f; });
     const n = Math.ceil(shown.length / PER); if (p > n) p = n || 1;
     shown.slice((p - 1) * PER, p * PER).forEach(s => { s.hidden = false; });
