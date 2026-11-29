@@ -110,7 +110,7 @@ async fn submit(
     let exe_or_link = (!exe_or_link.is_empty()).then_some(exe_or_link);
     let note = (!note.is_empty()).then_some(note);
 
-    let listed = game_history::public_catalogue(&st).await?;
+    let listed = game_history::all_catalogue(&st).await?;
     if let Some((id, listed_name)) = already_listed(&listed, &norm) {
         return Ok(Json(json!({
             "already_listed": true,
@@ -391,7 +391,7 @@ async fn admin_approve(
             .fetch_one(&mut *tx)
             .await?;
         if !in_db {
-            let listed = game_history::public_catalogue(&st).await?;
+            let listed = game_history::all_catalogue(&st).await?;
             if !listed.iter().any(|g| g.id == game_id_in) {
                 return Err(AppError::bad_request(
                     "game_id",

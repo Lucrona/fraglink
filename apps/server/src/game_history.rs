@@ -262,6 +262,9 @@ pub fn ov_aliases(o: Option<&GameOverride>) -> Value {
 pub fn ov_hints(o: Option<&GameOverride>) -> Value {
     json!(o.map(|x| x.path_hints.clone()).unwrap_or_default())
 }
+pub fn ov_listing(o: Option<&GameOverride>) -> Value {
+    json!(o.map(|x| x.listing().as_str()).unwrap_or("auto"))
+}
 
 /// Pick the action and one-line summary for a staff game-edit (overrides).
 pub fn edit_kind(diff: &Value, name: &str) -> (&'static str, String, bool) {
@@ -292,6 +295,7 @@ pub fn edit_kind(diff: &Value, name: &str) -> (&'static str, String, bool) {
         "steam_appid",
         "icon_pref",
         "art_pref",
+        "catalogue_listing",
         "lifecycle",
         "art",
     ] {
@@ -306,6 +310,7 @@ pub fn edit_kind(diff: &Value, name: &str) -> (&'static str, String, bool) {
                     "steam_appid" => "Steam app id",
                     "icon_pref" => "icon source",
                     "art_pref" => "art source",
+                    "catalogue_listing" => "Games page listing",
                     "lifecycle" => "status",
                     "art" => "art",
                     _ => k,
@@ -730,9 +735,10 @@ pub struct CatalogueEntry {
 }
 
 /// Every supported/detected game: id, name, and a Steam app id when we know one.
-/// No hours or player data. Hidden and unlisted entries are left out.
-/// Alphabetical by name, then id.
-pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
+/// No hours or player data. Presence-hidden and unlisted entries are left out.
+/// Adult and junk titles stay in this list so game pages, slugs and art still
+/// work; the public Games page uses [`public_catalogue`]. Alphabetical by name, then id.
+pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     use std::collections::{BTreeMap, HashMap};
     let mut map: BTreeMap<String, String> = BTreeMap::new();
     let mut appids: HashMap<String, u32> = HashMap::new();
@@ -851,6 +857,28 @@ pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     // Public catalogue steam ids plus every games-table steam_appid (including hidden rows).
     crate::home::remember_art_appids(st, appids.values().copied());
     Ok(out)
+}
+
+/// Public `/games` list and search: [`all_catalogue`] with adult/junk titles
+/// removed, unless staff set a force-show override. Hours and profiles are
+/// unchanged. Presence-hidden rows are already omitted by [`all_catalogue`].
+pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
+    let all = all_catalogue(st).await?;
+    filter_public(st, all).await
+}
+
+async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec<CatalogueEntry>> {
+    let store = crate::catalogue_filter::load_store_signals(st).await?;
+    let ov = crate::game_overrides::current(st).await?;
+    Ok(all
+        .into_iter()
+        .filter(|g| {
+            let listing = ov.get(&g.id).map(|o| o.listing()).unwrap_or_default();
+            let empty = crate::catalogue_filter::StoreSignals::default();
+            let facts = store.get(&g.id).unwrap_or(&empty);
+            crate::catalogue_filter::show_on_games_page(&facts.signals(&g.name), listing)
+        })
+        .collect())
 }
 
 #[cfg(test)]

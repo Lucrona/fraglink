@@ -243,7 +243,7 @@ async fn ensure_slugs(st: &AppState) -> ApiResult<SlugIndex> {
             return Ok(cur);
         }
     }
-    let _ = crate::game_history::public_catalogue(st).await?;
+    let _ = crate::game_history::all_catalogue(st).await?;
     Ok(slugs_of(st))
 }
 
@@ -623,7 +623,7 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
         Ok(p) => p,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let name = match crate::game_history::public_catalogue(&st).await {
+    let name = match crate::game_history::all_catalogue(&st).await {
         Ok(c) => c
             .into_iter()
             .find(|g| g.id == game_id)
@@ -701,7 +701,7 @@ fn missing_game_page(st: &AppState, not_found: bool) -> Response {
 }
 
 async fn page_payload(st: &AppState, index: &SlugIndex, game_id: &str) -> ApiResult<Value> {
-    let cat = crate::game_history::public_catalogue(st).await?;
+    let cat = crate::game_history::all_catalogue(st).await?;
     let Some(game) = cat.into_iter().find(|g| g.id == game_id) else {
         return Err(AppError::not_found());
     };
@@ -1184,7 +1184,7 @@ fn maybe_refresh_feeds(st: &AppState) {
 }
 
 async fn refresh_stale(st: &AppState, n: usize) -> anyhow::Result<()> {
-    let cat = match crate::game_history::public_catalogue(st).await {
+    let cat = match crate::game_history::all_catalogue(st).await {
         Ok(c) => c,
         Err(_) => return Ok(()),
     };
@@ -1307,7 +1307,7 @@ async fn news_cache_ok(st: &AppState, game_id: &str) -> bool {
 }
 
 async fn sibling_ids(st: &AppState, appid: u32, except: &str) -> Vec<String> {
-    let cat = crate::game_history::public_catalogue(st)
+    let cat = crate::game_history::all_catalogue(st)
         .await
         .unwrap_or_default();
     cat.into_iter()
@@ -2140,7 +2140,7 @@ async fn admin_save_page(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
     // Catalogue or games table must know this id.
-    let cat = crate::game_history::public_catalogue(&st).await?;
+    let cat = crate::game_history::all_catalogue(&st).await?;
     let known = cat.iter().any(|g| g.id == id)
         || sqlx::query_scalar::<_, bool>("SELECT exists(SELECT 1 FROM games WHERE id = $1)")
             .bind(&id)

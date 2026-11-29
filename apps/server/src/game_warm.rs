@@ -131,7 +131,7 @@ struct Ranked {
 }
 
 async fn warm_order_ranked(st: &AppState) -> anyhow::Result<Vec<Ranked>> {
-    let cat = match crate::game_history::public_catalogue(st).await {
+    let cat = match crate::game_history::all_catalogue(st).await {
         Ok(c) => c,
         Err(_) => return Ok(Vec::new()),
     };
