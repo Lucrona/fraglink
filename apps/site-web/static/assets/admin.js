@@ -524,7 +524,10 @@ async function listGames(q) {
     <table><thead><tr><th></th>${th("name", "Name")}<th>Id</th><th>Source</th>${th("players", "Players", "num")}${th("hours", "Hours", "num")}${th("recent", "Last played", "num")}${th("updated", "Changed", "num")}</tr></thead><tbody>
     ${d.games.map(g => {
       const o = g.override || {};
+      const listing = o.catalogue_listing || "auto";
       const flags = (o.name ? `<span class="pill warn">renamed</span>` : "") + (o.hidden ? `<span class="pill bad">hidden</span>` : "") +
+        (listing === "hide" ? `<span class="pill bad">off Games page</span>` : "") +
+        (listing === "show" ? `<span class="pill">always on Games page</span>` : "") +
         (o.has_icon ? `<span class="pill">icon</span>` : "") + ((o.extra_exes || []).length ? `<span class="pill">+${o.extra_exes.length} exe</span>` : "") +
         (g.retired ? `<span class="pill bad">${g.retired.partial ? "exe retired" : "retired"}</span>` : "") +
         (g.status && g.status.lifecycle !== "live" ? `<span class="pill ${g.status.lifecycle === "ended" ? "bad" : "warn"}">${esc(LIFE[g.status.lifecycle] || g.status.lifecycle)}</span>` : "");
@@ -591,6 +594,13 @@ function detHtml(g) {
     ${rows.length ? `<table class="tbl"><thead><tr><th>Source</th><th>Rule</th><th>Last updated</th></tr></thead><tbody>${rows.join("")}</tbody></table>` : `<div class="dimt">No rules: only reported by the app as unlisted.</div>`}
     <div class="row"><button class="btn sm" type="button" id="steamchk">Check Steam link</button><a href="#detection" class="dimt">Detection fix-ups ›</a></div><div id="steamout"></div><div class="alert" id="steammsg" hidden></div></div>`;
 }
+function catalogueListingHint(g) {
+  const f = g.catalogue_filter || {};
+  const auto = f.would_hide
+    ? `Automatic would hide this one (${f.reason || "adult or junk"}).`
+    : "Automatic would keep this one on the list.";
+  return auto + " Hours and profiles stay as they are. The Hide from public tick is separate — that one shows as “Playing a game”.";
+}
 async function editGame(id) {
   const box = $("#gedit");
   const [g, page] = await Promise.all([
@@ -603,6 +613,10 @@ async function editGame(id) {
     <div><b>${esc(g.public_name || g.name || g.id)}</b> <span class="mono dimt">${esc(g.id)}</span><div class="dimt">Sources: ${srcChips(g)}${g.updated_at ? ` · last changed ${when(g.updated_at)}` : ""} · ${g.players} players · ${hrs(g.total_min)} (tracked ${hrs(g.tracked_min)} · imported ${hrs(g.imported_min)})</div></div>
     <label>Display name override<input type="text" name="name" maxlength="80" value="${esc(o.name || "")}" placeholder="${esc(g.name)}"><small>Leave empty to use the list name.</small></label>
     <label class="check"><input type="checkbox" name="hidden" ${o.hidden ? "checked" : ""}> Hide from public (shown as "Playing a game")</label>
+    <fieldset class="f" style="border:0;padding:0;margin:0;min-width:0"><legend style="font-weight:inherit">Games page</legend>
+      ${[["auto","Automatic — hide adult games, demos, tools and other junk on its own"],["hide","Hide from the Games page and search"],["show","Always show on the Games page"]].map(([v,l]) => `<label class="check"><input type="radio" name="listing" value="${v}" ${(o.catalogue_listing || "auto") === v ? "checked" : ""}> <span style="min-width:0;flex:1">${l}</span></label>`).join("")}
+      <small style="display:block;overflow-wrap:break-word">${catalogueListingHint(g)}</small>
+    </fieldset>
     <label>Extra exe names (one per line)<textarea class="in" name="exes" placeholder="GameClient-Win64.exe">${esc((o.extra_exes || []).join("\n"))}</textarea><small>Apps detect these as this game (picked up within a day or on restart).</small></label>
     <label>Other names / aliases (one per line)<textarea class="in" name="aliases" placeholder="WoW">${esc((o.aliases || []).join("\n"))}</textarea><small>Found by Admin search. For detection fixes use extra exe names, folder hints or Detection fix-ups.</small></label>
     <label>Folder hints (one per line)<textarea class="in" name="hints" placeholder="World of Warcraft/_retail_">${esc((o.path_hints || []).map(h => h.replace(/^\/|\/$/g, "")).join("\n"))}</textarea><small>This game's programs (${esc((g.exes || []).join(", ") || "none known")}) only count as this game inside a folder containing one of these. Use it when two games share an exe name. Empty = anywhere.</small></label>
@@ -657,7 +671,8 @@ async function editGame(id) {
   $("#gf").addEventListener("submit", async e => {
     e.preventDefault(); const f = e.target;
     try {
-      await api("/admin/games/" + encodeURIComponent(id), { method: "POST", body: { name: f.name.value.trim() || null, hidden: f.hidden.checked, extra_exes: f.exes.value.split(/\n|,/).map(s => s.trim()).filter(Boolean), aliases: f.aliases.value.split("\n").map(s => s.trim()).filter(Boolean), path_hints: f.hints.value.split("\n").map(s => s.trim()).filter(Boolean) } });
+      const listingEl = f.querySelector("input[name=listing]:checked");
+      await api("/admin/games/" + encodeURIComponent(id), { method: "POST", body: { name: f.name.value.trim() || null, hidden: f.hidden.checked, catalogue_listing: listingEl ? listingEl.value : "auto", extra_exes: f.exes.value.split(/\n|,/).map(s => s.trim()).filter(Boolean), aliases: f.aliases.value.split("\n").map(s => s.trim()).filter(Boolean), path_hints: f.hints.value.split("\n").map(s => s.trim()).filter(Boolean) } });
       await relist(id); const sm = $("#gmsg"); if (sm) msg(sm, "Saved.", true);
     } catch (x) { msg($("#gmsg"), x.message); }
   });

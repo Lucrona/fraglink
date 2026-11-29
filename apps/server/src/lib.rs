@@ -17,6 +17,7 @@ pub mod art;
 pub mod art_backfill;
 pub mod auth;
 pub mod avatars;
+pub mod catalogue_filter;
 pub mod config;
 pub mod connect;
 pub mod contact;

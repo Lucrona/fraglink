@@ -504,7 +504,7 @@ async fn art_appid_allowed(st: &AppState, appid: u32) -> bool {
             return g.contains(appid);
         }
     }
-    let _ = crate::game_history::public_catalogue(st).await;
+    let _ = crate::game_history::all_catalogue(st).await;
     st.art_appids
         .lock()
         .unwrap_or_else(|e| e.into_inner())
