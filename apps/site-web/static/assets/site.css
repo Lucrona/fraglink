@@ -891,6 +891,8 @@ table.newsadm td.t b{display:block}table.newsadm td.t small{color:var(--dim)}tab
 /* WoW character popup */
 .wc-click{cursor:pointer} .wc-click:hover,.wc-click:focus-visible{border-color:var(--line2);background:var(--row-alt);outline:none}
 .wc-g{color:#a7d08c}
+.wc-g a,.cp-gu a{color:inherit;text-decoration:none}
+.wc-g a:hover,.cp-gu a:hover,.wc-g a:focus-visible,.cp-gu a:focus-visible{text-decoration:underline}
 .bn-gsw{margin-right:6px}
 body.cp-lock{overflow:hidden}
 .cp-bg{position:fixed;inset:0;z-index:100;background:rgba(5,7,9,.72);display:flex;align-items:flex-start;justify-content:center;padding:40px 16px;overflow-y:auto}
