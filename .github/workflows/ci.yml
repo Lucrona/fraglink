@@ -57,7 +57,7 @@ jobs:
         run: cargo run --release -p fraglink-core --bin fraglink-sim -- --fast --export sim-export
 
   windows:
-    name: Windows - tests + unsigned installer
+    name: Windows - tests + installer
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v5
@@ -74,6 +74,10 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: cargo test (core + sync client incl. DPAPI, Windows)
         run: cargo test -p fraglink-core -p fraglink-sync
+      - name: cargo test (web installer stub)
+        run: cargo test -p fraglink-setup
+      - name: Build FraglinkSetup.exe (web installer stub)
+        run: cargo build --release -p fraglink-setup
       - name: npm ci
         working-directory: apps/desktop
         run: npm ci
@@ -83,20 +87,47 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --ci
-      - name: Write latest.json (updater manifest, served from https://playfraglink.com/updates/ and http://119.42.54.86/updates/)
+      - name: Sign installers when a cert is configured
         shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          WINDOWS_SIGNING_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGNING_TIMESTAMP_URL }}
+        run: |
+          $nsis = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
+          $stub = Get-ChildItem target/release/FraglinkSetup.exe, target/release/fraglink-setup.exe, apps/setup/../../target/release/FraglinkSetup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
+          if (-not $stub) {
+            $stub = Get-Item target/release/FraglinkSetup.exe
+          }
+          pwsh -File scripts/sign-windows.ps1 $nsis.FullName $stub.FullName
+      - name: Write latest.json and setup.json
+        shell: pwsh
+        env:
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
         run: |
           $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           $sig = Get-Content "$($exe.FullName).sig" -Raw
           $ver = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
+          $signed = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX)
           $m = [ordered]@{
             version = $ver
             notes = "Fraglink $ver"
             pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
-            platforms = [ordered]@{ "windows-x86_64" = [ordered]@{ signature = $sig.Trim(); url = "https://playfraglink.com/updates/$($exe.Name)" } }
+            platforms = [ordered]@{ "windows-x86_64" = [ordered]@{ signature = $sig.Trim(); url = "https://playfraglink.com/updates/$($exe.Name)"; sha256 = $hash; size = $exe.Length } }
           }
           $m | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM target/release/bundle/nsis/latest.json
           Get-Content target/release/bundle/nsis/latest.json
+          $setup = [ordered]@{
+            version = $ver
+            url = "https://playfraglink.com/updates/$($exe.Name)"
+            sha256 = $hash
+            size = $exe.Length
+            signup_url = "https://playfraglink.com/signup"
+            signed = $signed
+          }
+          $setup | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM target/release/bundle/nsis/setup.json
+          Get-Content target/release/bundle/nsis/setup.json
       - name: Upload installers
         uses: actions/upload-artifact@v5
         with:
@@ -105,7 +136,9 @@ jobs:
             target/release/bundle/nsis/*.exe
             target/release/bundle/nsis/*.exe.sig
             target/release/bundle/nsis/latest.json
+            target/release/bundle/nsis/setup.json
             target/release/bundle/msi/*.msi
+            target/release/FraglinkSetup.exe
           if-no-files-found: error
       - name: Upload portable exe
         uses: actions/upload-artifact@v5
