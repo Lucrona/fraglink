@@ -1,5 +1,7 @@
-# Sign Fraglink Windows binaries with a PFX from GitHub secrets.
-# Skips cleanly when WINDOWS_SIGNING_PFX is not set.
+# PFX fallback for Fraglink Windows Authenticode signing.
+# CI prefers Azure Artifact Signing and only runs this script when
+# WINDOWS_SIGNING_PFX is set and Azure credentials are not. Still skips
+# cleanly when WINDOWS_SIGNING_PFX is empty, so a local run is safe.
 param(
     [Parameter(ValueFromRemainingArguments = $true)]
     [string[]]$Files

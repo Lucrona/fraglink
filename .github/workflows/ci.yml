@@ -59,6 +59,9 @@ jobs:
   windows:
     name: Windows - tests + installer
     runs-on: windows-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -87,29 +90,80 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --ci
-      - name: Sign installers when a cert is configured
+      - name: Plan Windows signing
+        id: signplan
+        shell: pwsh
+        env:
+          AZURE_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          AZURE_TENANT_ID: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          AZURE_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_ARTIFACT_SIGNING_ENDPOINT: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT || secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          AZURE_ARTIFACT_SIGNING_ACCOUNT: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT || secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          AZURE_ARTIFACT_SIGNING_PROFILE: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE || secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          PR_HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+        run: pwsh -File scripts/signing-plan.ps1
+      - name: Azure login (OIDC)
+        if: steps.signplan.outputs.mode == 'azure-oidc'
+        uses: azure/login@v3
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID || secrets.AZURE_SUBSCRIPTION_ID }}
+      - name: Sign with Azure Artifact Signing (OIDC)
+        if: steps.signplan.outputs.mode == 'azure-oidc'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT || secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT || secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE || secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ steps.signplan.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+          exclude-environment-credential: true
+          exclude-workload-identity-credential: true
+          exclude-managed-identity-credential: true
+          exclude-shared-token-cache-credential: true
+          exclude-visual-studio-credential: true
+          exclude-visual-studio-code-credential: true
+          exclude-azure-cli-credential: false
+          exclude-azure-powershell-credential: true
+          exclude-azure-developer-cli-credential: true
+          exclude-interactive-browser-credential: true
+      - name: Sign with Azure Artifact Signing (client secret)
+        if: steps.signplan.outputs.mode == 'azure-secret'
+        uses: azure/artifact-signing-action@v2
+        with:
+          azure-tenant-id: ${{ vars.AZURE_TENANT_ID || secrets.AZURE_TENANT_ID }}
+          azure-client-id: ${{ vars.AZURE_CLIENT_ID || secrets.AZURE_CLIENT_ID }}
+          azure-client-secret: ${{ secrets.AZURE_CLIENT_SECRET }}
+          endpoint: ${{ vars.AZURE_ARTIFACT_SIGNING_ENDPOINT || secrets.AZURE_ARTIFACT_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ vars.AZURE_ARTIFACT_SIGNING_ACCOUNT || secrets.AZURE_ARTIFACT_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ vars.AZURE_ARTIFACT_SIGNING_PROFILE || secrets.AZURE_ARTIFACT_SIGNING_PROFILE }}
+          files: ${{ steps.signplan.outputs.files }}
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+      - name: Sign with PFX
+        if: steps.signplan.outputs.mode == 'pfx'
         shell: pwsh
         env:
           WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
           WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
           WINDOWS_SIGNING_TIMESTAMP_URL: ${{ secrets.WINDOWS_SIGNING_TIMESTAMP_URL }}
-        run: |
-          $nsis = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
-          $stub = Get-ChildItem target/release/FraglinkSetup.exe, target/release/fraglink-setup.exe, apps/setup/../../target/release/FraglinkSetup.exe -ErrorAction SilentlyContinue | Select-Object -First 1
-          if (-not $stub) {
-            $stub = Get-Item target/release/FraglinkSetup.exe
-          }
-          pwsh -File scripts/sign-windows.ps1 $nsis.FullName $stub.FullName
+        run: pwsh -File scripts/sign-windows.ps1 "${{ steps.signplan.outputs.app }}" "${{ steps.signplan.outputs.nsis }}" "${{ steps.signplan.outputs.stub }}"
       - name: Write latest.json and setup.json
         shell: pwsh
         env:
-          WINDOWS_SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          FRAGLINK_SIGNED: ${{ steps.signplan.outputs.signed }}
         run: |
           $exe = Get-ChildItem target/release/bundle/nsis/*-setup.exe | Select-Object -First 1
           $sig = Get-Content "$($exe.FullName).sig" -Raw
           $ver = (Get-Content apps/desktop/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash.ToLower()
-          $signed = -not [string]::IsNullOrWhiteSpace($env:WINDOWS_SIGNING_PFX)
+          $signed = $env:FRAGLINK_SIGNED -eq "true"
           $m = [ordered]@{
             version = $ver
             notes = "Fraglink $ver"
