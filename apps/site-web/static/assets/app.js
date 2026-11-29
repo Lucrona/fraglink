@@ -1101,7 +1101,7 @@ pages.home = async () => {
   const s = h.stats, prof = n => `/u/${encodeURIComponent(n.handle)}`, nm = n => esc(n.display_name || n.handle);
   const panel = (title, body, more, cls) => `<section class="panel f2p${cls ? " " + cls : ""}"><h2>${htab(title, more || "")}</h2>${body}</section>`;
   const gname = (id, n) => isUnlisted(id) ? "a game" : gameLink(id, n);
-  // ---- crumb + community counters (Admin > Site settings: C1 header counters, C4 bar, off)
+  // ---- crumb + community counters (Admin > Site settings: C1 header counters, C2 right-column stats, C4 bar, off)
   const dg = (n, c) => `<span class="d${c ? " " + c : ""}">${nf.format(n).split("").map(ch => /\d/.test(ch) ? `<i>${ch}</i>` : `<i class="c">${esc(ch)}</i>`).join("")}</span>`;
   const cs = h.counts_style || "off";
   const discCrumb = `<a class="crumb-disc" href="${DISCORD}" rel="noopener"><img src="/assets/discord-symbol-white.svg" alt="">Discord</a>`;
@@ -1182,8 +1182,22 @@ pages.home = async () => {
   const trend = mp.length ? panel("Trending games this week", `<div class="tr">${mp.map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / m0 * 100))}%"></i></span></div></a>`).join("")}</div>`, "", "strip4") : "";
   const how = u ? "" : panel("How Fraglink works", `<div class="hows"><div><span class="n1">1</span><div><b>Install Fraglink</b><p>A lightweight Windows tray app. Takes a minute, then it sits down by your clock.</p></div></div><div><span class="n1">2</span><div><b>Play your games</b><p>Just play like you normally would. Your playtime gets tracked automatically.</p></div></div><div><span class="n1">3</span><div><b>Connect with friends</b><p>See who's playing what, and find out who's really put the most hours in.</p></div></div><a class="glass o go" data-dl href="/download" style="margin:0 14px">Get Fraglink</a></div>`);
   const news = h.news.length ? panel("News", h.news.slice(0, 3).map(n => `<div class="ni${n.image ? " has-img" : ""}">${n.image ? `<a class="nimg" href="${esc(n.url)}" tabindex="-1"><img src="${esc(n.image)}" alt="" loading="lazy"></a>` : ""}<div><h4><a href="${esc(n.url)}">${esc(n.title)}</a></h4><div class="d">${fullDate.format(new Date(n.at))}</div>${n.summary ? `<p class="sum">${esc(n.summary)}</p>` : ""}<a class="rm" href="${esc(n.url)}">Read more »</a></div></div>`).join(""), ` <a class="more" href="/news">More news »</a>`) : "";
-  const two = `<div class="two" id="h42-two">${panel("Quick poll", `<div class="poll2" id="poll42"><span class="dimt">Loading…</span></div>`)}${panel("Community", `<div class="comm2"><div class="discord-box"><div class="dl"><img src="/assets/discord-symbol-white.svg" alt=""></div><div><a href="${DISCORD}" rel="noopener">Fraglink on Discord</a><small>Chat, feedback and release news</small></div></div><div class="more-links"><a href="/news">» News</a><br><a href="/download">» Download the app</a></div></div>`)}</div>`;
-  $("#h42-rest").innerHTML = trend + how + news + two;
+  const pollP = panel("Quick poll", `<div class="poll2" id="poll42"><span class="dimt">Loading…</span></div>`);
+  const commP = panel("Community", `<div class="comm2"><div class="discord-box"><div class="dl"><img src="/assets/discord-symbol-white.svg" alt=""></div><div><a href="${DISCORD}" rel="noopener">Fraglink on Discord</a><small>Chat, feedback and release news</small></div></div><div class="more-links"><a href="/news">» News</a><br><a href="/download">» Download the app</a></div></div>`);
+  const two = `<div class="two" id="h42-two">${pollP}${commP}</div>`;
+  let rest = trend + how + news + two;
+  if (cs === "c2") {
+    const weekH = Math.round((s.minutes_7d || 0) / 60);
+    const hourLab = (s.minutes_7d || 0) >= 60 && weekH === 1 ? "Hour tracked this week" : "Hours tracked this week";
+    const c2 = panel("Community stats", `<table class="t2"><tbody>
+      <tr><td>${s.registered === 1 ? "Registered player" : "Registered players"}</td><td class="n">${nf.format(s.registered || 0)}</td></tr>
+      <tr><td><span class="dot online"></span>Online now</td><td class="n">${nf.format(s.online || 0)}</td></tr>
+      <tr><td>${s.in_game === 1 ? "Playing a game now" : "Playing games now"}</td><td class="n">${nf.format(s.in_game || 0)}</td></tr>
+      <tr><td>${hourLab}</td><td class="n">${hrsShort(s.minutes_7d)}</td></tr>
+    </tbody></table>`, "", "cst");
+    rest = `<div class="c2-body"><div class="c2-main">${trend}${how}${news}</div><div class="c2-side">${c2}${pollP}${commP}</div></div>`;
+  }
+  $("#h42-rest").innerHTML = rest;
   if (!u) fillDownload();
   loadPoll42();
   // ---- bottom strip (Admin switch "Home page stats strip"): community total + joke estimates
