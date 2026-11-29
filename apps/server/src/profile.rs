@@ -578,8 +578,21 @@ async fn profile(
         let mut list: Vec<Value> = fl
             .friends
             .iter()
-            .map(|f| json!({ "handle": f.handle, "display_name": f.display_name, "avatar": f.avatar,
-                "status": f.presence.status, "game_name": if !quiet.contains(&f.handle) && f.presence.game_id.as_deref().is_some_and(|g| g != names::UNLISTED_ID) { f.presence.game_name.clone() } else { None } }))
+            .map(|f| {
+                let show_game = !quiet.contains(&f.handle)
+                    && f.presence
+                        .game_id
+                        .as_deref()
+                        .is_some_and(|g| g != names::UNLISTED_ID);
+                json!({
+                    "handle": f.handle,
+                    "display_name": f.display_name,
+                    "avatar": f.avatar,
+                    "status": f.presence.status,
+                    "game_name": if show_game { f.presence.game_name.clone() } else { None },
+                    "game_id": if show_game { f.presence.game_id.clone() } else { None },
+                })
+            })
             .collect();
         list.sort_by_key(|f| match (f["status"].as_str(), f["game_name"].is_null()) {
             (Some("online"), false) => 0,

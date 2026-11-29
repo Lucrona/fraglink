@@ -152,3 +152,52 @@ async fn profile_visibility(pool: PgPool) {
     .await;
     assert_eq!(r.json()["display_name"], "bob");
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn friends_include_game_id_when_playing(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let a = signup(&app, "a@example.com", "alice").await;
+    let b = signup(&app, "b@example.com", "bob").await;
+    api(
+        &app,
+        "POST",
+        "/api/v1/friends/request",
+        Some(&a),
+        Some(json!({"handle": "bob"})),
+    )
+    .await;
+    api(
+        &app,
+        "POST",
+        "/api/v1/friends/request",
+        Some(&b),
+        Some(json!({"handle": "alice"})),
+    )
+    .await;
+    sqlx::query("INSERT INTO games (id, name, verified) VALUES ('wow', 'World of Warcraft', true)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO presence(user_id, status, game_id, game_name, session_started_at, heartbeat_at, updated_at)
+         SELECT id, 'online', 'wow', 'World of Warcraft', now() - interval '30 minutes', now(), now()
+         FROM users WHERE handle = 'bob'
+         ON CONFLICT (user_id) DO UPDATE SET status = 'online', game_id = 'wow', game_name = 'World of Warcraft',
+           session_started_at = now() - interval '30 minutes', heartbeat_at = now(), updated_at = now()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let v = api(&app, "GET", "/api/v1/users/alice/profile", Some(&a), None)
+        .await
+        .json();
+    let friends = v["friends"].as_array().expect("friends");
+    let bob = friends
+        .iter()
+        .find(|f| f["handle"] == "bob")
+        .expect("bob in friends");
+    assert_eq!(bob["game_id"], "wow", "{bob}");
+    assert_eq!(bob["game_name"], "World of Warcraft", "{bob}");
+    assert_eq!(bob["status"], "online", "{bob}");
+}
