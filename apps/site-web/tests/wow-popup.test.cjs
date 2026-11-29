@@ -8,6 +8,7 @@ const avStart=source.indexOf('const WOWAV =');
 const avatarSource=source.slice(avStart,source.indexOf('\n})();',avStart)+6);
 const start=source.indexOf('const WOWPOP =');
 const popupSource=source.slice(start,source.indexOf('\n})();',start)+6);
+const guildHelpers=source.slice(source.indexOf('const WOW_GUILD_ARMORY'),source.indexOf('const syncWowCardFromDetails'));
 const esc=x=>String(x??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;');
 function harness(data={name:'Sample',region:'us',level:18,gear:[]}, opts={}) {
  const events={}, calls=[], copied=[], nodes=[], timers=[];
@@ -18,7 +19,7 @@ function harness(data={name:'Sample',region:'us',level:18,gear:[]}, opts={}) {
   WOW:{clsIcon:c=>'/class/'+c,raceIcon:()=>'/race/test'},siteBase:()=> 'https://playfraglink.com',esc,nf:new Intl.NumberFormat('en'),plural:(n,s)=>`${n} ${s}`,factionCrest:value=>{const f=String(value||'').toUpperCase();return (f==='HORDE'||f==='ALLIANCE')?`<img class="faction-crest" alt="${f==='HORDE'?'Horde':'Alliance'}" src="/assets/wow-factions/${f.toLowerCase()}-64.webp">`:'';},WH:{ok:!!opts.whOk,scan(){}},imgOk:'',
   addEventListener:(name,fn)=>events[name]=fn,document:{createElement(){const node={remove(){},innerHTML:'',className:''};nodes.push(node);return node},body:{appendChild(){},classList:{add(){},remove(){}}},addEventListener(){},removeEventListener(){}},
   $:(selector)=>selector==='.cp-x'?{focus(){}}:selector==='.cp-in'?inside:null,$$:()=>[],api:async()=>data,setTimeout:fn=>{timers.push(fn);return 0}};
- const {WOWPOP,WOWLINK}=vm.runInNewContext(linkSource+avatarSource+popupSource+';({WOWPOP,WOWLINK})',ctx);
+ const {WOWPOP,WOWLINK}=vm.runInNewContext(guildHelpers+linkSource+avatarSource+popupSource+';({WOWPOP,WOWLINK})',ctx);
  return {WOWPOP,WOWLINK,calls,copied,events,location,history,inside,nodes,timers};
 }
 test('stable share links use version and UUID, not names',()=>{
@@ -197,4 +198,34 @@ test('Retail popup header shows the realm in medium-bold ahead of the version li
  assert.ok(html.includes('class="cp-ver"> · Retail · US</span>'));
  assert.ok(html.includes('class="cp-cl">Evoker</span>'));
  assert.match(html,/<h2 class="cp-nm"[^>]*>Lucroena<img class="faction-crest" alt="Alliance"/);
+});
+
+test('guild names link to the Armory when a verified URL is present',()=>{
+ const {WOWPOP}=harness();
+ const retail='https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim';
+ const forever='https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/guild/dad-guild';
+ let html=WOWPOP.body({name:'Lucrona',region:'us',guild:{name:'Seraphim',rank:2,armory:retail}},{game_id:'wow',guild_armory:retail});
+ assert.ok(html.includes(`href="${retail}"`));
+ assert.ok(html.includes('target="_blank"'));
+ assert.ok(html.includes('rel="noopener"'));
+ assert.ok(html.includes('&lt;Seraphim&gt;'));
+ assert.ok(html.includes(' · Rank 2'));
+ html=WOWPOP.body({name:'Lucroner Ashborne',region:'us',game_id:'wow_forever',guild:{name:'Dad Guild',armory:forever}},{game_id:'wow_forever'});
+ assert.ok(html.includes(`href="${forever}"`));
+ assert.ok(html.includes('&lt;Dad Guild&gt;'));
+});
+
+test('guild names stay plain text when there is no Armory URL',()=>{
+ const {WOWPOP}=harness();
+ const html=WOWPOP.body({name:'Lucrona',region:'us',guild:{name:'Ashen Host',rank:0}},{game_id:'wow_forever'});
+ assert.ok(html.includes('&lt;Ashen Host&gt; · Guild Master'));
+ assert.ok(!html.includes('armory/guild/'));
+ assert.ok(!html.includes('javascript:'));
+});
+
+test('junk guild URLs are not rendered as links',()=>{
+ const {WOWPOP}=harness();
+ const html=WOWPOP.body({name:'Lucrona',region:'us',guild:{name:'Seraphim',armory:'https://example.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim'}},{game_id:'wow'});
+ assert.ok(html.includes('&lt;Seraphim&gt;'));
+ assert.ok(!html.includes('href="https://example.com'));
 });

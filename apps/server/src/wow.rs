@@ -437,6 +437,173 @@ pub fn realm_slug(realm: &str) -> String {
     out.trim_end_matches('-').to_string()
 }
 
+/// Path slug for a guild name. Same rules as [`realm_slug`]: "Dad Guild" ->
+/// "dad-guild", "From the Ashes" -> "from-the-ashes". Diacritics are kept
+/// (Blizzard's Armory looks up "glue-café", not "glue-cafe").
+pub fn guild_slug(name: &str) -> String {
+    realm_slug(name)
+}
+
+fn armory_region(region: &str) -> Option<&'static str> {
+    match region.trim().to_ascii_lowercase().as_str() {
+        "us" => Some("us"),
+        "eu" => Some("eu"),
+        "kr" => Some("kr"),
+        "tw" => Some("tw"),
+        _ => None,
+    }
+}
+
+/// A single Armory path segment: no slashes, schemes, or `..`.
+fn armory_seg(s: &str) -> Option<&str> {
+    let s = s.trim();
+    if s.is_empty()
+        || s.len() > 80
+        || s.contains("..")
+        || s.contains('/')
+        || s.contains('\\')
+        || s.contains(':')
+        || s.contains('?')
+        || s.contains('#')
+        || s.contains(' ')
+    {
+        return None;
+    }
+    Some(s)
+}
+
+/// True when `url` is a Blizzard guild Armory page (Retail worldsoul or Forever).
+pub fn guild_armory_url_ok(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://worldofwarcraft.blizzard.com/") else {
+        return false;
+    };
+    let path = rest.split('?').next().unwrap_or(rest);
+    if path.contains("..") {
+        return false;
+    }
+    // /en-us/worldsoul/us/armory/guild/{realm}/{guild}
+    // /en-us/forever/us/armory/guild/{guild}
+    let parts: Vec<&str> = path.split('/').filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [loc, "worldsoul", region, "armory", "guild", realm, guild]
+            if loc.len() == 5
+                && loc.as_bytes().get(2) == Some(&b'-')
+                && armory_region(region).is_some()
+                && armory_seg(realm).is_some()
+                && armory_seg(guild).is_some() =>
+        {
+            true
+        }
+        [loc, "forever", region, "armory", "guild", guild]
+            if loc.len() == 5
+                && loc.as_bytes().get(2) == Some(&b'-')
+                && armory_region(region).is_some()
+                && armory_seg(guild).is_some() =>
+        {
+            true
+        }
+        _ => false,
+    }
+}
+
+fn slugs_from_guild_href(href: &str, region: &str) -> Option<(Option<String>, String)> {
+    let pre = format!("https://{region}.api.blizzard.com/data/wow/guild/");
+    if !href.starts_with(&pre) || href.contains("..") {
+        return None;
+    }
+    let path = href.split('?').next()?.strip_prefix(&pre)?;
+    let parts: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    match parts.as_slice() {
+        [guild] => Some((None, (*guild).to_string())),
+        [realm, guild] => Some((Some((*realm).to_string()), (*guild).to_string())),
+        _ => None,
+    }
+}
+
+/// Official guild Armory URL.
+///
+/// Retail (verified against live pages, Nov 2026):
+/// `https://worldofwarcraft.blizzard.com/en-us/worldsoul/{region}/armory/guild/{guild-realm}/{guild-slug}`.
+/// The guild's realm can differ from the character's on a connected realm
+/// (e.g. a Dath'Remar character in From the Ashes on Khaz'goroth). The older
+/// `/en-gb/guild/{region}/{realm}/{guild}` path redirects here.
+///
+/// Forever (no realm in the path; verified for Dad Guild US):
+/// `https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/guild/{guild-slug}`.
+///
+/// `fallback_realm_slug` is used only when the guild object has no realm of its
+/// own (cached name-only summaries).
+pub fn guild_armory_url(
+    game_id: &str,
+    region: &str,
+    guild: &serde_json::Value,
+    fallback_realm_slug: Option<&str>,
+) -> Option<String> {
+    let name = guild["name"].as_str().filter(|s| !s.is_empty())?;
+    let region = armory_region(region)?;
+    let href_slugs = guild["key"]["href"]
+        .as_str()
+        .and_then(|h| slugs_from_guild_href(h, region));
+    let gslug = guild["slug"]
+        .as_str()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .or_else(|| href_slugs.as_ref().map(|(_, g)| g.clone()))
+        .unwrap_or_else(|| guild_slug(name));
+    let gslug = armory_seg(&gslug)?;
+    let url = if game_id == "wow_forever" {
+        format!("https://worldofwarcraft.blizzard.com/en-us/forever/{region}/armory/guild/{gslug}")
+    } else if game_id == "wow" {
+        let realm = guild["realm"]["slug"]
+            .as_str()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                guild["realm_slug"]
+                    .as_str()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })
+            .or_else(|| href_slugs.and_then(|(r, _)| r))
+            .or_else(|| {
+                fallback_realm_slug
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string)
+            })?;
+        let realm = armory_seg(&realm)?;
+        format!(
+            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/{region}/armory/guild/{realm}/{gslug}"
+        )
+    } else {
+        return None;
+    };
+    guild_armory_url_ok(&url).then_some(url)
+}
+
+/// Prefer a stored official URL; otherwise build one from the guild name.
+pub fn resolve_guild_armory(
+    game_id: &str,
+    region: &str,
+    fallback_realm_slug: Option<&str>,
+    stored: Option<&str>,
+    guild_name: Option<&str>,
+) -> Option<String> {
+    if let Some(u) = stored.filter(|u| guild_armory_url_ok(u)) {
+        return Some(u.to_string());
+    }
+    let name = guild_name.filter(|s| !s.is_empty())?;
+    guild_armory_url(
+        game_id,
+        region,
+        &serde_json::json!({ "name": name }),
+        fallback_realm_slug,
+    )
+}
+
 /// Why one entry was refused (flag kind, message).
 #[derive(Debug, PartialEq)]
 pub struct Reject {
@@ -2484,6 +2651,8 @@ pub async fn characters(
         spec: Option<String>,
         show_guild: bool,
         guild: Option<String>,
+        guild_armory: Option<String>,
+        realm_slug: String,
         featured: Option<i16>,
         faction: Option<String>,
         ruleset: Option<String>,
@@ -2495,6 +2664,9 @@ pub async fn characters(
                     race, gender, coalesce(spec, bnet_spec) AS spec, show_guild,
                     CASE WHEN show_guild THEN (SELECT d.data->'guild'->>'name' FROM wow_char_details d
                          WHERE d.char_id = wow_characters.id AND d.status = 'ok') END AS guild,
+                    CASE WHEN show_guild THEN (SELECT d.data->'guild'->>'armory' FROM wow_char_details d
+                         WHERE d.char_id = wow_characters.id AND d.status = 'ok') END AS guild_armory,
+                    realm_slug,
                     featured, coalesce(faction, (SELECT CASE upper(d.data->>'faction') WHEN 'HORDE' THEN 'HORDE' WHEN 'ALLIANCE' THEN 'ALLIANCE' END FROM wow_char_details d WHERE d.char_id = wow_characters.id AND d.status = 'ok')) AS faction,
                     (SELECT wr.name FROM wow_forever_rulesets wr WHERE wr.id = wow_characters.ruleset_id) AS ruleset
              FROM wow_characters WHERE user_id = $1
@@ -2515,6 +2687,7 @@ pub async fn characters(
                 "played_at": c.played_at, "verified": c.verified, "hidden": c.hid, "race": c.race,
                 "details_enabled": c.game_id == "wow" && c.verified || c.game_id == "wow_forever" && forever_lookup_enabled(),
                 "gender": c.gender, "spec": c.spec, "show_guild": c.show_guild, "guild": c.guild,
+                "guild_armory": resolve_guild_armory(&c.game_id, &c.region, Some(&c.realm_slug), c.guild_armory.as_deref(), c.guild.as_deref()),
                 "featured": c.featured, "faction": c.faction, "ruleset": c.ruleset })
         })
         .collect())
@@ -2755,6 +2928,63 @@ mod tests {
         assert_eq!(realm_slug("Area 52"), "area-52");
         assert_eq!(realm_slug("Kel'Thas"), "kelthas");
         assert_eq!(realm_slug("Aggra (Português)"), "aggra-português");
+        assert_eq!(guild_slug("Dad Guild"), "dad-guild");
+        assert_eq!(guild_slug("From the Ashes"), "from-the-ashes");
+        assert_eq!(guild_slug("glue café"), "glue-café");
+    }
+
+    #[test]
+    fn guild_armory_urls() {
+        use serde_json::json;
+        // Live OCE/US Retail page, fetched 30 Nov 2026:
+        // https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim
+        assert_eq!(
+            guild_armory_url("wow", "us", &json!({ "name": "Seraphim" }), Some("frostmourne")).as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim")
+        );
+        // Connected realm: character on Dath'Remar, guild realm is Khaz'goroth.
+        let crz = json!({
+            "name": "From the Ashes",
+            "slug": "from-the-ashes",
+            "realm": { "name": "Khaz'goroth", "slug": "khazgoroth" },
+            "key": { "href": "https://us.api.blizzard.com/data/wow/guild/khazgoroth/from-the-ashes?namespace=profile-us" }
+        });
+        assert_eq!(
+            guild_armory_url("wow", "US", &crz, Some("dathremar")).as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/khazgoroth/from-the-ashes")
+        );
+        // Forever (live Dad Guild US page, fetched 30 Nov 2026).
+        assert_eq!(
+            guild_armory_url("wow_forever", "us", &json!({ "name": "Dad Guild" }), None).as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/guild/dad-guild")
+        );
+        assert!(guild_armory_url("wow", "us", &json!({ "name": "Seraphim" }), None).is_none());
+        assert!(guild_armory_url(
+            "wow",
+            "xx",
+            &json!({ "name": "Seraphim" }),
+            Some("frostmourne")
+        )
+        .is_none());
+        assert!(guild_armory_url_ok(
+            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim"
+        ));
+        assert!(!guild_armory_url_ok(
+            "https://example.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim"
+        ));
+        assert!(!guild_armory_url_ok(
+            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/../x"
+        ));
+        assert_eq!(
+            resolve_guild_armory(
+                "wow",
+                "us",
+                Some("area-52"),
+                None,
+                Some("Horde Elite"),
+            ).as_deref(),
+            Some("https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/area-52/horde-elite")
+        );
     }
 
     #[test]
