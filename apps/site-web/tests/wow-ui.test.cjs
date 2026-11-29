@@ -100,3 +100,11 @@ test('Retail upload warns when Battle.net is not linked, Forever does not', () =
   assert.match(body, /hidden = bnLinked \|\| game !== "wow"/);
   assert.match(body, /\/connect\/bnet\/start/);
 });
+
+test('guild names on cards link to the Armory and keep a hover underline', () => {
+  assert.ok(source.includes('wowGuildText(c.guild, wowGuildArmory(c))'));
+  assert.ok(source.includes('if (e.target.closest("a, button")) return;'));
+  const css = readFileSync(__dirname + '/../static/assets/site.css','utf8');
+  assert.ok(css.includes('.wc-g a,.cp-gu a{color:inherit;text-decoration:none}'));
+  assert.ok(css.includes('text-decoration:underline'));
+});

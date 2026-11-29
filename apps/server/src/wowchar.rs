@@ -254,7 +254,7 @@ async fn detail(
         .map(|v| v.to_string())
         .unwrap_or_else(|| crate::client_ip(&headers));
     st.rate_limit(format!("wowchar:{key}"), 120, Duration::from_secs(600))?;
-    let (_, show_guild, _) = visible_char(&st, viewer, &handle, id).await?;
+    let (_, show_guild, game) = visible_char(&st, viewer, &handle, id).await?;
     let mut cached = load(&st, id).await?;
     let fresh = |c: &Option<(String, Value, DateTime<Utc>)>| {
         c.as_ref()
@@ -286,10 +286,52 @@ async fn detail(
     }
     if !show_guild {
         data["guild"] = Value::Null;
+    } else {
+        fill_guild_armory(&st, id, &game, &mut data).await;
     }
     data["status"] = json!("ok");
     data["updated_at"] = json!(at);
     Ok(Json(data))
+}
+
+/// Attach a guild Armory URL to a stored summary that only has the name, using
+/// the official URL when present, otherwise the character's realm as a fallback.
+async fn fill_guild_armory(st: &AppState, id: Uuid, game: &str, data: &mut Value) {
+    if data
+        .get("guild")
+        .and_then(|g| g.get("name"))
+        .and_then(|n| n.as_str())
+        .is_none()
+    {
+        return;
+    }
+    if data["guild"]["armory"]
+        .as_str()
+        .is_some_and(crate::wow::guild_armory_url_ok)
+    {
+        return;
+    }
+    let row: Option<(String, String)> =
+        sqlx::query_as("SELECT region, realm_slug FROM wow_characters WHERE id = $1")
+            .bind(id)
+            .fetch_optional(&st.db)
+            .await
+            .ok()
+            .flatten();
+    let (db_region, db_realm) = row.unwrap_or_default();
+    let region = data["region"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&db_region)
+        .to_string();
+    let realm = data["realm_slug"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&db_realm)
+        .to_string();
+    if let Some(url) = crate::wow::guild_armory_url(game, &region, &data["guild"], Some(&realm)) {
+        data["guild"]["armory"] = json!(url);
+    }
 }
 
 async fn load(st: &AppState, id: Uuid) -> ApiResult<Option<(String, Value, DateTime<Utc>)>> {
@@ -991,6 +1033,14 @@ pub fn summarise_forever(
         }
     }
     out["stats"] = json!(mapped);
+    // summarise() builds a Retail guild URL; Forever has no realm in the path.
+    if out["guild"]["name"].is_string() {
+        if let Some(url) = crate::wow::guild_armory_url("wow_forever", "us", &out["guild"], None) {
+            out["guild"]["armory"] = json!(url);
+        } else if let Some(obj) = out["guild"].as_object_mut() {
+            obj.remove("armory");
+        }
+    }
     out
 }
 
@@ -1226,10 +1276,17 @@ pub fn summarise(p: &Parts) -> Value {
             }
         }
     }
-    let guild = r["guild"]["name"]
+    let mut guild = r["guild"]["name"]
         .as_str()
         .map(|g| json!({ "name": g, "rank": p.rank }))
         .unwrap_or(Value::Null);
+    if !guild.is_null() {
+        if let Some(url) =
+            crate::wow::guild_armory_url("wow", p.region, &r["guild"], r["realm"]["slug"].as_str())
+        {
+            guild["armory"] = json!(url);
+        }
+    }
     json!({
         "name": name, "region": p.region, "realm": name_of(&r["realm"]), "realm_slug": realm_slug,
         "level": r["level"].as_i64(), "race": name_of(&r["race"]), "class": name_of(&r["character_class"]),
@@ -1313,8 +1370,61 @@ mod tests {
         assert!(v["collections"]["pets"].is_null());
         assert!(v["mplus"]["rating"].is_null());
         assert_eq!(v["guild"]["rank"], 2);
+        assert_eq!(
+            v["guild"]["armory"],
+            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/frostmourne/seraphim"
+        );
         assert_eq!(v["pvp"]["honorable_kills"], 13007);
         assert!(v.get("played_s").is_none());
+    }
+
+    #[test]
+    fn guild_armory_on_connected_realm_and_forever() {
+        let n = Value::Null;
+        let icons: HashMap<i64, String> = HashMap::new();
+        let root = json!({
+            "id": 8, "name": "Lucrona", "level": 80,
+            "realm": { "name": "Dath'Remar", "slug": "dathremar" },
+            "race": { "name": "Undead" }, "character_class": { "name": "Warrior", "id": 1 },
+            "guild": {
+                "name": "From the Ashes",
+                "realm": { "name": "Khaz'goroth", "slug": "khazgoroth" },
+                "key": { "href": "https://us.api.blizzard.com/data/wow/guild/khazgoroth/from-the-ashes?namespace=profile-us" }
+            }
+        });
+        let v = summarise(&Parts {
+            region: "us",
+            root: &root,
+            media: &n,
+            equip: &n,
+            mplus: &n,
+            season: &n,
+            pvp: &n,
+            brackets: &[],
+            raids: &n,
+            current_exp: None,
+            mounts: &n,
+            pets: &n,
+            profs: &n,
+            icons: &icons,
+            rank: None,
+        });
+        assert_eq!(
+            v["guild"]["armory"],
+            "https://worldofwarcraft.blizzard.com/en-us/worldsoul/us/armory/guild/khazgoroth/from-the-ashes"
+        );
+
+        let forever_root = json!({
+            "name": "Lucroner", "surname": "Ashborne", "level": 22,
+            "ruleset": { "name": "PvP" },
+            "guild": { "name": "Dad Guild" }
+        });
+        let f = summarise_forever(&forever_root, &n, &n, &n, &n, &n, &n, &icons);
+        assert_eq!(
+            f["guild"]["armory"],
+            "https://worldofwarcraft.blizzard.com/en-us/forever/us/armory/guild/dad-guild"
+        );
+        assert_eq!(f["guild"]["name"], "Dad Guild");
     }
 
     #[test]

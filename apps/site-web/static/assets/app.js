@@ -663,6 +663,16 @@ const factionCrest = value => {
 };
 // Forever characters have no realm; the ruleset (PvP, Normal, …) is the server name.
 const wowRealm = c => (c.realm || c.ruleset || "").trim();
+const WOW_GUILD_ARMORY = /^https:\/\/worldofwarcraft\.blizzard\.com\/[a-z]{2}-[a-z]{2}\/(?:worldsoul\/[a-z]+|forever\/[a-z]+)\/armory\/guild\/[^?#]+$/i;
+const wowGuildArmory = (c, d) => {
+  const u = (d && d.guild && d.guild.armory) || (c && c.guild_armory) || "";
+  return typeof u === "string" && WOW_GUILD_ARMORY.test(u) ? u : "";
+};
+const wowGuildText = (name, href, extra = "") => {
+  const label = `&lt;${esc(name)}&gt;`;
+  const link = href ? `<a href="${esc(href)}" target="_blank" rel="noopener">${label}</a>` : label;
+  return `${link}${extra}`;
+};
 // The popup's fresh Blizzard profile should show on the same character's cards.
 const syncWowCardFromDetails = (c, d) => {
   if (!c || !d || d.status === "missing") return;
@@ -671,7 +681,11 @@ const syncWowCardFromDetails = (c, d) => {
   if (d.race) c.race = d.race;
   if (d.spec) c.spec = d.spec;
   if (d.faction) c.faction = String(d.faction).toUpperCase();
-  if (d.guild && d.guild.name && c.show_guild) c.guild = d.guild.name;
+  if (d.guild && d.guild.name && c.show_guild) {
+    c.guild = d.guild.name;
+    const href = wowGuildArmory(c, d);
+    if (href) c.guild_armory = href;
+  }
   const id = String(c.id || "");
   if (!id || typeof document === "undefined" || !document.querySelectorAll) return;
   document.querySelectorAll(`[data-wcid="${id}"]`).forEach(n => {
@@ -683,7 +697,7 @@ const syncWowCardFromDetails = (c, d) => {
       n.style.setProperty("--cls", WOW.color(c.class));
     }
     const g = n.querySelector(".wc-g");
-    if (g && c.guild) g.textContent = "<" + c.guild + ">";
+    if (g && c.guild) g.innerHTML = wowGuildText(c.guild, wowGuildArmory(c, d));
   });
 };
 
@@ -1972,7 +1986,7 @@ pages.profile = async () => {
   const wowCard = (c, showRealm = true) => {
     const col = WOW.color(c.class), cls = WOW.cls(c.class);
     const tick = c.verified ? `<span class="wc-tick" title="On the linked Battle.net account">✓</span>` : "";
-    const guild = c.show_guild && c.guild ? `<div class="wc-g">&lt;${esc(c.guild)}&gt;</div>` : "";
+    const guild = c.show_guild && c.guild ? `<div class="wc-g">${wowGuildText(c.guild, wowGuildArmory(c))}</div>` : "";
     const realm = showRealm && wowRealm(c) ? `<div class="wc-realm">${esc(wowRealm(c))}</div>` : "";
     const ini = esc(String(c.name || "?").slice(0, 2));
     const lvl = Number(c.level) > 0 ? `Level ${c.level}` : "";
@@ -2001,7 +2015,11 @@ pages.profile = async () => {
       const c = (p.wow_characters || []).find(x => String(x.id) === n.dataset.wcid);
       if (c && poppable(c)) WOWPOP.open(p.handle, c);
     };
-    root.addEventListener("click", e => { const n = e.target.closest("[data-wcid]"); if (n && root.contains(n)) go(n); });
+    root.addEventListener("click", e => {
+      if (e.target.closest("a, button")) return;
+      const n = e.target.closest("[data-wcid]");
+      if (n && root.contains(n)) go(n);
+    });
     root.addEventListener("keydown", e => {
       if (e.key !== "Enter" && e.key !== " ") return;
       const n = e.target.closest("[data-wcid]");
@@ -2899,7 +2917,7 @@ const WOWPOP = (() => {
       ${d.title ? `<div class="cp-ti">${esc(d.title.replace("{name}", d.name))}</div>` : ""}<h2 class="cp-nm" style="color:${col}">${esc(d.name)}${factionCrest(d.faction || c.faction)}</h2>
       <div class="cp-id">${d.level != null ? `<span class="cp-lv">Level ${esc(d.level)}</span>` : ""}${raceSpec ? ` ${raceSpec}` : ""}${d.class ? ` <span class="cp-cl">${esc(d.class)}</span>` : ""}</div>
       <div class="cp-srv">${d.realm ? `<b class="cp-realm">${esc(d.realm)}</b>` : ""}<span class="cp-ver">${d.realm ? " · " : ""}${esc(verLine)}</span></div>
-      ${d.guild ? `<div class="cp-gu">&lt;${esc(d.guild.name)}&gt;${d.guild.rank != null ? ` · ${d.guild.rank === 0 ? "Guild Master" : "Rank " + d.guild.rank}` : ""}</div>` : ""}
+      ${d.guild ? `<div class="cp-gu">${wowGuildText(d.guild.name, wowGuildArmory(c, d), d.guild.rank != null ? ` · ${d.guild.rank === 0 ? "Guild Master" : "Rank " + d.guild.rank}` : "")}</div>` : ""}
       <div class="cp-sts">${d.ilvl != null ? stat("Item level", nf.format(d.ilvl)) : ""}${d.achievement_points > 0 ? stat("Achievements", nf.format(d.achievement_points)) : ""}${mp.rating != null ? stat("M+ rating", nf.format(Math.round(mp.rating))) : ""}</div></div></div>
       ${sections.length ? `<div class="cp-bd">${sections.join("")}</div>` : ""}
       <div class="cp-ft"><span class="sub">${d.updated_at ? "Updated " + ago(d.updated_at) : ""}</span><div class="cp-actions"><button class="btn sm" type="button" data-copychar>Share</button>${d.armory ? ` <a href="${esc(d.armory)}" target="_blank" rel="noopener">View on Armory ↗</a>` : d.armory_unavailable ? ` <span class="sub">The Armory doesn't list this character yet.</span>` : ""}</div></div>`;
