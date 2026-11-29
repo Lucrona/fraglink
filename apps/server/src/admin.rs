@@ -577,6 +577,8 @@ async fn game_info(st: &AppState, id: &str) -> ApiResult<Option<Value>> {
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
+    let catalogue_filter =
+        crate::catalogue_filter::inspect(st, id, public.as_deref().unwrap_or(id)).await?;
     Ok(Some(json!({
         "retired": retired.map(|(s, at, exes, partial, merged)| json!({ "successor": s, "at": at, "exes": exes, "partial": partial, "merged": merged })),
         "merged_from": merged_from,
@@ -591,6 +593,7 @@ async fn game_info(st: &AppState, id: &str) -> ApiResult<Option<Value>> {
         "steam_appids": steam_appids,
         "updated_at": updated_at,
         "override": o,
+        "catalogue_filter": catalogue_filter,
         "icon": crate::icons::icon_path(id, 32),
         "icon64": crate::icons::icon_path(id, 64),
     })))
@@ -869,6 +872,9 @@ struct GameSave {
     name: Option<String>,
     #[serde(default)]
     hidden: bool,
+    /// None = keep the stored value (older admin UIs).
+    #[serde(default)]
+    catalogue_listing: Option<String>,
     #[serde(default)]
     extra_exes: Vec<String>,
     /// None = keep the stored list
@@ -975,6 +981,15 @@ async fn game_save(
             .map(|b| b.path_hints.clone())
             .unwrap_or_default(),
     };
+    let listing = match &r.catalogue_listing {
+        Some(s) => crate::game_overrides::CatalogueListing::parse(s).ok_or_else(|| {
+            bad(
+                "invalid_listing",
+                "Games page listing must be automatic, hide, or always show.",
+            )
+        })?,
+        None => before.as_ref().map(|b| b.listing()).unwrap_or_default(),
+    };
     let after_ov = GameOverride {
         game_id: id.clone(),
         name: name.clone(),
@@ -986,13 +1001,15 @@ async fn game_save(
         steam_appid: before.as_ref().and_then(|b| b.steam_appid),
         aliases: aliases.clone(),
         path_hints: hints.clone(),
+        catalogue_listing: listing.as_str().to_string(),
     };
     let mut tx = st.db.begin().await?;
     sqlx::query(
-        "INSERT INTO game_overrides(game_id, name, hidden, extra_exes, updated_by, aliases, path_hints)
-         VALUES($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO game_overrides(game_id, name, hidden, extra_exes, updated_by, aliases, path_hints, catalogue_listing)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (game_id) DO UPDATE SET name = excluded.name, hidden = excluded.hidden,
            extra_exes = excluded.extra_exes, aliases = excluded.aliases, path_hints = excluded.path_hints,
+           catalogue_listing = excluded.catalogue_listing,
            updated_at = now(), updated_by = excluded.updated_by",
     )
     .bind(&id)
@@ -1002,6 +1019,7 @@ async fn game_save(
     .bind(s.user.id)
     .bind(&aliases)
     .bind(&hints)
+    .bind(listing.as_str())
     .execute(&mut *tx)
     .await?;
     // nothing left to keep: drop the row
@@ -1009,7 +1027,8 @@ async fn game_save(
         "DELETE FROM game_overrides WHERE game_id = $1 AND name IS NULL AND NOT hidden
            AND extra_exes = '{}' AND NOT has_icon
            AND icon_pref IS NULL AND art_pref IS NULL AND steam_appid IS NULL
-           AND aliases = '{}' AND path_hints = '{}'",
+           AND aliases = '{}' AND path_hints = '{}'
+           AND catalogue_listing = 'auto'",
     )
     .bind(&id)
     .execute(&mut *tx)
@@ -1024,6 +1043,11 @@ async fn game_save(
             "hidden",
             crate::game_history::ov_hidden(before.as_ref()),
             crate::game_history::ov_hidden(Some(&after_ov)),
+        ),
+        (
+            "catalogue_listing",
+            crate::game_history::ov_listing(before.as_ref()),
+            crate::game_history::ov_listing(Some(&after_ov)),
         ),
         (
             "extra_exes",
@@ -1441,7 +1465,8 @@ async fn game_icon_delete(
         "DELETE FROM game_overrides WHERE game_id = $1 AND name IS NULL AND NOT hidden
            AND extra_exes = '{}' AND NOT has_icon
            AND icon_pref IS NULL AND art_pref IS NULL AND steam_appid IS NULL
-           AND aliases = '{}' AND path_hints = '{}'",
+           AND aliases = '{}' AND path_hints = '{}'
+           AND catalogue_listing = 'auto'",
     )
     .bind(&id)
     .execute(&mut *tx)

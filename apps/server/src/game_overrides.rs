@@ -7,7 +7,7 @@
 
 use crate::error::ApiResult;
 use crate::AppState;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::{Arc, RwLock};
 
@@ -25,6 +25,46 @@ pub struct GameOverride {
     pub aliases: Vec<String>,
     /// Folder fragments: the game's programs count as it only inside these folders.
     pub path_hints: Vec<String>,
+    /// Public Games page: automatic (default), force hide, or force show.
+    /// Empty or missing means automatic.
+    #[serde(default)]
+    pub catalogue_listing: String,
+}
+
+/// Staff override for the public Games page and search. Default `Auto` lets
+/// [`crate::catalogue_filter`] decide.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CatalogueListing {
+    #[default]
+    Auto,
+    Hide,
+    Show,
+}
+
+impl CatalogueListing {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Hide => "hide",
+            Self::Show => "show",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "" | "auto" => Some(Self::Auto),
+            "hide" => Some(Self::Hide),
+            "show" => Some(Self::Show),
+            _ => None,
+        }
+    }
+}
+
+impl GameOverride {
+    pub fn listing(&self) -> CatalogueListing {
+        CatalogueListing::parse(&self.catalogue_listing).unwrap_or_default()
+    }
 }
 
 pub type Map = Arc<HashMap<String, GameOverride>>;
@@ -46,7 +86,7 @@ impl OverrideCache {
 /// Re-read every override from the database.
 pub async fn reload(st: &AppState) -> ApiResult<Map> {
     let rows: Vec<GameOverride> =
-        sqlx::query_as("SELECT game_id, name, hidden, extra_exes, has_icon, icon_pref, art_pref, steam_appid, aliases, path_hints FROM game_overrides")
+        sqlx::query_as("SELECT game_id, name, hidden, extra_exes, has_icon, icon_pref, art_pref, steam_appid, aliases, path_hints, catalogue_listing FROM game_overrides")
             .fetch_all(&st.db)
             .await?;
     let m: Map = Arc::new(rows.into_iter().map(|o| (o.game_id.clone(), o)).collect());
