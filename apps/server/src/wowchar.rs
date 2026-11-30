@@ -783,11 +783,13 @@ async fn fallback_details(st: &AppState, id: Uuid) -> ApiResult<Option<Value>> {
         Option<String>,
         Option<String>,
         Option<String>,
-    )> = sqlx::query_as(
-        "SELECT c.game_id, c.name, c.region, c.realm, c.level, c.class, c.faction,
+    )> = sqlx::query_as(concat!(
+        "SELECT c.game_id, c.name, c.region, c.realm, ",
+        crate::wow::shown_level!(),
+        " AS level, c.class, c.faction,
                     (SELECT wr.name FROM wow_forever_rulesets wr WHERE wr.id = c.ruleset_id)
              FROM wow_characters c WHERE c.id = $1",
-    )
+    ))
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
@@ -838,7 +840,8 @@ async fn store_minimal_forever(st: &AppState, id: Uuid, name: &str) -> Result<()
 }
 
 /// Forever uses only probed realmless resources and a separate item-media namespace.
-/// No ownership, character identity, /played, ledger or quarantine writes here.
+/// No ownership, /played, ledger or quarantine writes here. A stale Battle.net
+/// id may be corrected when the cached account list uniquely confirms the new one.
 async fn refresh_forever(st: &AppState, id: Uuid, region: &str, name: &str) -> Result<(), ()> {
     if !crate::wow::forever_lookup_enabled() || region != "us" {
         return Err(());
@@ -887,8 +890,26 @@ async fn refresh_forever(st: &AppState, id: Uuid, region: &str, name: &str) -> R
         .fetch_one(&st.db)
         .await
         .map_err(|_| ())?;
-    if bid.is_some() && bid != root["id"].as_i64() {
-        return Err(());
+    let profile_id = root["id"].as_i64().filter(|id| *id > 0);
+    if bid.is_some() && bid != profile_id {
+        let ok =
+            crate::wow_forever_account::profile_id_is_current(&st.db, id, profile_id.unwrap_or(0))
+                .await
+                .unwrap_or(false);
+        if !ok {
+            return Err(());
+        }
+        if let Some(pid) = profile_id {
+            // Correct the stored account id only. Hours and the addon level stay as they are.
+            let _ = sqlx::query(
+                "UPDATE wow_characters SET bnet_id = $2
+                 WHERE id = $1 AND game_id = 'wow_forever' AND bnet_id IS DISTINCT FROM $2",
+            )
+            .bind(id)
+            .bind(pid)
+            .execute(&st.db)
+            .await;
+        }
     }
     // Same card write-back as Retail: the popup already has the fresh profile.
     let _ = crate::wow::apply_blizzard_profile(&st.db, id, &root)
