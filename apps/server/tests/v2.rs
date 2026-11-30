@@ -58,12 +58,22 @@ async fn mfa_flow(pool: PgPool) {
     )
     .await;
     assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    // Capture the enable code once and reuse it for the replay check.
+    // Calling code_now() again can land in the next 30s TOTP step and look
+    // like a successful sign-in (this was flaking on Linux CI).
+    // If this 30s window is about to end, wait so enable itself doesn't
+    // land on a new step and reject a now-stale code.
+    let leftover = 30 - chrono::Utc::now().timestamp().rem_euclid(30);
+    if leftover <= 2 {
+        tokio::time::sleep(std::time::Duration::from_secs(leftover as u64 + 1)).await;
+    }
+    let enable_code = code_now(&secret);
     let e = api(
         &app,
         "POST",
         "/api/v1/me/mfa/enable",
         Some(&t),
-        Some(json!({"code": code_now(&secret)})),
+        Some(json!({"code": enable_code})),
     )
     .await;
     assert_eq!(e.status, StatusCode::OK, "{}", e.text);
@@ -88,13 +98,14 @@ async fn mfa_flow(pool: PgPool) {
     assert_eq!(l.json()["mfa_required"], true);
     assert!(l.json().get("token").is_none());
     let ticket = l.json()["mfa_token"].as_str().unwrap().to_string();
-    // same TOTP step as enable() can't be replayed
+    // the exact code used to enable MFA can't be replayed, even if the
+    // 30s TOTP window has rolled over in the meantime
     let r = api(
         &app,
         "POST",
         "/api/v1/auth/mfa",
         None,
-        Some(json!({"mfa_token": ticket, "code": code_now(&secret)})),
+        Some(json!({"mfa_token": ticket, "code": enable_code})),
     )
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "replay must fail");
