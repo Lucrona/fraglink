@@ -2510,7 +2510,9 @@ pub fn stale_refresh_running(uid: Uuid) -> bool {
 /// interleaved by flavour (each flavour's first card, then each one's second...)
 /// so Forever cards, which usually have far fewer hours, are not queued behind
 /// every Retail character. Forever profiles carry no active spec, so a missing
-/// spec only marks Retail rows stale.
+/// spec only marks Retail rows stale. A recent check, including a 404, is
+/// respected for 30 minutes even when spec or race is still empty, so private
+/// or under-10 characters are not retried on every page view.
 pub async fn stale_refresh_queue(
     db: &sqlx::PgPool,
     uid: Uuid,
@@ -2524,9 +2526,7 @@ pub async fn stale_refresh_queue(
              WHERE user_id = $1
                AND (game_id = 'wow_forever' OR verified)
                AND (bnet_checked_at IS NULL
-                    OR bnet_checked_at < now() - interval '30 minutes'
-                    OR (game_id = 'wow' AND bnet_spec IS NULL)
-                    OR race IS NULL)
+                    OR bnet_checked_at < now() - interval '30 minutes')
          ) s
          ORDER BY rk, game_id DESC
          LIMIT 40",
