@@ -1451,8 +1451,9 @@ async fn stale_refresh_puts_forever_cards_in_the_first_batch(pool: PgPool) {
         .await
         .unwrap();
     }
-    // Checked 5 minutes ago: not due. Forever has no spec in Blizzard's profile,
-    // so a missing spec must not requeue it on every view; Retail still fills it.
+    // Checked 5 minutes ago: not due, even if Retail still has no spec or a
+    // Forever row has no race. A 404 or a just-finished check must not be
+    // retried on every page view; fill_specs still backfills Retail separately.
     sqlx::query(
         "INSERT INTO wow_characters(id, user_id, game_id, region, realm, realm_slug, name, class, level,
              played_s, played_at, verified, race, bnet_checked_at)
@@ -1481,8 +1482,8 @@ async fn stale_refresh_puts_forever_cards_in_the_first_batch(pool: PgPool) {
         "{names:?}"
     );
     assert!(!names.contains(&"Fresh Ashborne"), "{names:?}");
-    assert!(names.contains(&"Nospec"), "{names:?}");
-    assert_eq!(names.len(), 28);
+    assert!(!names.contains(&"Nospec"), "{names:?}");
+    assert_eq!(names.len(), 27);
 
     // Read-only: building the queue never touches hours or levels.
     let hours: i64 =
