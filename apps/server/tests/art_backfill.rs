@@ -255,7 +255,15 @@ async fn staff_start_stops_and_resumes_one_run(pool: PgPool) {
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     let started = r.json();
     assert_eq!(started["status"], "running", "{started}");
-    assert_eq!(started["remaining"], 2, "{started}");
+    // The worker may already have marked the first game before this
+    // response is built, so remaining can be 1 or 2.
+    let remaining = started["remaining"]
+        .as_i64()
+        .unwrap_or_else(|| panic!("{started}"));
+    assert!(
+        remaining == 1 || remaining == 2,
+        "two catalogue games were queued: {started}"
+    );
     // Only catalogue ids: the manual: row is not queued.
     let queued: Vec<String> = sqlx::query_scalar("SELECT game_id FROM art_backfill_queue")
         .fetch_all(&pool)
@@ -298,12 +306,23 @@ async fn staff_start_stops_and_resumes_one_run(pool: PgPool) {
     assert_eq!(stopped["can_stop"], false);
     assert_eq!(stopped["worker_alive"], false);
 
-    // Resume continues the same queue (does not require a rebuild).
-    let pending_before: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM art_backfill_queue WHERE state = 'pending'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
+    // Resume continues the same queue (does not rebuild it). The worker can
+    // mark a pending row before we look again, so we do not compare pending
+    // counts. A sentinel would be deleted if resume called build_queue.
+    let settled_before: Vec<(String, String)> = sqlx::query_as(
+        "SELECT game_id, state FROM art_backfill_queue
+         WHERE state <> 'pending' ORDER BY game_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO art_backfill_queue (game_id, state, next_due_at)
+         VALUES ('test:sentinel', 'pending', 'infinity')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let r = api(
         &app,
         "POST",
@@ -314,15 +333,26 @@ async fn staff_start_stops_and_resumes_one_run(pool: PgPool) {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(r.json()["status"], "running", "{}", r.text);
-    let pending_after: i64 =
-        sqlx::query_scalar("SELECT count(*) FROM art_backfill_queue WHERE state = 'pending'")
-            .fetch_one(&pool)
-            .await
-            .unwrap();
-    assert_eq!(
-        pending_after, pending_before,
-        "resume must not rebuild the queue"
-    );
+    let settled_after: Vec<(String, String)> = sqlx::query_as(
+        "SELECT game_id, state FROM art_backfill_queue
+         WHERE state <> 'pending' ORDER BY game_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    for row in &settled_before {
+        assert!(
+            settled_after.contains(row),
+            "resume must not reset {row:?}: {settled_after:?}"
+        );
+    }
+    let sentinel: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM art_backfill_queue WHERE game_id = 'test:sentinel'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sentinel, 1, "resume must not rebuild the queue");
 
     let _ = api(
         &app,
