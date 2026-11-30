@@ -1161,17 +1161,28 @@ pages.home = async () => {
           ? `is playing <b>${gname(i.game_id, i.game_name)}</b>${i.started_at ? ` <span class="done">· started ${tFmt.format(new Date(i.started_at))}</span>` : ""}</span><span class="pnow">● playing now</span>`
           : `<span class="done">played</span> <b>${gname(i.game_id, i.game_name)}</b> <span class="done">for ${hm(i.duration_s)}</span></span><span class="w">${tFmt.format(new Date(i.at))}</span>`}</div>`; }); }
     const actP = feed ? panel("Friends' activity", `<div class="feed">${feed}</div>`, ` <a class="more" href="/friends">View all »</a>`, "o3") : "";
-    // Friends online: playing / online / away counts; a duration only when the client reported a session start.
+    // Friends online: status as a corner dot on the avatar; game + session time on one line.
     let frP = "";
     if (fl) { const rk = p => p.game_name ? 0 : p.status === "online" ? 1 : 2;
       const on = fl.friends.filter(f => f.presence && f.presence.status !== "offline").sort((a, b) => rk(a.presence) - rk(b.presence) || String(a.display_name || a.handle).localeCompare(String(b.display_name || b.handle)));
       const bd = fl.breakdown || {}, n = (bd.playing || 0) + (bd.online || 0) + (bd.away || 0) || fl.online || 0;
       const tm = p => { if (!p.game_name || !p.session_started_at) return ""; const sec = (Date.now() - new Date(p.session_started_at)) / 1000; return sec >= 0 && sec <= 86400 ? `<span class="tm" title="Started ${tFmt.format(new Date(p.session_started_at))}">${hm(sec)}</span>` : ""; };
       const rows = on.map(f => { const p = f.presence, st = p.game_name ? "playing" : p.status;
-        return `<div class="fr"><div class="fa ${tint(f.handle)}">${initial(f.display_name || f.handle)}</div><div class="who"><div class="nm"><span><a href="${prof(f)}">${nm(f)}</a></span><span class="st ${st}">${st}</span></div>${p.game_name
-          ? `<div class="gm pl">${iconLink(p.game_id, p.game_name)}${isUnlisted(p.game_id) ? "Playing a game" : gameLink(p.game_id, p.game_name)}${tm(p)}</div>` : `<div class="gm">${st === "away" ? "Away for a bit" : "Online, not in a game"}</div>`}</div></div>`; }).join("");
+        const stLabel = st === "playing" ? "Playing" : st === "away" ? "Away" : "Online";
+        const name = f.display_name || f.handle;
+        let sub;
+        if (p.game_name) {
+          const label = isUnlisted(p.game_id) ? "Playing a game" : esc(p.game_name);
+          const href = isUnlisted(p.game_id) ? "" : gameHref(p.game_id, p.game_name);
+          const gn = href ? `<a class="gn" href="${href}" title="${esc(p.game_name)}">${label}</a>` : `<span class="gn">${label}</span>`;
+          const time = tm(p);
+          sub = `<div class="gm pl">${iconLink(p.game_id, p.game_name)}<span class="line">${gn}${time ? `<span class="sep" aria-hidden="true">·</span>${time}` : ""}</span></div>`;
+        } else {
+          sub = `<div class="gm idle${st === "away" ? " away" : ""}">${st === "away" ? "Away" : "Online"}</div>`;
+        }
+        return `<div class="fr"><div class="fa ${tint(f.handle)}"><span class="av">${initial(name)}</span><span class="dot ${st}" title="${stLabel}"></span></div><div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div>${sub}</div></div>`; }).join("");
       const extra = n - on.length;
-      frP = panel(`Friends online (${n})`, on.length ? `<div class="fhd"><span class="g"><b>${bd.playing || 0}</b> playing</span><span class="o"><b>${bd.online || 0}</b> online</span><span class="a"><b>${bd.away || 0}</b> away</span></div>${rows}${extra > 0 ? `<div class="fr"><a href="/friends">+${extra} more »</a></div>` : ""}`
+      frP = panel(`Friends online (${n})`, on.length ? `${rows}${extra > 0 ? `<div class="fr"><a href="/friends">+${extra} more »</a></div>` : ""}`
         : `<div class="in empty">${fl.all ? "None of your friends are online." : `No friends yet. <a href="/friends">Add someone</a>.`}</div>`, ` <a class="more" href="/friends">All friends »</a>`, "o1 fr42"); }
     // Friends leaderboard: same week as above; your row is your "Hours this week".
     let lbP = "";
