@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Fixes
+- On a PC that still stored WoW Forever Beta hours as WoW Forever (from before the 28 Oct 2026 split), the app could pop up a 250-hour milestone too early. Those older sessions are now counted as Forever Beta, same as the website, and a milestone that only fired because of the mix is taken off Activity. Your hours aren't removed.
+
 ## [0.3.0-beta.11.2] - 2026-11-23
 
 ### Fixes
