@@ -582,6 +582,7 @@
     if (!LIVE.activity.length) h += `<div class="fl-empty">Nothing yet. Start a game and it shows up here.</div>`;
     let cur = null;
     for (const a of LIVE.activity) {
+      if (a.payload && a.payload.retracted) continue;
       const lbl = dayLabel(a.ts);
       if (lbl !== cur) { cur = lbl; h += `<div class="xf-sec s-day"><i class="tri"></i>${esc(lbl)}</div>`; }
       const kindTile = a.game_id ? ensureGame(a.game_id, a.game_name) : '_new';
