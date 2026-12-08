@@ -1,7 +1,7 @@
 Select these on the CurseForge file. Do not publish from this note.
 
 - Game: World of Warcraft
-- Retail: 12.1.5 (interface 120105) and 12.1.7 (interface 120107)
+- Retail: 12.1.5 (interface 120105), 12.1.7 (interface 120107) and 12.2.0 PTR (interface 120200)
 - Forever: 1.60.1 (interface 16001)
 - Flavours: Retail and Forever
 
