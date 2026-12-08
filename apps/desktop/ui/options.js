@@ -70,7 +70,7 @@
       show_offline: on(s, 'show_offline'), show_fof: on(s, 'show_fof'), name_icon: s.name_icon === 'avatar' ? 'avatar' : 'game', language: s.language || 'en-AU',
       toasts: on(s, 'toasts'), friend_toasts: on(s, 'friend_toasts'), friend_toasts_logon: on(s, 'friend_toasts_logon'), connection_alerts: on(s, 'connection_alerts', '0'), friend_toasts_dnd: on(s, 'friend_toasts_dnd'),
       share_game: on(s, 'share_game'), friend_request_toasts: on(s, 'friend_request_toasts'), share_fof: on(s, 'share_fof'),
-      sound_signin: on(s, 'sound_signin', '0'), sound_signout: on(s, 'sound_signout', '0'), sound_pack: s.sound_pack || 'default',
+      sound_signin: on(s, 'sound_signin', '0'), sound_signout: on(s, 'sound_signout', '0'), sound_pack: s.sound_pack || 'default', sound_request: on(s, 'sound_request', '1'),
       zoom: ['1', '1.5', '2'].includes(s.zoom) ? s.zoom : '1.5',
       theme: THEMES.includes(s.theme) ? s.theme : 'blue', always_on_top: on(s, 'always_on_top', '0'),
       text_size: ['small', 'normal', 'large', 'larger'].includes(s.text_size) ? s.text_size : 'normal',

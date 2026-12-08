@@ -1,5 +1,5 @@
-//! Notification sounds from Options: a friend signing in or out, using the
-//! chosen pack (Fraglink, Soft, or none). Played from Rust so they still work
+//! Notification sounds from Options: a friend signing in or out, or someone
+//! sending a friend request, using the chosen pack (Fraglink, Soft, or none). Played from Rust so they still work
 //! when the main window is hidden in the tray.
 
 use tauri::AppHandle;
@@ -9,16 +9,37 @@ const DEFAULT_SIGNIN: &[u8] = include_bytes!("../sounds/default-signin.wav");
 const DEFAULT_SIGNOUT: &[u8] = include_bytes!("../sounds/default-signout.wav");
 const SOFT_SIGNIN: &[u8] = include_bytes!("../sounds/soft-signin.wav");
 const SOFT_SIGNOUT: &[u8] = include_bytes!("../sounds/soft-signout.wav");
+const DEFAULT_REQUEST: &[u8] = include_bytes!("../sounds/default-request.wav");
+const SOFT_REQUEST: &[u8] = include_bytes!("../sounds/soft-request.wav");
 
 /// Whether this event should make a sound, given the saved Options.
-pub fn should_play(kind: &str, signin: bool, signout: bool, pack: &str) -> bool {
+pub fn should_play(kind: &str, on: Toggles, pack: &str) -> bool {
     if pack == "none" {
         return false;
     }
     match kind {
-        "signin" => signin,
-        "signout" => signout,
+        "signin" => on.signin,
+        "signout" => on.signout,
+        "request" => on.request,
         _ => false,
+    }
+}
+
+/// The Options > Sounds checkboxes.
+#[derive(Clone, Copy, Debug)]
+pub struct Toggles {
+    pub signin: bool,
+    pub signout: bool,
+    pub request: bool,
+}
+
+/// Friend sign-in/out sounds are off until ticked; the friend-request sound is on
+/// unless it's unticked.
+pub fn toggle(saved: Option<&str>, default_on: bool) -> bool {
+    match saved {
+        Some("1") => true,
+        Some("0") => false,
+        _ => default_on,
     }
 }
 
@@ -26,19 +47,23 @@ fn wav_for(kind: &str, pack: &str) -> Option<&'static [u8]> {
     match (pack, kind) {
         ("soft", "signin") => Some(SOFT_SIGNIN),
         ("soft", "signout") => Some(SOFT_SIGNOUT),
+        ("soft", "request") => Some(SOFT_REQUEST),
         (_, "signin") => Some(DEFAULT_SIGNIN),
         (_, "signout") => Some(DEFAULT_SIGNOUT),
+        (_, "request") => Some(DEFAULT_REQUEST),
         _ => None,
     }
 }
 
-/// Play a sign-in or sign-out sound when the user has that option on.
+/// Play a sign-in, sign-out or friend-request sound when the user has that option on.
 pub fn maybe_play(app: &AppHandle, kind: &str) {
-    // Settings default to off (same as the Options checkboxes).
-    let signin = setting(app, "sound_signin").as_deref() == Some("1");
-    let signout = setting(app, "sound_signout").as_deref() == Some("1");
+    let on = Toggles {
+        signin: toggle(setting(app, "sound_signin").as_deref(), false),
+        signout: toggle(setting(app, "sound_signout").as_deref(), false),
+        request: toggle(setting(app, "sound_request").as_deref(), true),
+    };
     let pack = setting(app, "sound_pack").unwrap_or_else(|| "default".into());
-    if !should_play(kind, signin, signout, &pack) {
+    if !should_play(kind, on, &pack) {
         return;
     }
     let Some(bytes) = wav_for(kind, &pack) else {
@@ -79,12 +104,34 @@ mod tests {
 
     #[test]
     fn respects_toggles_and_pack() {
-        assert!(should_play("signin", true, false, "default"));
-        assert!(!should_play("signin", false, true, "default"));
-        assert!(should_play("signout", false, true, "soft"));
-        assert!(!should_play("signin", true, true, "none"));
-        assert!(!should_play("request", true, true, "default"));
+        let t = |signin, signout, request| Toggles {
+            signin,
+            signout,
+            request,
+        };
+        assert!(should_play("signin", t(true, false, false), "default"));
+        assert!(!should_play("signin", t(false, true, true), "default"));
+        assert!(should_play("signout", t(false, true, false), "soft"));
+        assert!(!should_play("signin", t(true, true, true), "none"));
+        assert!(should_play("request", t(false, false, true), "default"));
+        assert!(!should_play("request", t(true, true, false), "default"));
+        assert!(!should_play("request", t(true, true, true), "none"));
         assert!(wav_for("signin", "default").unwrap().starts_with(b"RIFF"));
         assert!(wav_for("signout", "soft").unwrap().starts_with(b"RIFF"));
+    }
+
+    #[test]
+    fn request_sound_defaults_on_and_matches_packs() {
+        assert!(toggle(None, true));
+        assert!(!toggle(Some("0"), true));
+        assert!(toggle(Some("1"), true));
+        assert!(!toggle(None, false));
+        assert!(!toggle(Some("junk"), false));
+        for (pack, other) in [("default", "soft"), ("soft", "default")] {
+            let req = wav_for("request", pack).unwrap();
+            assert!(req.starts_with(b"RIFF"));
+            assert_ne!(req, wav_for("signin", pack).unwrap());
+            assert_ne!(req, wav_for("request", other).unwrap());
+        }
     }
 }

@@ -853,4 +853,74 @@ mod tests {
         assert_eq!(days.get("2026-09-22"), Some(&594));
         assert_eq!(days.get("2026-09-23"), Some(&601));
     }
+
+    #[test]
+    fn wow_forever_milestone_uses_post_split_total() {
+        let mut t = tracker();
+        let split = crate::store::WOW_FOREVER_BETA_SPLIT_AT;
+        t.store
+            .upsert_game(
+                "wow_forever",
+                "World of Warcraft: Forever",
+                "signature",
+                None,
+                split - 10,
+            )
+            .unwrap();
+        // Combined pre+post is 10 minutes short of 250h; without the split a
+        // 20-minute session would toast 250. After the split it must not.
+        let pre = t
+            .store
+            .open_session(
+                "beta",
+                "wow_forever",
+                split - 200_000,
+                "signature",
+                None,
+                "t",
+            )
+            .unwrap();
+        let mut days = BTreeMap::new();
+        days.insert("2026-10-20".into(), 28 * 3600 + 30 * 60);
+        t.store
+            .close_session(
+                pre,
+                "wow_forever",
+                split - 100,
+                28 * 3600 + 30 * 60,
+                0,
+                &days,
+            )
+            .unwrap();
+        let post = t
+            .store
+            .open_session("live", "wow_forever", split + 10, "signature", None, "t")
+            .unwrap();
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-03".into(), 221 * 3600 + 20 * 60);
+        t.store
+            .close_session(
+                post,
+                "wow_forever",
+                split + 1_000,
+                221 * 3600 + 20 * 60,
+                0,
+                &days,
+            )
+            .unwrap();
+        t.store.apply_wow_forever_beta_split().unwrap();
+
+        let (_, ev) = run(
+            &mut t,
+            split + 10_000,
+            20 * 60,
+            &[det("wow_forever")],
+            |_| 0,
+        );
+        assert!(
+            ev.iter()
+                .all(|e| !matches!(e, TrackerEvent::Milestone { hours: 250, .. })),
+            "{ev:?}"
+        );
+    }
 }

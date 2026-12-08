@@ -288,6 +288,8 @@ const ALLOWED: &[&str] = &[
     "sound_signin",
     "sound_signout",
     "sound_pack",
+    // next build: Options > Sounds "Play a sound when someone sends me a friend request" (default on)
+    "sound_request",
     "custom_status",
     "custom_groups",
     "hidden_groups",

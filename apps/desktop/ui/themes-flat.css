@@ -859,3 +859,10 @@ html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-gm] > .gi { display:
 html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-gm] > .gi svg, html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-gm] > .gi img { width: 18px !important; height: 18px !important; display: block; }
 html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-gm]::after { left: 20px; top: 50%; width: 9px; height: 9px; margin-top: 3px; border-width: 2px; z-index: 2; }
 html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-ico=game][data-noav]::after { left: 13px; top: 50%; width: 8px; height: 8px; margin-top: -4px; border: 0; }
+
+/* next build: Flat Navy / Flat Grey, default side panel (Activity Report + Installed Games): at the
+   default 180px panel width "Activity Report" broke onto two lines next to "More". Trim the side
+   gutters there (14px -> 10px) and the heading row's side padding (12px -> 4px) so it fits on one line
+   at every text size. The friend panel (with its header) keeps its gutters. Cobalt is untouched. */
+html[class*=theme-flat] body.skin-dark .side-scroll .gs-vp:not(:has(.sf-head)) { padding-left: 10px; padding-right: 10px; }
+html[class*=theme-flat] body.skin-dark .side-scroll .gs-vp:not(:has(.sf-head)) .side-sec { padding-left: 4px; padding-right: 4px; }

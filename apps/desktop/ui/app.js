@@ -225,6 +225,8 @@
   (params.get('features') || localStorage.getItem('fl-features') || '')
     .split(',').filter(k => k in FEATURES).forEach(k => { FEATURES[k] = true; });
   const tabOn = t => t === 'friends' || FEATURES[t] === true;
+  // Message on Discord (side panel) stays hidden until Discord linking exists.
+  const DISCORD_DM = false;
 
   /* ---------------- state ---------------- */
   const state = {
@@ -578,16 +580,17 @@
   }
   function renderActivity() {
     let h = `<div class="av"><div class="xf-head av-head"><span class="c-name" style="width:auto;flex:1">Your Activity</span><span class="av-when">When</span></div>`;
-    h += `<div class="fl-mock">Friends' activity arrives in a later update. For now this is what Fraglink logged on this PC.</div>`;
+    h += `<div class="fl-mock">Your friends' activity is on <a data-action="activity-web">playfraglink.com</a>. Here's what Fraglink logged on this PC.</div>`;
     if (!LIVE.activity.length) h += `<div class="fl-empty">Nothing yet. Start a game and it shows up here.</div>`;
     let cur = null;
     for (const a of LIVE.activity) {
+      if (a.payload && a.payload.retracted) continue;
       const lbl = dayLabel(a.ts);
       if (lbl !== cur) { cur = lbl; h += `<div class="xf-sec s-day"><i class="tri"></i>${esc(lbl)}</div>`; }
       const kindTile = a.game_id ? ensureGame(a.game_id, a.game_name) : '_new';
       h += `<div class="av-row" data-tip="${esc(new Date(a.ts * 1000).toLocaleString())}"><i class="gi">${gameIcon(kindTile)}</i><div class="av-tx"><b class="me">You</b> ${activityHtml(a)}</div><span class="av-t">${esc(whenLabel(a.ts))}</span></div>`;
     }
-    h += `<div class="st-link"><a data-action="website">&raquo; All activity on playfraglink.com (later)</a></div></div>`;
+    h += `<div class="st-link"><a data-action="activity-web">&raquo; All activity on playfraglink.com</a></div></div>`;
     list.innerHTML = h;
   }
   function pendingReqCount() {
@@ -657,7 +660,7 @@
     const inst = (CATALOG || []).filter(g => g.installed && !g.excluded);
     const games = CATALOG === null ? '<li><span>Looking for games…</span></li>'
       : inst.map(g => { const id = ensureGame(g.id, g.name); return `<li data-tip="${esc(g.game_path || g.detect_path || '')}"><i class="gi">${gameIcon(id)}</i><span>${esc(g.name)}</span>${g.can_launch ? `<a data-action="launch" data-game="${esc(g.id)}">Launch</a>` : ''}</li>`; }).join('') || '<li><span>No games found on this PC yet.</span></li>';
-    return `<div class="side-sec"><h4>${inst.length} Installed Game${inst.length === 1 ? '' : 's'}</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
+    return `<div class="side-sec"><h4 data-tip="${inst.length} installed game${inst.length === 1 ? '' : 's'}">Installed (${inst.length})</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
   }
   function fmtMins(m) { m = Math.max(0, Math.round(m)); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; }
   function agoText(iso) {
@@ -761,9 +764,9 @@
         if (rows) h += sfSec('Stats') + rows;
       }
     }
-    // Footer: View Profile, Message on Discord (only when the friend has Discord linked), Mute pop-ups
+    // Footer: View Profile, Message on Discord (hidden until Discord linking exists), Mute pop-ups
     h += `<div class="sf-foot"><button class="dk-btn" data-action="friend-profile" data-handle="${H}">View Profile</button>`;
-    if (f.discord) h += `<button class="dk-btn" data-action="chat">Message on Discord</button>`;
+    if (DISCORD_DM && f.discord) h += `<button class="dk-btn" data-action="chat">Message on Discord</button>`;
     if (f.real && (f.kind === 'playing' || f.kind === 'online' || f.kind === 'off')) {
       const muted = (LIVE.friends.muted || []).includes(f.handle.toLowerCase());
       h += `<a class="sf-small" data-action="friend-mute" data-handle="${H}" data-mute="${muted ? 0 : 1}">${muted ? 'Unmute' : 'Mute'} pop-ups</a>`;
@@ -817,7 +820,8 @@
     chat.style.left = (app.offsetLeft + w) + 'px'; chat.style.top = (app.offsetTop + 30) + 'px';
   }
   function openChat(id) {
-    if (document.body.classList.contains('app-mode')) { notice('Chat', 'Fraglink has no built-in chat. Once friends arrive (a later update), the chat button opens your friend on Discord.'); return; }
+    // The app has no built-in chat; Message on Discord comes back once Discord linking exists.
+    if (document.body.classList.contains('app-mode')) return;
     const f = FRIENDS.find(x => x.id === id) || FRIENDS[0];
     state.chatWith = f.id; state.sel = f.id;
     chat.hidden = false; $('#task-chat').hidden = false; $('#task-chat').textContent = f.name + ' - Instant Message';
@@ -1098,6 +1102,8 @@
     d.style.top = '56px';
   }
   const LATER = 'This lives on the Fraglink website, which arrives in a later update. Your hours are already being recorded on this PC.';
+  // Open a page of the live site in the browser (browser preview: a new tab).
+  const openSite = page => { if (TAURI && FLB.openWebsite) FLB.openWebsite(page).catch(toastErr); else open('https://playfraglink.com/' + page, '_blank'); };
   function minimize() { if (TAURI) { FLB.hide(); return; } $('#app').hidden = true; $('#task-app').classList.remove('active'); }
   function restore() { $('#app').hidden = false; $('#task-app').classList.add('active'); }
   // Short status message at the bottom of the main window (fades after a few seconds).
@@ -1236,7 +1242,8 @@
     },
     'changelog-web': () => { const u = 'https://playfraglink.com/changelog'; if (FLB.openUrl) FLB.openUrl(u).catch(() => {}); else open(u, '_blank'); },
     'detect-skip': () => { state.detectRun = false; if (TAURI) saveSetting('games_detected_once', '1'); render(); },
-    'activity-more': () => { if (tabOn('activity')) { state.tab = 'activity'; render(); } else notice('Activity Report', 'The full Activity Report (all of your friends\' recent games, with filters) arrives with the Fraglink website. The side panel shows the latest few.'); },
+    'activity-more': () => { if (tabOn('activity')) { state.tab = 'activity'; render(); } else actions['activity-web'](); },
+    'activity-web': () => openSite('friends'),
     'status-menu': a => statusMenu(a),
     'games': () => openOptions('games'),
     'web': a => { if (TAURI && FLB.openWebsite) FLB.openWebsite(a.dataset.page).catch(toastErr); else notice('Fraglink website', LATER); },
@@ -1294,7 +1301,7 @@
       notice('About Fraglink', `<div class="about-box"><img class="about-lock" src="brand/v28-lockup.svg" alt="Fraglink" draggable="false"><b class="about-ver">Fraglink ${esc(v)}</b><div class="about-slogan">PLAY. CONNECT. TRACK.</div>
         <p>Track your game hours and see what friends are playing.</p><p class="about-c">\u00a9 2026 Lucrona. All rights reserved.</p>
         <p class="about-credits">Logo: <i>Split Orbit</i>. Fonts: Saira Expanded, Russo One (SIL OFL 1.1), Wine Tahoma clone (LGPL).</p></div>`); },
-    'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) { notice('Chat', 'Fraglink has no built-in chat. Linking Discord so this opens a DM arrives in a later update.'); return; } openChat(state.sel); },
+    'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) return; openChat(state.sel); },
     'join': () => notice('Join Game', 'Joining friends arrives with friends in a later update.'),
     'clear-sel': () => { state.sel = null; render(); },
     'download': () => notice('Download', 'You are already running Fraglink.'),

@@ -593,6 +593,7 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
             message,
         } => {
             refresh(app, client);
+            crate::sounds::maybe_play(app, "request");
             let p = prefs(app);
             if p.toasts
                 && setting(app, "friend_request_toasts").as_deref() != Some("0")
