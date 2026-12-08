@@ -33,6 +33,8 @@ test('shipped changelog.html has mid-November history and does not jump 4 Nov to
     '0.3.0-beta.11',
     '0.3.0-beta.11.1',
     '0.3.0-beta.11.2',
+    '0.3.0-beta.11.3',
+    '8 December 2026',
     '10 November 2026',
     '11 November 2026',
     '12 November 2026',

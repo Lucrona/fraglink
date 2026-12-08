@@ -5,6 +5,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.3.0-beta.11.3] - 2026-12-08
+
 ### New
 - Friend-request sound: Options › Sounds has a new box, "Play a sound when someone sends me a friend request". It's on by default, and it uses whichever sound pack you've picked (Fraglink or Soft).
 
