@@ -2003,14 +2003,17 @@ pages.profile = async () => {
   const poppable = c => FEATURES.wow_characters && !c.hidden && (c.details_enabled === true || c.game_id === "wow" && c.verified);
   const wowCard = (c, showRealm = true) => {
     const col = WOW.color(c.class), cls = WOW.cls(c.class);
-    const tick = c.verified ? `<span class="wc-tick" title="On the linked Battle.net account">✓</span>` : "";
+    const tick = c.verified ? `<span class="wc-tick" title="On the linked Battle.net account" aria-label="Verified on the linked Battle.net account">✓</span>` : "";
     const guild = c.show_guild && c.guild ? `<div class="wc-g">${wowGuildText(c.guild, wowGuildArmory(c))}</div>` : "";
-    const realm = showRealm && wowRealm(c) ? `<div class="wc-realm">${esc(wowRealm(c))}</div>` : "";
+    const faction = String(c.faction || "").toUpperCase(), facName = faction === "HORDE" ? "Horde" : faction === "ALLIANCE" ? "Alliance" : "";
+    const fac = facName ? `<span class="wc-fac wc-fac-${facName.toLowerCase()}">${factionCrest(c.faction)}${facName}</span>` : "";
+    const realm = showRealm && wowRealm(c) ? `<span class="wc-realm" title="${esc(wowRealm(c))}">${esc(wowRealm(c))}</span>` : "";
+    const foot = fac || realm ? `<div class="wc-foot">${fac}${realm}</div>` : "";
     const ini = esc(String(c.name || "?").slice(0, 2));
     const lvl = Number(c.level) > 0 ? `Level ${c.level}` : "";
     const line = [lvl && `<span class="wc-lv">${esc(lvl)}</span>`, cls && `<span class="wc-cl">${esc(cls)}</span>`].filter(Boolean).join(" ");
     const open = poppable(c);
-    return `<div class="wc${open ? " wc-click" : ""}" style="--cls:${col}"${open ? ` data-wcid="${esc(c.id)}" tabindex="0" role="button" aria-label="Open ${esc(c.name)} character details"` : ""}><div class="wc-p"><span class="wc-ini">${ini}</span>${WOWAV.image(c, 'class="r" loading="lazy"')}</div><div class="wc-t"><b>${esc(c.name)}${factionCrest(c.faction)}${tick}</b>${line ? `<div class="wc-meta">${line}</div>` : ""}${guild}${realm}</div></div>`;
+    return `<div class="wc${open ? " wc-click" : ""}" style="--cls:${col}"${open ? ` data-wcid="${esc(c.id)}" tabindex="0" role="button" aria-label="Open ${esc(c.name)} character details"` : ""}><div class="wc-p"><span class="wc-ini">${ini}</span>${WOWAV.image(c, 'class="r" loading="lazy"')}${tick}</div><div class="wc-t"><div class="wc-n">${esc(c.name)}</div>${line ? `<div class="wc-meta">${line}</div>` : ""}${guild}${foot}</div></div>`;
   };
   const wireWowPop = () => {
     if (root._wowpop) return;

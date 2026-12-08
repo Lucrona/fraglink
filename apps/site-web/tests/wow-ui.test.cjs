@@ -108,3 +108,15 @@ test('guild names on cards link to the Armory and keep a hover underline', () =>
   assert.ok(css.includes('.wc-g a,.cp-gu a{color:inherit;text-decoration:none}'));
   assert.ok(css.includes('text-decoration:underline'));
 });
+
+test('portrait-tile cards: tick on the portrait, faction and realm/ruleset in the footer, same class hooks', () => {
+  const card = source.slice(source.indexOf('const wowCard ='), source.indexOf('const wireWowPop ='));
+  const css = readFileSync(__dirname + '/../static/assets/site.css', 'utf8');
+  assert.ok(card.includes('class="wc-p"') && card.includes('${tick}</div><div class="wc-t">'), 'tick sits inside the portrait');
+  assert.ok(card.includes('class="wc-foot"') && card.includes('class="wc-fac') && card.includes('class="wc-realm"'));
+  // popup refresh hooks keep working
+  for (const hook of ['wc-lv', 'wc-cl', 'wc-g']) assert.ok(card.includes(hook), hook);
+  assert.ok(card.includes('factionCrest(c.faction)') && card.includes('wowGuildText(c.guild'));
+  assert.ok(css.includes('.wc-p:has(.r:not([data-wow-fallback]))'), 'class icon gets its own round frame');
+  assert.ok(css.includes('.wc-tick{position:absolute'));
+});
