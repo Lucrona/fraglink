@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixes
 - Activity Report's "More" link in the side panel opens playfraglink.com now, instead of saying the report "arrives with the Fraglink website"
 - The hidden Activity tab no longer says "(later)". Its banner and link point at the live site
+- The side panel's "8 Installed Games" heading was breaking onto two lines in every skin. It now reads "Installed (8)", on one line at every text size, and hovering shows the full "8 installed games"
 - Flat Navy and Flat Grey: "Activity Report" in the side panel was breaking onto two lines at the default panel width. It fits on one line now, at every text size
 - The "Message on Discord" button in the side panel is hidden until Discord linking exists, so it doesn't pop up a "later update" notice. Double-clicking a friend or pressing Enter doesn't bring that notice up either
 - On a PC that still stored WoW Forever Beta hours as WoW Forever (from before the 28 Oct 2026 split), the app could pop up a 250-hour milestone too early. Those older sessions are now counted as Forever Beta, same as the website, and a milestone that only fired because of the mix is taken off Activity. Your hours aren't removed.

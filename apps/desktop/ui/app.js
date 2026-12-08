@@ -660,7 +660,7 @@
     const inst = (CATALOG || []).filter(g => g.installed && !g.excluded);
     const games = CATALOG === null ? '<li><span>Looking for games…</span></li>'
       : inst.map(g => { const id = ensureGame(g.id, g.name); return `<li data-tip="${esc(g.game_path || g.detect_path || '')}"><i class="gi">${gameIcon(id)}</i><span>${esc(g.name)}</span>${g.can_launch ? `<a data-action="launch" data-game="${esc(g.id)}">Launch</a>` : ''}</li>`; }).join('') || '<li><span>No games found on this PC yet.</span></li>';
-    return `<div class="side-sec"><h4>${inst.length} Installed Game${inst.length === 1 ? '' : 's'}</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
+    return `<div class="side-sec"><h4 data-tip="${inst.length} installed game${inst.length === 1 ? '' : 's'}">Installed (${inst.length})</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
   }
   function fmtMins(m) { m = Math.max(0, Math.round(m)); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; }
   function agoText(iso) {
