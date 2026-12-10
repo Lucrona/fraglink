@@ -408,6 +408,10 @@ pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> 
         Ok(res) => {
             let d = format!("{} games from 1 account", res.games);
             crate::admin::record_job(state, "steam_sync", Some(&d), true).await;
+            // older steam:<appid> rows whose app id the games list now knows
+            if let Err(e) = crate::steam_remap::run(state).await {
+                tracing::warn!("steam remap after import: {e:?}");
+            }
         }
         // signed-in user mistakes, not a sync run
         Err(e) if matches!(e.code, "steam_not_linked" | "steam_sync_cooldown") => {}

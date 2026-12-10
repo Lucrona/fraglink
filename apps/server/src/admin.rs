@@ -3046,6 +3046,39 @@ async fn merge_preview(
     Ok(Json(v))
 }
 
+/// The row moves of a merge: everything recorded under `id` goes to `into` (moved,
+/// never copied or added together) and `id` is retired as merged, so later reports
+/// of `id` count as `into`. Shared by Admin merge and the Steam auto-remap.
+pub(crate) async fn move_rows_and_retire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    into: &str,
+    by: Option<uuid::Uuid>,
+) -> ApiResult<()> {
+    for q in [
+        "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
+        "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
+        "UPDATE steam_playtime SET game_id = $2 WHERE game_id = $1",
+        "INSERT INTO hidden_games(user_id, game_id) SELECT user_id, $2 FROM hidden_games WHERE game_id = $1 ON CONFLICT DO NOTHING",
+        "DELETE FROM hidden_games WHERE game_id = $1 AND $2::text IS NOT NULL",
+        "UPDATE presence SET game_id = $2, game_name = NULL WHERE game_id = $1",
+        "UPDATE game_retirements SET successor_id = $2 WHERE successor_id = $1 AND merged",
+        "UPDATE unknown_games SET status = 'mapped', mapped_to = $2, decided_at = now() WHERE game_id = $1",
+    ] {
+        sqlx::query(q).bind(id).bind(into).execute(&mut **tx).await?;
+    }
+    sqlx::query(
+        "INSERT INTO game_retirements(game_id, successor_id, retired_by, exes, partial, merged)
+         VALUES($1, $2, $3, '{}', false, true)",
+    )
+    .bind(id)
+    .bind(into)
+    .bind(by)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 #[derive(Deserialize)]
 struct MergeReq {
     into: String,
@@ -3082,27 +3115,7 @@ async fn merge_into(
     names::ensure_game_row(&st, &into).await?;
     names::ensure_game_row(&st, &id).await?;
     let mut tx = st.db.begin().await?;
-    for q in [
-        "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
-        "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
-        "UPDATE steam_playtime SET game_id = $2 WHERE game_id = $1",
-        "INSERT INTO hidden_games(user_id, game_id) SELECT user_id, $2 FROM hidden_games WHERE game_id = $1 ON CONFLICT DO NOTHING",
-        "DELETE FROM hidden_games WHERE game_id = $1 AND $2::text IS NOT NULL",
-        "UPDATE presence SET game_id = $2, game_name = NULL WHERE game_id = $1",
-        "UPDATE game_retirements SET successor_id = $2 WHERE successor_id = $1 AND merged",
-        "UPDATE unknown_games SET status = 'mapped', mapped_to = $2, decided_at = now() WHERE game_id = $1",
-    ] {
-        sqlx::query(q).bind(&id).bind(&into).execute(&mut *tx).await?;
-    }
-    sqlx::query(
-        "INSERT INTO game_retirements(game_id, successor_id, retired_by, exes, partial, merged)
-         VALUES($1, $2, $3, '{}', false, true)",
-    )
-    .bind(&id)
-    .bind(&into)
-    .bind(s.user.id)
-    .execute(&mut *tx)
-    .await?;
+    move_rows_and_retire(&mut tx, &id, &into, Some(s.user.id)).await?;
     let from_name = from["public_name"]
         .as_str()
         .or(from["name"].as_str())
