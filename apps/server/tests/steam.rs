@@ -200,7 +200,7 @@ async fn link_by_vanity_and_import(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
-async fn resync_keeps_an_existing_steam_snapshot_on_its_id(pool: PgPool) {
+async fn resync_moves_an_old_steam_snapshot_onto_its_game(pool: PgPool) {
     let (app, _) = app_with_mock(pool.clone(), Some(KEY)).await;
     let t = signup(&app, "keep@example.com", "keeper").await;
     let r = api(
@@ -249,28 +249,28 @@ async fn resync_keeps_an_existing_steam_snapshot_on_its_id(pool: PgPool) {
     .unwrap();
     let r = api(&app, "POST", "/api/v1/steam/sync", Some(&t), None).await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    // an old steam:730 history moves onto the game the app id belongs to (cs2), the
+    // same row moves as Admin merge: nothing copied, added together or dropped
     let (gid, minutes): (String, i32) = sqlx::query_as(
         "SELECT game_id, minutes_forever FROM steam_playtime WHERE steam_appid = 730",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(gid, "steam:730");
+    assert_eq!(gid, "cs2");
     assert_eq!(
         minutes, 61234,
         "the Steam counter refreshes on the same row"
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>(
-            "SELECT count(*) FROM steam_playtime WHERE steam_appid = 730 AND game_id = 'cs2'"
-        )
-        .fetch_one(&pool)
-        .await
-        .unwrap(),
-        0
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM steam_playtime WHERE steam_appid = 730")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions WHERE game_id = 'steam:730'")
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions WHERE game_id = 'cs2'")
             .fetch_one(&pool)
             .await
             .unwrap(),
@@ -278,12 +278,21 @@ async fn resync_keeps_an_existing_steam_snapshot_on_its_id(pool: PgPool) {
     );
     assert_eq!(
         sqlx::query_scalar::<_, i64>(
-            "SELECT coalesce(sum(minutes),0) FROM hours_entries WHERE game_id = 'steam:730' AND tier = 'imported'"
+            "SELECT coalesce(sum(minutes),0) FROM hours_entries WHERE game_id = 'cs2' AND tier = 'imported'"
         )
         .fetch_one(&pool)
         .await
         .unwrap(),
         80
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM game_retirements WHERE game_id = 'steam:730' AND successor_id = 'cs2' AND merged"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
     );
     let dota: String =
         sqlx::query_scalar("SELECT game_id FROM steam_playtime WHERE steam_appid = 570")

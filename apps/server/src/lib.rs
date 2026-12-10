@@ -57,6 +57,7 @@ pub mod seo;
 pub mod sig;
 pub mod status;
 pub mod steam;
+pub mod steam_remap;
 pub mod suggested_merge;
 pub mod turnstile;
 pub mod web;

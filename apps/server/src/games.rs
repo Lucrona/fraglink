@@ -367,6 +367,10 @@ pub async fn refresh_loop(st: AppState) {
                     loaded = true;
                     // first-seen dates and Admin's list of what changed
                     crate::all_games::track_list(&st).await;
+                    // Steam hours saved before this list knew their app id
+                    if let Err(e) = crate::steam_remap::run(&st).await {
+                        tracing::warn!("steam remap after games list load: {e:?}");
+                    }
                 }
                 Ok(Err(e)) => {
                     tracing::warn!("detectable list build failed: {e:#}");
