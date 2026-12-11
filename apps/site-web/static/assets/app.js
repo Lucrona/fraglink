@@ -1715,7 +1715,7 @@ pages.game = async () => {
       </section>`
     : `<section class="panel">
         <h2><span class="tab">News</span></h2>
-        <div class="body"><p class="empty">No news feed for this game yet. If you know an official one, <a href="/contact">tell us</a>.</p></div>
+        <div class="body"><p class="empty">No news for this game yet.</p></div>
       </section>`;
   const info = d.info || {};
   const rows = [["Developer", info.developer], ["Publisher", info.publisher], ["Released", info.release_date], ["Genres", info.genres], ["Platforms", info.platforms]]
