@@ -138,7 +138,7 @@ test('game page shows a description, tidy empty fallbacks, and never hides the l
   assert.match(body, /gp-about/);
   assert.match(body, /From Wikipedia/);
   assert.match(body, /description_source/);
-  assert.match(body, /No news feed for this game yet/);
+  assert.match(body, /No news for this game yet/);
   assert.match(body, /We don't have store or catalogue info/);
   assert.match(body, /Hours and player counts show up once someone plays this/);
   assert.match(body, /d\.min_players/);

@@ -32,6 +32,9 @@ const SEO_END: &str = "<!--/seo-->";
 const PAGE_HTML: &str = "games-one.html";
 pub(crate) const MAX_NEWS: usize = 8;
 pub(crate) const MAX_FEED_ITEMS: usize = 80;
+/// Steam news mixes in posts from other sites, some not in English. Ask for
+/// more than we show so a page can still fill up after those are dropped.
+pub(crate) const STEAM_NEWS_FETCH: usize = 100;
 pub(crate) const MAX_FEED_BYTES: usize = 512_000;
 pub(crate) const FEED_UA: &str = "Fraglink/1.0 (https://playfraglink.com; hello@playfraglink.com)";
 const VIEW_WAIT: Duration = Duration::from_secs(2);
@@ -1157,6 +1160,9 @@ async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Optio
         .and_then(|v| v.as_array())
         .cloned()
         .unwrap_or_default();
+    // Cached rows fetched before the English-only filter can still hold
+    // Russian (and other) posts, so filter again on the way out.
+    let items = english_news(items);
     if items.is_empty() {
         return Ok((Vec::new(), None));
     }
@@ -1470,7 +1476,7 @@ async fn refresh_steam_news(st: &AppState, game_id: &str, appid: u32) -> anyhow:
         return Ok(());
     }
     let url = format!(
-        "{}/ISteamNews/GetNewsForApp/v2/?appid={appid}&count={MAX_NEWS}&maxlength=400&format=json",
+        "{}/ISteamNews/GetNewsForApp/v2/?appid={appid}&count={STEAM_NEWS_FETCH}&maxlength=400&format=json",
         st.cfg.steam_api_base.trim_end_matches('/')
     );
     match fetch_text(&url)
@@ -1496,13 +1502,24 @@ pub fn parse_steam_news(text: &str, appid: u32) -> anyhow::Result<Vec<Value>> {
         .cloned()
         .unwrap_or_default();
     let mut out = Vec::new();
-    for it in items.into_iter().take(MAX_NEWS) {
+    for it in items {
+        if out.len() >= MAX_NEWS {
+            break;
+        }
+        let foreign_feed = ["feedname", "feedlabel"].iter().any(|k| {
+            it.get(*k)
+                .and_then(|f| f.as_str())
+                .is_some_and(foreign_feed_name)
+        });
+        if foreign_feed {
+            continue;
+        }
         let title = it
             .get("title")
             .and_then(|t| t.as_str())
             .unwrap_or("Update")
             .trim();
-        if title.is_empty() {
+        if title.is_empty() || !looks_english(title) {
             continue;
         }
         let gid = it.get("gid").and_then(|g| g.as_str()).unwrap_or("");
@@ -1554,6 +1571,15 @@ async fn refresh_rss(
         .and_then(|t| parse_feed(&t).map_err(|e| anyhow::anyhow!(e)))
     {
         Ok(items) => {
+            // Drop other languages before the per-game filters cap the list.
+            let items: Vec<Value> = items
+                .into_iter()
+                .filter(|it| {
+                    it.get("title")
+                        .and_then(|t| t.as_str())
+                        .is_none_or(looks_english)
+                })
+                .collect();
             let items = crate::game_feed_defaults::refine_news(game_id, url.as_str(), items);
             upsert_news(st, game_id, &items, true, "rss").await?;
         }
@@ -2261,6 +2287,234 @@ async fn admin_save_page(
     admin_get_page(State(st), s, Path(id)).await
 }
 
+// ------------------------------------------------------------------ English-only news
+
+/// Steam news feeds that post in another language even when a headline is
+/// mostly a Latin-script game name.
+const FOREIGN_FEEDS: &[&str] = &["playground.ru", "gamemag.ru", "pressakey.com"];
+
+/// Words that are common in other Latin-script languages and rare in English
+/// headlines. Two or more of them means the post isn't in English.
+const FOREIGN_WORDS: &[&str] = &[
+    // German
+    "und",
+    "für",
+    "mit",
+    "nicht",
+    "auch",
+    "jetzt",
+    "neue",
+    "neuen",
+    "neuer",
+    "neues",
+    "wird",
+    "werden",
+    "bei",
+    "zum",
+    "zur",
+    "eine",
+    "einen",
+    "einer",
+    "einem",
+    "ist",
+    "sind",
+    "auf",
+    "aus",
+    "nach",
+    "über",
+    "erscheint",
+    "erschienen",
+    "verfügbar",
+    "aktualisierung",
+    "mehr",
+    "schon",
+    "noch",
+    "euch",
+    "ihr",
+    "wir",
+    "diese",
+    "dieser",
+    "das",
+    "der",
+    "dem",
+    "den",
+    // French
+    "pour",
+    "avec",
+    "dans",
+    "vous",
+    "nous",
+    "une",
+    "les",
+    "est",
+    "sont",
+    "sur",
+    "du",
+    "au",
+    "aux",
+    "nouveau",
+    "nouvelle",
+    "disponible",
+    "maintenant",
+    "votre",
+    "notre",
+    "cette",
+    "qui",
+    // Spanish
+    "para",
+    "los",
+    "las",
+    "una",
+    "por",
+    "del",
+    "nuevo",
+    "nueva",
+    "actualización",
+    "ya",
+    "más",
+    "juego",
+    "este",
+    "esta",
+    // Portuguese
+    "não",
+    "você",
+    "novo",
+    "nova",
+    "disponível",
+    "atualização",
+    "dos",
+    "das",
+    "está",
+    "agora",
+    // Italian
+    "della",
+    "gli",
+    "sono",
+    "aggiornamento",
+    "nel",
+    "nella",
+    // Polish
+    "jest",
+    "nie",
+    "się",
+    "oraz",
+    "dla",
+    "nowa",
+    "nowy",
+    "już",
+    // Dutch
+    "het",
+    "een",
+    "voor",
+    "niet",
+    "nieuw",
+    "nieuwe",
+    // Turkish
+    "için",
+    "yeni",
+    "bir",
+    "ile",
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum LetterScript {
+    Latin,
+    Cyrillic,
+    Other,
+}
+
+fn letter_script(c: char) -> Option<LetterScript> {
+    if !c.is_alphabetic() {
+        return None;
+    }
+    let u = c as u32;
+    // Greek capitals like Δ and α show up in English titles (Metal Gear Solid Δ).
+    if matches!(c, 'Δ' | 'α' | 'β') {
+        return Some(LetterScript::Latin);
+    }
+    let latin = u < 0x0250
+        || (0x1E00..=0x1EFF).contains(&u)
+        || (0x2C60..=0x2C7F).contains(&u)
+        || (0xA720..=0xA7FF).contains(&u)
+        || (0xAB30..=0xAB6F).contains(&u)
+        // styled letters (bold, italic, fullwidth) used in English posts
+        || (0xFF21..=0xFF3A).contains(&u)
+        || (0xFF41..=0xFF5A).contains(&u)
+        || (0x1D400..=0x1D7FF).contains(&u);
+    if latin {
+        return Some(LetterScript::Latin);
+    }
+    let cyrillic = (0x0400..=0x052F).contains(&u)
+        || (0x1C80..=0x1C8F).contains(&u)
+        || (0x2DE0..=0x2DFF).contains(&u)
+        || (0xA640..=0xA69F).contains(&u);
+    if cyrillic {
+        return Some(LetterScript::Cyrillic);
+    }
+    Some(LetterScript::Other)
+}
+
+/// Whether a news headline is English (or close enough to show). Drops
+/// headlines written mostly in another script, headlines with a couple of
+/// Cyrillic letters (Russian posts that start with the game's English name),
+/// and Latin-script headlines with several foreign stop words.
+pub fn looks_english(title: &str) -> bool {
+    let mut latin = 0usize;
+    let mut cyr = 0usize;
+    let mut other = 0usize;
+    for c in title.chars() {
+        match letter_script(c) {
+            Some(LetterScript::Latin) => latin += 1,
+            Some(LetterScript::Cyrillic) => cyr += 1,
+            Some(LetterScript::Other) => other += 1,
+            None => {}
+        }
+    }
+    let non_latin = cyr + other;
+    if non_latin > 0 {
+        if non_latin >= latin {
+            return false;
+        }
+        if cyr >= 2 {
+            return false;
+        }
+        if non_latin >= 6 && non_latin * 5 >= non_latin + latin {
+            return false;
+        }
+    }
+    let hits = title
+        .to_lowercase()
+        .split(|c: char| !c.is_alphabetic())
+        .filter(|w| !w.is_empty() && FOREIGN_WORDS.contains(w))
+        .count();
+    hits < 2
+}
+
+fn foreign_feed_name(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    if FOREIGN_FEEDS.iter().any(|f| lower.contains(f)) {
+        return true;
+    }
+    let non_latin = name
+        .chars()
+        .filter(|&c| matches!(letter_script(c), Some(s) if s != LetterScript::Latin))
+        .count();
+    non_latin >= 2
+}
+
+/// Keep only the English items, in their original order, capped at `MAX_NEWS`.
+pub fn english_news(items: Vec<Value>) -> Vec<Value> {
+    items
+        .into_iter()
+        .filter(|it| {
+            it.get("title")
+                .and_then(|t| t.as_str())
+                .is_none_or(looks_english)
+        })
+        .take(MAX_NEWS)
+        .collect()
+}
+
 // ------------------------------------------------------------------ tests
 
 #[cfg(test)]
@@ -2371,5 +2625,78 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("/news/app/730/view/123"));
+    }
+    #[test]
+    fn english_headlines_are_kept() {
+        for t in [
+            "Counter-Strike 2 Update",
+            "Patch Notes: HOTFIX S07.01",
+            "The 40% OFF SALE for METAL GEAR SOLID Δ: SNAKE EATER is underway!",
+            "Trains or Automobiles? Why not both? ¯\\_(ツ)_/¯",
+            "Bad North (绝境北方) is arriving to the Mobile market in China",
+            "Play the 𝗳𝗿𝗲𝗲 𝗱𝗲𝗺𝗼 of Cattails: Wildwood Story, the Cattails sequel! 🎉",
+            "Pokémon Legends: Z-A launches",
+            "Let It Die update",
+            "Update v1.01 released（*ﾟДﾟ）!!",
+        ] {
+            assert!(looks_english(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn foreign_headlines_are_dropped() {
+        for t in [
+            "Для Deep Rock Galactic: Survivor вышло дополнение с пустынным биомом",
+            // Russian headline that starts with the English game name
+            "Stellar Blade успешно стартовала на Nintendo Switch 2, с выпуском Stellar Blade: Blood Rain",
+            "God of War и Uncharted: Legacy of Thieves Collection выйдут в GOG",
+            "AdHoc Studio анонсировала Dispatch Season 2",
+            "ユキメ誕生日記念キャンペーン",
+            "春季特惠，江湖的故事由你书写！",
+            "『Heroes of Hammerwatch 2』が完全日本語対応！",
+            "타사 콜라보 관련 공지",
+            // Latin-script languages
+            "Submerged: Hidden Depths - Relaxploration-Abenteuer erscheint für PC und Konsolen",
+            "Purrgatory est disponible en français !",
+            "Returnal - Roguelike-Actionspiel erscheint im Februar auf der PS5",
+        ] {
+            assert!(!looks_english(t), "{t}");
+        }
+    }
+
+    #[test]
+    fn steam_news_skips_foreign_feeds_and_keeps_filling_up() {
+        let mut items = Vec::new();
+        for i in 0..6 {
+            items.push(json!({"title": format!("Для игры вышло обновление {i}"), "gid": format!("r{i}"), "date": 1731369600,
+                "feedname": "PlayGround.ru - официальная группа", "feedlabel": "PlayGround.ru - официальная группа"}));
+        }
+        // Russian feed post whose headline happens to be Latin-only
+        items.push(json!({"title": "S.T.A.L.K.E.R. 2 - Day One Patch", "gid": "r9", "date": 1731369600, "feedname": "Gamemag.ru"}));
+        items.push(json!({"title": "完蛋IP新作今日全平台上线！", "gid": "c1", "date": 1731369600, "feedname": "steam_community_announcements"}));
+        for i in 0..10 {
+            items.push(json!({"title": format!("English update {i}"), "gid": format!("e{i}"), "date": 1731369600,
+                "feedname": "steam_community_announcements", "feedlabel": "Community Announcements"}));
+        }
+        let raw = json!({"appnews": {"newsitems": items}}).to_string();
+        let n = parse_steam_news(&raw, 730).unwrap();
+        assert_eq!(n.len(), MAX_NEWS);
+        for it in &n {
+            assert!(
+                it["title"].as_str().unwrap().starts_with("English update"),
+                "{it}"
+            );
+        }
+    }
+
+    #[test]
+    fn cached_news_is_filtered_when_served() {
+        let cached = vec![
+            json!({"title": "Factorio 2.1 вышла и стала последним крупным обновлением", "url": "https://x/1"}),
+            json!({"title": "Friday Facts #449 - 2.1 Stable", "url": "https://x/2"}),
+        ];
+        let out = english_news(cached);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0]["title"], "Friday Facts #449 - 2.1 Stable");
     }
 }
