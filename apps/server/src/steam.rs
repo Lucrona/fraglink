@@ -360,7 +360,8 @@ pub async fn refresh_persona(state: &AppState, user_id: Uuid, steamid: u64) {
         .bind(steamid.to_string())
         .bind(n)
         .execute(&state.db)
-        .await;
+        .await
+        .inspect_err(|e| tracing::warn!("steam: display name for {user_id}: {e}"));
     }
 }
 
@@ -400,7 +401,54 @@ pub async fn link(state: &AppState, user_id: Uuid, steamid: u64, verified: bool)
 }
 
 /// Import official playtime for the user's linked Steam account (Tracked tier).
+/// Each run is recorded as job `steam_sync` (Admin > All games "last updated").
 pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> {
+    let r = import_inner(state, user_id).await;
+    match &r {
+        Ok(res) => {
+            let d = format!("{} games from 1 account", res.games);
+            crate::admin::record_job(state, "steam_sync", Some(&d), true).await;
+            // older steam:<appid> rows whose app id the games list now knows
+            if let Err(e) = crate::steam_remap::run(state).await {
+                tracing::warn!("steam remap after import: {e:?}");
+            }
+        }
+        // signed-in user mistakes, not a sync run
+        Err(e) if matches!(e.code, "steam_not_linked" | "steam_sync_cooldown") => {}
+        Err(e) if e.code == "steam_private" => {
+            crate::admin::record_job(state, "steam_sync", Some("account is private"), true).await;
+        }
+        Err(e) => {
+            let d = format!("failed: {}", e.code);
+            crate::admin::record_job(state, "steam_sync", Some(&d), false).await;
+        }
+    }
+    r
+}
+
+/// A games row as a Steam sync sees it: (name, Steam app id, icon hash).
+type SteamRow = (String, Option<i32>, Option<String>);
+
+/// Where a new Steam snapshot is stored. A staff fix-up wins. Otherwise a signature
+/// or the single catalogue game that lists the app id. Two catalogue games do not
+/// pick a winner. Existing rows under another id are left where they are.
+fn steam_row_id(state: &AppState, ids: &crate::detection_aliases::SteamIds, appid: u32) -> String {
+    let minted = fraglink_core::detector::steam_game_id(sigs(), appid);
+    let aliased = ids.id(&minted);
+    if aliased != minted {
+        return aliased;
+    }
+    if minted.starts_with("steam:") {
+        if let Some(db) = crate::games::detectable_db(state) {
+            if let Some(g) = db.unique_steam(appid) {
+                return g.slug.clone();
+            }
+        }
+    }
+    aliased
+}
+
+async fn import_inner(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> {
     let row: Option<(String, Option<chrono::DateTime<chrono::Utc>>)> = sqlx::query_as(
         "SELECT provider_uid, last_sync_at FROM linked_accounts WHERE user_id = $1 AND provider = 'steam'",
     )
@@ -444,19 +492,37 @@ pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> 
     let mut tx = state.db.begin().await?;
     let mut n = 0;
     let mut total = 0;
+    // The rows as they were, so changes get games.updated_at and a 'Steam sync' audit entry.
+    let gids: Vec<String> = games
+        .iter()
+        .filter(|g| g.playtime_forever > 0)
+        .map(|g| steam_row_id(state, &ids, g.appid))
+        .collect();
+    let before: std::collections::HashMap<String, SteamRow> =
+        sqlx::query_as::<_, (String, String, Option<i32>, Option<String>)>(
+            "SELECT id, name, steam_appid, steam_icon_hash FROM games WHERE id = ANY($1)",
+        )
+        .bind(&gids)
+        .fetch_all(&mut *tx)
+        .await?
+        .into_iter()
+        .map(|(id, n, a, h)| (id, (n, a, h)))
+        .collect();
+    let mut changed: Vec<(String, Option<SteamRow>, SteamRow)> = vec![];
     for g in games.iter().filter(|g| g.playtime_forever > 0) {
         let minted = fraglink_core::detector::steam_game_id(sigs(), g.appid);
-        let gid = ids.id(&minted);
-        if gid != minted {
+        let gid = steam_row_id(state, &ids, g.appid);
+        let after: Option<SteamRow> = if gid != minted {
             // counted as a game staff picked: keep that game's row as it is
-            sqlx::query(
-                "INSERT INTO games(id, name, steam_appid, verified) VALUES($1, $2, $3, true) ON CONFLICT (id) DO NOTHING",
+            sqlx::query_as(
+                "INSERT INTO games(id, name, steam_appid, verified) VALUES($1, $2, $3, true) ON CONFLICT (id) DO NOTHING
+                 RETURNING name, steam_appid, steam_icon_hash",
             )
             .bind(&gid)
             .bind(if g.name.is_empty() { gid.clone() } else { g.name.clone() })
             .bind(g.appid as i32)
-            .execute(&mut *tx)
-            .await?;
+            .fetch_optional(&mut *tx)
+            .await?
         } else {
             let name = sigs()
                 .by_steam_appid(g.appid)
@@ -468,26 +534,37 @@ pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> 
                         g.name.clone()
                     }
                 });
-            sqlx::query(
+            sqlx::query_as(
             "INSERT INTO games(id, name, steam_appid, steam_icon_hash, verified) VALUES($1, $2, $3, $4, true)
              ON CONFLICT (id) DO UPDATE SET steam_appid = COALESCE(games.steam_appid, excluded.steam_appid),
                name = CASE WHEN games.verified THEN games.name ELSE excluded.name END, verified = true,
                steam_icon_hash = CASE WHEN games.steam_appid IS NULL OR games.steam_appid = excluded.steam_appid
                                       THEN COALESCE(excluded.steam_icon_hash, games.steam_icon_hash)
-                                      ELSE games.steam_icon_hash END",
+                                      ELSE games.steam_icon_hash END
+             RETURNING name, steam_appid, steam_icon_hash",
         )
         .bind(&gid)
         .bind(&name)
         .bind(g.appid as i32)
         .bind(icon_hash(&g.img_icon_url))
-        .execute(&mut *tx)
-        .await?;
+        .fetch_optional(&mut *tx)
+        .await?
+        };
+        if let Some(a) = after {
+            let b = before.get(&gid);
+            if b != Some(&a) && !changed.iter().any(|(id, _, _)| id == &gid) {
+                changed.push((gid.clone(), b.cloned(), a));
+            }
         }
+        // A new snapshot uses the resolved id. An existing snapshot keeps its
+        // game id: catalogue mapping and a detection fix-up do not retarget,
+        // rewrite, or delete rows already stored. The minute counters still
+        // refresh, because that is the Steam total, not a move.
         sqlx::query(
             "INSERT INTO steam_playtime(user_id, steam_appid, game_id, minutes_forever, minutes_2weeks, fetched_at)
              VALUES($1, $2, $3, $4, $5, now())
              ON CONFLICT (user_id, steam_appid) DO UPDATE
-               SET game_id = excluded.game_id, minutes_forever = excluded.minutes_forever,
+               SET minutes_forever = excluded.minutes_forever,
                    minutes_2weeks = excluded.minutes_2weeks, fetched_at = excluded.fetched_at",
         )
         .bind(user_id)
@@ -500,6 +577,87 @@ pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> 
         n += 1;
         total += g.playtime_forever;
     }
+    for (gid, b, a) in &changed {
+        let row = |r: &SteamRow| serde_json::json!({ "name": r.0, "steam_appid": r.1, "icon": r.2.is_some() });
+        sqlx::query("UPDATE games SET updated_at = now() WHERE id = $1")
+            .bind(gid)
+            .execute(&mut *tx)
+            .await?;
+        // a system entry: no staff actor
+        sqlx::query(
+            "INSERT INTO admin_audit(actor_id, actor_handle, action, target, before, after)
+             VALUES(NULL, 'Steam sync', 'game.steam_sync', $1, $2, $3)",
+        )
+        .bind(gid)
+        .bind(b.as_ref().map(row))
+        .bind(row(a))
+        .execute(&mut *tx)
+        .await?;
+    }
+    if !changed.is_empty() {
+        let mut added = 0;
+        let mut renamed = 0;
+        let mut icons = 0;
+        let mut games_d = Vec::new();
+        for (gid, b, a) in &changed {
+            let was = b.as_ref();
+            let is_new = was.is_none();
+            let name_ch = was.is_some_and(|w| w.0 != a.0);
+            let icon_ch = was.is_some_and(|w| w.2 != a.2) || (is_new && a.2.is_some());
+            if is_new {
+                added += 1;
+            }
+            if name_ch {
+                renamed += 1;
+            }
+            if icon_ch {
+                icons += 1;
+            }
+            games_d.push(serde_json::json!({
+                "id": gid,
+                "name": a.0,
+                "added": is_new,
+                "renamed": name_ch,
+                "icon": icon_ch,
+            }));
+        }
+        let mut bits = Vec::new();
+        if added > 0 {
+            bits.push(format!(
+                "{added} game{} added",
+                if added == 1 { "" } else { "s" }
+            ));
+        }
+        if renamed > 0 {
+            bits.push(format!("{renamed} renamed"));
+        }
+        if icons > 0 {
+            bits.push(format!(
+                "{icons} icon{} updated",
+                if icons == 1 { "" } else { "s" }
+            ));
+        }
+        if bits.is_empty() {
+            bits.push(format!(
+                "{} catalogue row{} updated",
+                changed.len(),
+                if changed.len() == 1 { "" } else { "s" }
+            ));
+        }
+        let summary = format!("Steam sync: {}", bits.join(", "));
+        let public = added + renamed + icons > 0;
+        crate::game_history::insert(
+            &mut tx,
+            state,
+            crate::game_history::New::system("system: steam sync", "steam_sync", summary)
+                .diff(serde_json::json!({
+                    "added": added, "renamed": renamed, "icons": icons,
+                    "total": changed.len(), "games": games_d,
+                }))
+                .public(public),
+        )
+        .await?;
+    }
     sqlx::query("UPDATE linked_accounts SET sync_status = 'ok', last_sync_at = now() WHERE user_id = $1 AND provider = 'steam'")
         .bind(user_id)
         .execute(&mut *tx)
@@ -509,33 +667,6 @@ pub async fn import(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult> 
         games: n,
         minutes_total: total,
     })
-}
-
-/// Daily refresh (spec §M2 "daily sync"): import every linked account whose last
-/// sync is older than 24 h. Private profiles are retried too (users may fix the
-/// setting). Returns how many accounts imported successfully.
-pub async fn sync_due(state: &AppState, limit: i64) -> ApiResult<usize> {
-    if !state.steam.configured() {
-        return Ok(0);
-    }
-    let users: Vec<Uuid> = sqlx::query_scalar(
-        "SELECT user_id FROM linked_accounts
-         WHERE provider = 'steam' AND (last_sync_at IS NULL OR last_sync_at < now() - interval '24 hours')
-         ORDER BY last_sync_at NULLS FIRST LIMIT $1",
-    )
-    .bind(limit)
-    .fetch_all(&state.db)
-    .await?;
-    let mut ok = 0;
-    for u in users {
-        match import(state, u).await {
-            Ok(_) => ok += 1,
-            Err(e) => tracing::info!("daily steam sync for {u}: {}", e.code),
-        }
-        // Stay far below the Steam Web API's ~100k calls/day.
-        tokio::time::sleep(Duration::from_millis(1500)).await;
-    }
-    Ok(ok)
 }
 
 /// A valid Steam icon hash (40 lower-case hex chars), or None.

@@ -1,0 +1,297 @@
+//! Public Games page filter: adult/junk titles stay off `/games` and search,
+//! staff can override, and hours / profile / game pages stay available.
+mod common;
+use axum::http::StatusCode;
+use common::*;
+use serde_json::json;
+use sqlx::PgPool;
+
+const PAGE: &str = "<!doctype html><html><head>\n<!--seo--><title>Games · Fraglink</title><!--/seo-->\n</head><body><div data-game-root>x</div></body></html>";
+
+fn app_with_site(pool: PgPool, tag: &str) -> axum::Router {
+    let dir = std::env::temp_dir().join(format!("fraglink-cf-{tag}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("games-one.html"), PAGE).unwrap();
+    fraglink_server::router(state_with(pool, |c| c.site_dir = dir))
+}
+
+async fn seed_game(pool: &PgPool, id: &str, name: &str, appid: Option<i32>) {
+    sqlx::query(
+        "INSERT INTO games (id, name, verified, steam_appid) VALUES ($1, $2, true, $3)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, verified = true, steam_appid = excluded.steam_appid",
+    )
+    .bind(id)
+    .bind(name)
+    .bind(appid)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_details(
+    pool: &PgPool,
+    id: &str,
+    appid: Option<i32>,
+    typ: &str,
+    name: &str,
+    ids: &[i32],
+) {
+    let details = json!({
+        "type": typ,
+        "name": name,
+        "content_descriptors": { "ids": ids, "notes": null }
+    });
+    sqlx::query(
+        "INSERT INTO game_feed_cache (game_id, steam_appid, details_json, details_ok, details_fetched_at)
+         VALUES ($1, $2, $3, true, now())
+         ON CONFLICT (game_id) DO UPDATE SET
+           steam_appid = excluded.steam_appid,
+           details_json = excluded.details_json,
+           details_ok = true,
+           details_fetched_at = now()",
+    )
+    .bind(id)
+    .bind(appid)
+    .bind(&details)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+fn ids_in(cat: &serde_json::Value) -> Vec<String> {
+    cat["games"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|g| g[0].as_str().unwrap().to_string())
+        .collect()
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn auto_hides_adult_and_demo_keeps_normal_and_hours(pool: PgPool) {
+    let app = app_with_site(pool.clone(), "auto");
+    seed_game(&pool, "stardew_valley", "Stardew Valley", Some(413150)).await;
+    seed_game(&pool, "being_a_dik", "Being a DIK", Some(1070770)).await;
+    seed_game(&pool, "brotato_demo", "Brotato Demo", Some(1942280)).await;
+    seed_game(&pool, "cs2", "Counter-Strike 2", Some(730)).await;
+    seed_game(
+        &pool,
+        "little_nightmares_ii",
+        "Little Nightmares II",
+        Some(1443440),
+    )
+    .await;
+    seed_details(
+        &pool,
+        "stardew_valley",
+        Some(413150),
+        "game",
+        "Stardew Valley",
+        &[],
+    )
+    .await;
+    seed_details(
+        &pool,
+        "being_a_dik",
+        Some(1070770),
+        "game",
+        "Being a DIK",
+        &[1, 3, 4, 5],
+    )
+    .await;
+    seed_details(
+        &pool,
+        "brotato_demo",
+        Some(1942280),
+        "demo",
+        "Brotato Demo",
+        &[],
+    )
+    .await;
+    seed_details(&pool, "cs2", Some(730), "game", "Counter-Strike 2", &[2, 5]).await;
+    seed_details(
+        &pool,
+        "little_nightmares_ii",
+        Some(1443440),
+        "demo",
+        "Little Nightmares II Demo",
+        &[],
+    )
+    .await;
+
+    let tok = signup(&app, "pat@example.com", "pat").await;
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, game_id, started_at, ended_at, duration_s)
+         SELECT gen_random_uuid(), id, 'being_a_dik', now() - interval '2 hours', now() - interval '1 hour', 3600
+         FROM users WHERE handle = 'pat'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let cat = api(&app, "GET", "/api/v1/games/catalogue", None, None)
+        .await
+        .json();
+    let ids = ids_in(&cat);
+    assert!(ids.contains(&"stardew_valley".into()), "{ids:?}");
+    assert!(
+        ids.contains(&"cs2".into()),
+        "violence/mature must stay, got {ids:?}"
+    );
+    assert!(
+        ids.contains(&"little_nightmares_ii".into()),
+        "full game name with a demo app id must stay, got {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"being_a_dik".into()),
+        "adult title leaked: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"brotato_demo".into()),
+        "demo leaked: {ids:?}"
+    );
+
+    let search = api(
+        &app,
+        "GET",
+        "/api/v1/games/catalogue?q=being_a_dik",
+        None,
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(
+        search["total"], 0,
+        "search must not find hidden adult titles: {search}"
+    );
+
+    let me = api(&app, "GET", "/api/v1/me/games", Some(&tok), None)
+        .await
+        .json();
+    let games = me["games"].as_array().cloned().unwrap_or_default();
+    assert!(
+        games
+            .iter()
+            .any(|g| g["game_id"] == "being_a_dik" && g["total_min"].as_i64().unwrap_or(0) >= 60),
+        "own hours for a hidden game must remain: {me}"
+    );
+
+    sqlx::query("UPDATE users SET public_profile = true, show_games = true WHERE handle = 'pat'")
+        .execute(&pool)
+        .await
+        .ok();
+    let prof = api(&app, "GET", "/api/v1/users/pat/profile", Some(&tok), None)
+        .await
+        .json();
+    let blob = prof.to_string();
+    assert!(
+        blob.contains("being_a_dik") || blob.contains("Being a DIK"),
+        "public profile should still show the hidden game: {prof}"
+    );
+
+    let page = api(&app, "GET", "/api/v1/games/page/being-a-dik", None, None).await;
+    assert_eq!(
+        page.status,
+        StatusCode::OK,
+        "game page should stay reachable: {}",
+        page.text
+    );
+    assert_eq!(page.json()["game_id"], "being_a_dik");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn staff_can_force_show_or_hide(pool: PgPool) {
+    let app = app_with_site(pool.clone(), "ov");
+    seed_game(&pool, "being_a_dik", "Being a DIK", Some(1070770)).await;
+    seed_game(&pool, "stardew_valley", "Stardew Valley", Some(413150)).await;
+    seed_details(
+        &pool,
+        "being_a_dik",
+        Some(1070770),
+        "game",
+        "Being a DIK",
+        &[3, 4],
+    )
+    .await;
+    seed_details(
+        &pool,
+        "stardew_valley",
+        Some(413150),
+        "game",
+        "Stardew Valley",
+        &[],
+    )
+    .await;
+
+    let tok = signup(&app, "mod@example.com", "modder").await;
+    sqlx::query("UPDATE users SET role = 'admin' WHERE handle = 'modder'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let info = api(
+        &app,
+        "GET",
+        "/api/v1/admin/games/being_a_dik",
+        Some(&tok),
+        None,
+    )
+    .await
+    .json();
+    assert_eq!(info["catalogue_filter"]["would_hide"], true, "{info}");
+    assert_eq!(info["catalogue_filter"]["listing"], "auto", "{info}");
+
+    let hide = api(
+        &app,
+        "POST",
+        "/api/v1/admin/games/stardew_valley",
+        Some(&tok),
+        Some(json!({ "catalogue_listing": "hide" })),
+    )
+    .await;
+    assert_eq!(hide.status, StatusCode::OK, "{}", hide.text);
+
+    let show = api(
+        &app,
+        "POST",
+        "/api/v1/admin/games/being_a_dik",
+        Some(&tok),
+        Some(json!({ "catalogue_listing": "show" })),
+    )
+    .await;
+    assert_eq!(show.status, StatusCode::OK, "{}", show.text);
+
+    let cat = api(&app, "GET", "/api/v1/games/catalogue", None, None)
+        .await
+        .json();
+    let ids = ids_in(&cat);
+    assert!(
+        ids.contains(&"being_a_dik".into()),
+        "force-show failed: {ids:?}"
+    );
+    assert!(
+        !ids.contains(&"stardew_valley".into()),
+        "force-hide failed: {ids:?}"
+    );
+
+    let bad = api(
+        &app,
+        "POST",
+        "/api/v1/admin/games/stardew_valley",
+        Some(&tok),
+        Some(json!({ "catalogue_listing": "maybe" })),
+    )
+    .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST, "{}", bad.text);
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn name_only_adult_hides_without_store_flags(pool: PgPool) {
+    let app = app_with_site(pool.clone(), "name");
+    seed_game(&pool, "hentai_memory", "Hentai Memory", None).await;
+    let cat = api(&app, "GET", "/api/v1/games/catalogue", None, None)
+        .await
+        .json();
+    let ids = ids_in(&cat);
+    assert!(!ids.contains(&"hentai_memory".into()), "{ids:?}");
+}

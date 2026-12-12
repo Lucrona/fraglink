@@ -11,7 +11,8 @@
 
 use crate::auth::{self, AuthUser, User};
 use crate::error::{ApiResult, AppError};
-use crate::{api, game_overrides, names, AppState};
+use crate::game_overrides::{self, GameOverride};
+use crate::{api, names, AppState};
 use axum::body::Bytes;
 use axum::extract::{FromRequestParts, Path, Query, State};
 use axum::http::request::Parts;
@@ -41,6 +42,11 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/admin/suggestions/undo", post(undo_suggestion))
         .route("/api/v1/admin/games", get(games_search))
         .route("/api/v1/admin/games-meta", get(games_meta))
+        .route("/api/v1/admin/games-all", get(crate::all_games::list))
+        .route(
+            "/api/v1/admin/games/{id}/history",
+            get(crate::all_games::history),
+        )
         .route("/api/v1/admin/games/{id}", get(game_detail).post(game_save))
         .route("/api/v1/admin/games/{id}/delete", post(game_delete))
         .route(
@@ -81,6 +87,7 @@ pub fn routes() -> Router<AppState> {
             post(reset_password),
         )
         .route("/api/v1/admin/users/{id}/ban", post(ban))
+        .route("/api/v1/admin/users/{id}/wow_recount", post(wow_recount))
         .route("/api/v1/admin/users/{id}/unban", post(unban))
         .route(
             "/api/v1/admin/users/{id}/age_review/clear",
@@ -98,6 +105,12 @@ pub fn routes() -> Router<AppState> {
             delete(delete_session),
         )
         .route("/api/v1/admin/hours/flags", get(hours_flags))
+        .merge(crate::admin_tools::routes())
+        .merge(crate::hours_review::routes())
+        .merge(crate::suggested_merge::routes())
+        .merge(crate::admin_desk::routes())
+        .merge(crate::game_history::admin_routes())
+        .merge(crate::game_requests::admin_routes())
         .route("/api/v1/admin/server", get(server))
         .route(
             "/api/v1/admin/announcements",
@@ -132,7 +145,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/admin/games/{id}/steam_check", get(steam_check))
 }
 
-static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
+pub(crate) static STARTED: OnceLock<std::time::Instant> = OnceLock::new();
 
 /// Remember when the server started (for the Server tab's uptime).
 pub fn mark_started() {
@@ -168,7 +181,7 @@ impl Role {
 }
 
 /// Rank of an optional role (0 = not staff).
-fn rank(r: Option<Role>) -> u8 {
+pub(crate) fn rank(r: Option<Role>) -> u8 {
     r.map(|r| r as u8).unwrap_or(0)
 }
 
@@ -240,6 +253,10 @@ fn permissions(r: Role) -> Value {
         "avatars": true,
         "mfa_reset": admin,
         "change_handle": admin,
+        "changelog": admin,
+        "health": admin,
+        "user_delete": admin,
+        "bulk": admin,
     })
 }
 
@@ -267,11 +284,11 @@ pub(crate) async fn audit(
     Ok(())
 }
 
-fn bad(code: &'static str, msg: &str) -> AppError {
+pub(crate) fn bad(code: &'static str, msg: &str) -> AppError {
     AppError::bad_request(code, msg)
 }
 
-fn clean(s: &str, max: usize) -> String {
+pub(crate) fn clean(s: &str, max: usize) -> String {
     s.chars()
         .filter(|c| !c.is_control())
         .collect::<String>()
@@ -373,9 +390,21 @@ async fn approve(
     let exe = r.exe.trim().to_lowercase();
     let id = format!("exe:{exe}");
     let before = game_row(&st, &id).await?;
-    let id = names::approve(&st.db, &exe, &r.name)
+    let mut tx = st.db.begin().await?;
+    let id = names::approve_tx(&mut tx, &exe, &r.name)
         .await
         .map_err(|e| bad("invalid", &e.to_string()))?;
+    let label = r.name.trim().to_string();
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "added", format!("Added {label}"))
+            .game(&id, Some(label.clone()))
+            .diff(json!({ "name": { "old": before, "new": label }, "verified": true }))
+            .public(true),
+    )
+    .await?;
+    tx.commit().await?;
     audit(
         &st,
         &s,
@@ -548,6 +577,8 @@ async fn game_info(st: &AppState, id: &str) -> ApiResult<Option<Value>> {
     .bind(id)
     .fetch_optional(&st.db)
     .await?;
+    let catalogue_filter =
+        crate::catalogue_filter::inspect(st, id, public.as_deref().unwrap_or(id)).await?;
     Ok(Some(json!({
         "retired": retired.map(|(s, at, exes, partial, merged)| json!({ "successor": s, "at": at, "exes": exes, "partial": partial, "merged": merged })),
         "merged_from": merged_from,
@@ -562,6 +593,7 @@ async fn game_info(st: &AppState, id: &str) -> ApiResult<Option<Value>> {
         "steam_appids": steam_appids,
         "updated_at": updated_at,
         "override": o,
+        "catalogue_filter": catalogue_filter,
         "icon": crate::icons::icon_path(id, 32),
         "icon64": crate::icons::icon_path(id, 64),
     })))
@@ -840,6 +872,9 @@ struct GameSave {
     name: Option<String>,
     #[serde(default)]
     hidden: bool,
+    /// None = keep the stored value (older admin UIs).
+    #[serde(default)]
+    catalogue_listing: Option<String>,
     #[serde(default)]
     extra_exes: Vec<String>,
     /// None = keep the stored list
@@ -946,11 +981,35 @@ async fn game_save(
             .map(|b| b.path_hints.clone())
             .unwrap_or_default(),
     };
+    let listing = match &r.catalogue_listing {
+        Some(s) => crate::game_overrides::CatalogueListing::parse(s).ok_or_else(|| {
+            bad(
+                "invalid_listing",
+                "Games page listing must be automatic, hide, or always show.",
+            )
+        })?,
+        None => before.as_ref().map(|b| b.listing()).unwrap_or_default(),
+    };
+    let after_ov = GameOverride {
+        game_id: id.clone(),
+        name: name.clone(),
+        hidden: r.hidden,
+        extra_exes: exes.clone(),
+        has_icon: before.as_ref().map(|b| b.has_icon).unwrap_or(false),
+        icon_pref: before.as_ref().and_then(|b| b.icon_pref.clone()),
+        art_pref: before.as_ref().and_then(|b| b.art_pref.clone()),
+        steam_appid: before.as_ref().and_then(|b| b.steam_appid),
+        aliases: aliases.clone(),
+        path_hints: hints.clone(),
+        catalogue_listing: listing.as_str().to_string(),
+    };
+    let mut tx = st.db.begin().await?;
     sqlx::query(
-        "INSERT INTO game_overrides(game_id, name, hidden, extra_exes, updated_by, aliases, path_hints)
-         VALUES($1, $2, $3, $4, $5, $6, $7)
+        "INSERT INTO game_overrides(game_id, name, hidden, extra_exes, updated_by, aliases, path_hints, catalogue_listing)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8)
          ON CONFLICT (game_id) DO UPDATE SET name = excluded.name, hidden = excluded.hidden,
            extra_exes = excluded.extra_exes, aliases = excluded.aliases, path_hints = excluded.path_hints,
+           catalogue_listing = excluded.catalogue_listing,
            updated_at = now(), updated_by = excluded.updated_by",
     )
     .bind(&id)
@@ -960,18 +1019,73 @@ async fn game_save(
     .bind(s.user.id)
     .bind(&aliases)
     .bind(&hints)
-    .execute(&st.db)
+    .bind(listing.as_str())
+    .execute(&mut *tx)
     .await?;
     // nothing left to keep: drop the row
     sqlx::query(
         "DELETE FROM game_overrides WHERE game_id = $1 AND name IS NULL AND NOT hidden
            AND extra_exes = '{}' AND NOT has_icon
            AND icon_pref IS NULL AND art_pref IS NULL AND steam_appid IS NULL
-           AND aliases = '{}' AND path_hints = '{}'",
+           AND aliases = '{}' AND path_hints = '{}'
+           AND catalogue_listing = 'auto'",
     )
     .bind(&id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    let gh = crate::game_history::fields_changed(&[
+        (
+            "name",
+            crate::game_history::ov_name(before.as_ref()),
+            crate::game_history::ov_name(Some(&after_ov)),
+        ),
+        (
+            "hidden",
+            crate::game_history::ov_hidden(before.as_ref()),
+            crate::game_history::ov_hidden(Some(&after_ov)),
+        ),
+        (
+            "catalogue_listing",
+            crate::game_history::ov_listing(before.as_ref()),
+            crate::game_history::ov_listing(Some(&after_ov)),
+        ),
+        (
+            "extra_exes",
+            crate::game_history::ov_exes(before.as_ref()),
+            crate::game_history::ov_exes(Some(&after_ov)),
+        ),
+        (
+            "aliases",
+            crate::game_history::ov_aliases(before.as_ref()),
+            crate::game_history::ov_aliases(Some(&after_ov)),
+        ),
+        (
+            "path_hints",
+            crate::game_history::ov_hints(before.as_ref()),
+            crate::game_history::ov_hints(Some(&after_ov)),
+        ),
+    ]);
+    if let Some(diff) = gh {
+        let label = crate::game_history::game_label(
+            &id,
+            after_ov
+                .name
+                .as_deref()
+                .or(before.as_ref().and_then(|b| b.name.as_deref()))
+                .or(Some(id.as_str())),
+        );
+        let (action, summary, public) = crate::game_history::edit_kind(&diff, &label);
+        crate::game_history::insert(
+            &mut tx,
+            &st,
+            crate::game_history::New::admin(&s, action, summary)
+                .game(&id, Some(label))
+                .diff(diff)
+                .public(public),
+        )
+        .await?;
+    }
+    tx.commit().await?;
     let m = game_overrides::reload(&st).await?;
     let after = m.get(&id).cloned();
     audit(&st, &s, "game.edit", &id, json!(before), json!(after)).await?;
@@ -1079,6 +1193,14 @@ async fn game_retire(
     .bind(&sugg)
     .execute(&mut *tx)
     .await?;
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "retired", format!("Retired {name}"))
+            .game(&id, Some(name.clone()))
+            .diff(json!({ "successor": successor, "exe": exe })),
+    )
+    .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     audit(
@@ -1153,6 +1275,18 @@ async fn retire_partly(
         .execute(&mut *tx)
         .await?;
     }
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(
+            &s,
+            "retired",
+            format!("Detached {} from {name}", exes.join(", ")),
+        )
+        .game(&id, Some(name.clone()))
+        .diff(json!({ "exes": exes, "new_entries": ids, "partial": true })),
+    )
+    .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     audit(
@@ -1220,6 +1354,14 @@ async fn game_unretire(
             .execute(&mut *tx)
             .await?;
     }
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "unretired", format!("Unretired {id}"))
+            .game(&id, None)
+            .diff(json!({ "successor": successor, "partial": partial })),
+    )
+    .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     audit(
@@ -1269,14 +1411,25 @@ async fn game_icon_upload(
         .await?
         .get(&id)
         .map(|o| o.has_icon);
+    let mut tx = st.db.begin().await?;
     sqlx::query(
         "INSERT INTO game_overrides(game_id, has_icon, updated_by) VALUES($1, true, $2)
          ON CONFLICT (game_id) DO UPDATE SET has_icon = true, updated_at = now(), updated_by = excluded.updated_by",
     )
     .bind(&id)
     .bind(s.user.id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "icon", format!("Updated icon for {id}"))
+            .game(&id, None)
+            .diff(json!({ "icon": { "old": before.unwrap_or(false), "new": true } }))
+            .public(true),
+    )
+    .await?;
+    tx.commit().await?;
     game_overrides::reload(&st).await?;
     audit(
         &st,
@@ -1301,21 +1454,33 @@ async fn game_icon_delete(
     for px in crate::icons::SIZES {
         let _ = std::fs::remove_file(dir.join(format!("{k}-{px}.png")));
     }
+    let mut tx = st.db.begin().await?;
     sqlx::query(
         "UPDATE game_overrides SET has_icon = false, updated_at = now() WHERE game_id = $1",
     )
     .bind(&id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
     sqlx::query(
         "DELETE FROM game_overrides WHERE game_id = $1 AND name IS NULL AND NOT hidden
            AND extra_exes = '{}' AND NOT has_icon
            AND icon_pref IS NULL AND art_pref IS NULL AND steam_appid IS NULL
-           AND aliases = '{}' AND path_hints = '{}'",
+           AND aliases = '{}' AND path_hints = '{}'
+           AND catalogue_listing = 'auto'",
     )
     .bind(&id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "icon", format!("Removed custom icon for {id}"))
+            .game(&id, None)
+            .diff(json!({ "icon": { "old": true, "new": false } }))
+            .public(true),
+    )
+    .await?;
+    tx.commit().await?;
     game_overrides::reload(&st).await?;
     audit(
         &st,
@@ -1335,10 +1500,21 @@ async fn game_icon_delete(
 async fn users_search(
     State(st): State<AppState>,
     s: Staff,
-    Query(q): Query<SearchQ>,
+    Query(q): Query<UsersQ>,
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Moderator)?;
+    let off = q.offset.unwrap_or(0).max(0);
     let q = q.q.trim().to_lowercase();
+    let filter = "u.deleted_at IS NULL
+               AND ($1 = '' OR lower(u.handle) LIKE $2 OR lower(u.display_name) LIKE $2
+                    OR (u.email <> '' AND lower(u.email) LIKE $2))";
+    let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "SELECT count(*) FROM users u WHERE {filter}"
+    )))
+    .bind(&q)
+    .bind(like_pattern(&q))
+    .fetch_one(&st.db)
+    .await?;
     let rows: Vec<(
         Uuid,
         String,
@@ -1353,18 +1529,17 @@ async fn users_search(
         bool,
         Option<DateTime<Utc>>,
         Option<DateTime<Utc>>,
-    )> = sqlx::query_as(
+    )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.handle, u.display_name, u.email, u.created_at, u.role, u.banned_at,
                     p.status, p.heartbeat_at, u.is_test, u.is_minor, u.age_review_at, u.hours_flag_at
              FROM users u LEFT JOIN presence p ON p.user_id = u.id
-             WHERE u.deleted_at IS NULL
-               AND ($1 = '' OR lower(u.handle) LIKE $2 OR lower(u.display_name) LIKE $2
-                    OR (u.email <> '' AND lower(u.email) LIKE $2))
-             ORDER BY (lower(u.handle) = $1) DESC, (u.age_review_at IS NOT NULL) DESC, u.created_at DESC
-             LIMIT 50",
-    )
+             WHERE {filter}
+             ORDER BY (lower(u.handle) = $1) DESC, (u.age_review_at IS NOT NULL) DESC, u.created_at DESC, u.id
+             LIMIT 50 OFFSET $3"
+    )))
     .bind(&q)
     .bind(like_pattern(&q))
+    .bind(off)
     .fetch_all(&st.db)
     .await?;
     let users: Vec<Value> = rows
@@ -1375,11 +1550,21 @@ async fn users_search(
                     "last_seen": hb, "is_test": test, "is_minor": minor, "age_review_at": review, "hours_flag_at": hflag })
         })
         .collect();
-    Ok(Json(json!({ "users": users })))
+    Ok(Json(
+        json!({ "users": users, "total": total, "offset": off, "page_size": 50 }),
+    ))
+}
+
+#[derive(Deserialize)]
+struct UsersQ {
+    #[serde(default)]
+    q: String,
+    #[serde(default)]
+    offset: Option<i64>,
 }
 
 /// (handle, role) of a live account, or 404.
-async fn target(st: &AppState, id: Uuid) -> ApiResult<(String, Option<Role>, bool)> {
+pub(crate) async fn target(st: &AppState, id: Uuid) -> ApiResult<(String, Option<Role>, bool)> {
     let r: Option<(String, Option<String>, bool)> = sqlx::query_as(
         "SELECT handle, role, banned_at IS NOT NULL FROM users WHERE id = $1 AND deleted_at IS NULL",
     )
@@ -1391,7 +1576,7 @@ async fn target(st: &AppState, id: Uuid) -> ApiResult<(String, Option<Role>, boo
 }
 
 /// Staff may act on accounts ranked below them (never on the owner).
-fn outranks(s: &Staff, target_id: Uuid, target_role: Option<Role>) -> ApiResult<()> {
+pub(crate) fn outranks(s: &Staff, target_id: Uuid, target_role: Option<Role>) -> ApiResult<()> {
     if s.user.id == target_id || rank(Some(s.role)) <= rank(target_role) {
         return Err(AppError::new(
             StatusCode::FORBIDDEN,
@@ -1462,7 +1647,9 @@ async fn user_detail(
         .into_iter()
         .map(|(i, k, n, c, l, e)| json!({ "id": i, "kind": k, "name": n, "created_at": c, "last_used_at": l, "expires_at": e }))
         .collect();
-    let games = api::game_stats(&st, id).await?;
+    // the user's own week: their saved zone, else Australia/Sydney
+    let tz = crate::week::zone(&st, Some(id), None).await;
+    let games = api::game_stats(&st, id, &tz).await?;
     // admin view: show the stored name for games the public can't see
     let raw: Vec<(String, String)> =
         sqlx::query_as("SELECT g.id, g.name FROM games g WHERE g.id = ANY($1)")
@@ -1612,6 +1799,36 @@ async fn ban(
     )
     .await?;
     Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct WowRecountReq {
+    game_id: String,
+}
+
+/// Recount someone's WoW hours from their characters, even if that lowers them (WoW
+/// imports otherwise keep the higher total).
+async fn wow_recount(
+    State(st): State<AppState>,
+    s: Staff,
+    Path(id): Path<Uuid>,
+    Json(r): Json<WowRecountReq>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    let (handle, role, _) = target(&st, id).await?;
+    outranks(&s, id, role)?;
+    let before = crate::wow::imported_floor(&st, id, &r.game_id).await?;
+    let total = crate::wow::recount(&st, id, &r.game_id).await?;
+    audit(
+        &st,
+        &s,
+        "user.wow_recount",
+        &format!("user:{handle}"),
+        json!({ "game_id": r.game_id, "minutes": before }),
+        json!({ "game_id": r.game_id, "minutes": total }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "total_min": total })))
 }
 
 #[derive(Deserialize)]
@@ -1851,7 +2068,7 @@ async fn tiers(st: &AppState, user: Uuid, game: &str) -> ApiResult<Value> {
 }
 
 /// Staff may change their own hours, or those of accounts ranked below them.
-fn may_edit_hours(s: &Staff, id: Uuid, role: Option<Role>) -> ApiResult<()> {
+pub(crate) fn may_edit_hours(s: &Staff, id: Uuid, role: Option<Role>) -> ApiResult<()> {
     if s.user.id == id {
         return Ok(());
     }
@@ -1981,15 +2198,14 @@ async fn delete_session(
 struct FlagsQ {
     #[serde(default)]
     days: Option<i32>,
+    /// `open` (default), `reviewed`, or `all`.
+    #[serde(default)]
+    show: Option<String>,
 }
 
-async fn hours_flags(
-    State(st): State<AppState>,
-    s: Staff,
-    Query(q): Query<FlagsQ>,
-) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
-    let days = q.days.unwrap_or(30).clamp(1, 365);
+/// The live Hours Review queue, before reviewed rows are hidden.
+pub(crate) async fn hours_flag_list(st: &AppState, days: i32) -> ApiResult<Vec<Value>> {
+    let days = days.clamp(1, 365);
     let mut flags: Vec<Value> = Vec::new();
 
     // more than 20 h of play on one (UTC) day
@@ -2005,10 +2221,12 @@ async fn hours_flags(
     .fetch_all(&st.db)
     .await?;
     for (u, h, d, secs, n) in rows {
-        flags.push(
-            json!({ "kind": "day_over_20h", "user_id": u, "handle": h, "when": d,
-                           "minutes": secs / 60, "detail": format!("{n} sessions on {d} (UTC)") }),
-        );
+        flags.push(json!({
+            "kind": "day_over_20h", "flag_key": format!("day_over_20h:{u}:{d}"),
+            "evidence": secs.to_string(),
+            "user_id": u, "handle": h, "when": d,
+            "minutes": secs / 60, "detail": format!("{n} sessions on {d} (UTC)")
+        }));
     }
 
     // single sessions over 18 h
@@ -2023,11 +2241,13 @@ async fn hours_flags(
     .fetch_all(&st.db)
     .await?;
     for (u, h, sid, g, n, at, d) in rows {
-        flags.push(
-            json!({ "kind": "session_over_18h", "user_id": u, "handle": h, "session_id": sid,
-                           "game_id": g, "game_name": n, "when": at, "minutes": d / 60,
-                           "detail": "one session longer than 18 hours" }),
-        );
+        flags.push(json!({
+            "kind": "session_over_18h", "flag_key": format!("session_over_18h:{sid}"),
+            "evidence": d.to_string(),
+            "user_id": u, "handle": h, "session_id": sid,
+            "game_id": g, "game_name": n, "when": at, "minutes": d / 60,
+            "detail": "one session longer than 18 hours"
+        }));
     }
 
     // overlapping sessions: hours counted twice for the same stretch of time
@@ -2049,9 +2269,12 @@ async fn hours_flags(
     .fetch_all(&st.db)
     .await?;
     for (u, h, n, secs, at) in rows {
-        flags.push(json!({ "kind": "overlapping_sessions", "user_id": u, "handle": h, "when": at,
-                           "minutes": secs / 60,
-                           "detail": format!("{n} overlapping session pair(s): hours growing faster than real time") }));
+        flags.push(json!({
+            "kind": "overlapping_sessions", "flag_key": format!("overlapping_sessions:{u}"),
+            "evidence": format!("{n}:{secs}"),
+            "user_id": u, "handle": h, "when": at, "minutes": secs / 60,
+            "detail": format!("{n} overlapping session pair(s): hours growing faster than real time")
+        }));
     }
 
     // tracked total for a game larger than the time since its first session
@@ -2066,19 +2289,39 @@ async fn hours_flags(
     .fetch_all(&st.db)
     .await?;
     for (u, h, g, n, secs, first) in rows {
-        flags.push(
-            json!({ "kind": "faster_than_real_time", "user_id": u, "handle": h, "game_id": g,
-                           "game_name": n, "when": first, "minutes": secs / 60,
-                           "detail": "more hours than time passed since the first session" }),
-        );
+        flags.push(json!({
+            "kind": "faster_than_real_time",
+            "flag_key": format!("faster_than_real_time:{u}:{g}"),
+            "evidence": secs.to_string(),
+            "user_id": u, "handle": h, "game_id": g,
+            "game_name": n, "when": first, "minutes": secs / 60,
+            "detail": "more hours than time passed since the first session"
+        }));
     }
-    Ok(Json(json!({ "days": days, "flags": flags })))
+    // WoW addon entries that failed their checks (edited, decreasing, impossible growth,
+    // wrong BattleTag, level Battle.net disagrees with)
+    flags.extend(crate::wow::admin_flags(st, days).await?);
+    Ok(flags)
+}
+
+async fn hours_flags(
+    State(st): State<AppState>,
+    s: Staff,
+    Query(q): Query<FlagsQ>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    let days = q.days.unwrap_or(30).clamp(1, 365);
+    let show = q.show.as_deref().unwrap_or("open");
+    let flags = hours_flag_list(&st, days).await?;
+    let mut body = crate::hours_review::filter(&st, flags, show).await?;
+    body["days"] = json!(days);
+    Ok(Json(body))
 }
 
 // ---------------------------------------------------------------------------
 // 5. server
 
-fn read(p: &str) -> String {
+pub(crate) fn read(p: &str) -> String {
     std::fs::read_to_string(p).unwrap_or_default()
 }
 
@@ -2117,7 +2360,7 @@ async fn cpu_percent() -> Option<f64> {
     (dt > 0.0).then(|| ((dt - i2.saturating_sub(i1) as f64) / dt * 1000.0).round() / 10.0)
 }
 
-async fn cmd(prog: &str, args: &[&str]) -> Option<String> {
+pub(crate) async fn cmd(prog: &str, args: &[&str]) -> Option<String> {
     let prog = prog.to_string();
     let args: Vec<String> = args.iter().map(|a| a.to_string()).collect();
     let run =
@@ -2216,34 +2459,7 @@ async fn server(State(st): State<AppState>, s: Staff) -> ApiResult<Json<Value>> 
         .next()
         .and_then(|x| x.parse().ok())
         .unwrap_or(0.0);
-    // recent warnings and errors from the server's journal
-    let journal = cmd(
-        "journalctl",
-        &[
-            "-u",
-            "fraglink-server",
-            "--since",
-            "-48h",
-            "-n",
-            "4000",
-            "-o",
-            "short-iso",
-            "--no-pager",
-            "-q",
-        ],
-    )
-    .await;
-    let errors: Option<Vec<String>> = journal.map(|j| {
-        let mut v: Vec<String> = j
-            .lines()
-            .map(strip_ansi)
-            .filter(|l| l.contains(" WARN ") || l.contains(" ERROR ") || l.contains("panicked"))
-            .map(|l| l.chars().take(400).collect())
-            .collect();
-        v.reverse();
-        v.truncate(60);
-        v
-    });
+    let errors = recent_errors().await;
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "process_uptime_s": STARTED.get().map(|t| t.elapsed().as_secs()).unwrap_or(0),
@@ -2261,6 +2477,38 @@ async fn server(State(st): State<AppState>, s: Staff) -> ApiResult<Json<Value>> 
         "errors": errors,
         "checked_at": Utc::now(),
     })))
+}
+
+/// Recent warnings and errors from the server's journal (newest first, at most 60); None
+/// when the journal can't be read.
+pub(crate) async fn recent_errors() -> Option<Vec<String>> {
+    let journal = cmd(
+        "journalctl",
+        &[
+            "-u",
+            "fraglink-server",
+            "--since",
+            "-48h",
+            "-n",
+            "4000",
+            "-o",
+            "short-iso",
+            "--no-pager",
+            "-q",
+        ],
+    )
+    .await;
+    journal.map(|j| {
+        let mut v: Vec<String> = j
+            .lines()
+            .map(strip_ansi)
+            .filter(|l| l.contains(" WARN ") || l.contains(" ERROR ") || l.contains("panicked"))
+            .map(|l| l.chars().take(400).collect())
+            .collect();
+        v.reverse();
+        v.truncate(60);
+        v
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -2737,8 +2985,19 @@ async fn totals_of(st: &AppState, id: &str) -> ApiResult<Value> {
 }
 
 /// Why `id` can't be merged into `into`, if it can't.
+fn minted_id(id: &str) -> bool {
+    id.starts_with("steam:")
+        || id.starts_with("exe:")
+        || id.starts_with("epic:")
+        || id.starts_with("gog:")
+}
+
 async fn merge_check(st: &AppState, id: &str, into: &str) -> ApiResult<(Value, Value)> {
-    let from = game_info(st, id).await?.ok_or_else(AppError::not_found)?;
+    let from = match game_info(st, id).await? {
+        Some(v) => v,
+        None if minted_id(id) => json!({ "id": id, "name": id, "public_name": id }),
+        None => return Err(AppError::not_found()),
+    };
     let to = game_info(st, into)
         .await?
         .ok_or_else(|| bad("bad_target", "Pick an existing game to merge into."))?;
@@ -2770,11 +3029,54 @@ async fn merge_preview(
     Query(q): Query<MergeQ>,
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
-    let (from, to) = merge_check(&st, &id, q.into.trim()).await?;
-    Ok(Json(json!({
-        "from": { "id": id, "name": from["public_name"].as_str().or(from["name"].as_str()), "totals": totals_of(&st, &id).await? },
-        "into": { "id": q.into.trim(), "name": to["public_name"].as_str().or(to["name"].as_str()), "totals": totals_of(&st, q.into.trim()).await? },
-    })))
+    let into = q.into.trim();
+    let mut v = crate::merge_preview::build(&st, &id, into).await?;
+    // The game editor still reads these stats-view totals. They are not the projected
+    // total after the merge; that is `projection`.
+    v["from"] = json!({
+        "id": v["moves"]["id"],
+        "name": v["moves"]["name"],
+        "totals": totals_of(&st, &id).await?,
+    });
+    v["into"] = json!({
+        "id": v["stays"]["id"],
+        "name": v["stays"]["name"],
+        "totals": totals_of(&st, into).await?,
+    });
+    Ok(Json(v))
+}
+
+/// The row moves of a merge: everything recorded under `id` goes to `into` (moved,
+/// never copied or added together) and `id` is retired as merged, so later reports
+/// of `id` count as `into`. Shared by Admin merge and the Steam auto-remap.
+pub(crate) async fn move_rows_and_retire(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    id: &str,
+    into: &str,
+    by: Option<uuid::Uuid>,
+) -> ApiResult<()> {
+    for q in [
+        "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
+        "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
+        "UPDATE steam_playtime SET game_id = $2 WHERE game_id = $1",
+        "INSERT INTO hidden_games(user_id, game_id) SELECT user_id, $2 FROM hidden_games WHERE game_id = $1 ON CONFLICT DO NOTHING",
+        "DELETE FROM hidden_games WHERE game_id = $1 AND $2::text IS NOT NULL",
+        "UPDATE presence SET game_id = $2, game_name = NULL WHERE game_id = $1",
+        "UPDATE game_retirements SET successor_id = $2 WHERE successor_id = $1 AND merged",
+        "UPDATE unknown_games SET status = 'mapped', mapped_to = $2, decided_at = now() WHERE game_id = $1",
+    ] {
+        sqlx::query(q).bind(id).bind(into).execute(&mut **tx).await?;
+    }
+    sqlx::query(
+        "INSERT INTO game_retirements(game_id, successor_id, retired_by, exes, partial, merged)
+         VALUES($1, $2, $3, '{}', false, true)",
+    )
+    .bind(id)
+    .bind(into)
+    .bind(by)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -2800,30 +3102,41 @@ async fn merge_into(
             "Type the id of the game being merged to confirm.",
         ));
     }
+    let preview = crate::merge_preview::build(&st, &id, &into).await?;
+    if preview["can_merge"] != true {
+        let why = preview["blocked"]
+            .as_array()
+            .and_then(|a| a.first())
+            .and_then(|v| v.as_str())
+            .unwrap_or("This merge isn't safe to run.");
+        return Err(bad("blocked", why));
+    }
     let before = totals_of(&st, &id).await?;
     names::ensure_game_row(&st, &into).await?;
     names::ensure_game_row(&st, &id).await?;
     let mut tx = st.db.begin().await?;
-    for q in [
-        "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
-        "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
-        "UPDATE steam_playtime SET game_id = $2 WHERE game_id = $1",
-        "INSERT INTO hidden_games(user_id, game_id) SELECT user_id, $2 FROM hidden_games WHERE game_id = $1 ON CONFLICT DO NOTHING",
-        "DELETE FROM hidden_games WHERE game_id = $1 AND $2::text IS NOT NULL",
-        "UPDATE presence SET game_id = $2, game_name = NULL WHERE game_id = $1",
-        "UPDATE game_retirements SET successor_id = $2 WHERE successor_id = $1 AND merged",
-        "UPDATE unknown_games SET status = 'mapped', mapped_to = $2, decided_at = now() WHERE game_id = $1",
-    ] {
-        sqlx::query(q).bind(&id).bind(&into).execute(&mut *tx).await?;
-    }
-    sqlx::query(
-        "INSERT INTO game_retirements(game_id, successor_id, retired_by, exes, partial, merged)
-         VALUES($1, $2, $3, '{}', false, true)",
+    move_rows_and_retire(&mut tx, &id, &into, Some(s.user.id)).await?;
+    let from_name = from["public_name"]
+        .as_str()
+        .or(from["name"].as_str())
+        .map(|s| s.to_string());
+    let into_name = to["public_name"]
+        .as_str()
+        .or(to["name"].as_str())
+        .map(|s| s.to_string());
+    let from_label = crate::game_history::game_label(&id, from_name.as_deref());
+    let into_label = crate::game_history::game_label(&into, into_name.as_deref());
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(
+            &s,
+            "merged",
+            format!("Merged {from_label} into {into_label}"),
+        )
+        .game(&into, into_name.clone())
+        .diff(json!({ "from": id, "from_name": from_name, "into": into, "into_name": into_name })),
     )
-    .bind(&id)
-    .bind(&into)
-    .bind(s.user.id)
-    .execute(&mut *tx)
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
@@ -2906,9 +3219,14 @@ async fn media_get(
         Some((app, _)) => crate::art::discord_cover(app).await,
         None => None,
     };
-    let art_steam = src
-        .steam_appid
-        .map(|a| format!("{}/{a}/header.jpg", st.cfg.steam_art_cdn));
+    let art_steam = match src.steam_appid {
+        Some(a) => Some(
+            crate::art::stored_header_url(&st, a)
+                .await
+                .unwrap_or_else(|| format!("{}/{a}/header.jpg", st.cfg.steam_art_cdn)),
+        ),
+        None => None,
+    };
     let k = crate::icons::key(&id);
     let custom_icon = game_overrides::custom_icon_dir(&st)
         .join(format!("{k}-64.png"))
@@ -2974,6 +3292,7 @@ async fn media_set(
         Some(a) => Some(a),
         None => bs,
     };
+    let mut tx = st.db.begin().await?;
     sqlx::query(
         "INSERT INTO game_overrides(game_id, icon_pref, art_pref, steam_appid, updated_by) VALUES($1, $2, $3, $4, $5)
          ON CONFLICT (game_id) DO UPDATE SET icon_pref = $2, art_pref = $3, steam_appid = $4, updated_at = now(), updated_by = $5",
@@ -2983,8 +3302,25 @@ async fn media_set(
     .bind(&art)
     .bind(appid.map(|a| a as i32))
     .bind(s.user.id)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
+    if let Some(diff) = crate::game_history::fields_changed(&[
+        ("icon_pref", json!(bi), json!(icon)),
+        ("art_pref", json!(ba), json!(art)),
+        ("steam_appid", json!(bs), json!(appid)),
+    ]) {
+        let (action, summary, public) = crate::game_history::edit_kind(&diff, &id);
+        crate::game_history::insert(
+            &mut tx,
+            &st,
+            crate::game_history::New::admin(&s, action, summary)
+                .game(&id, None)
+                .diff(diff)
+                .public(public),
+        )
+        .await?;
+    }
+    tx.commit().await?;
     game_overrides::reload(&st).await?;
     crate::icons::purge(&st, &id);
     crate::art::purge(&st, &id);
@@ -3083,6 +3419,14 @@ async fn unknown_map(
         .bind(&id)
         .execute(&mut *tx)
         .await?;
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "merged", format!("Mapped {id} to {to}"))
+            .game(&to, None)
+            .diff(json!({ "from": id, "into": to, "sessions": moved })),
+    )
+    .await?;
     tx.commit().await?;
     crate::achievements::clear_all();
     audit(
@@ -3114,19 +3458,30 @@ async fn unknown_approve(
     if name.is_empty() {
         return Err(AppError::bad_request("name", "Enter the official name."));
     }
+    let mut tx = st.db.begin().await?;
     sqlx::query(
         "INSERT INTO games(id, name, verified) VALUES($1, $2, true)
          ON CONFLICT (id) DO UPDATE SET name = excluded.name, verified = true",
     )
     .bind(&id)
     .bind(&name)
-    .execute(&st.db)
+    .execute(&mut *tx)
     .await?;
     sqlx::query("UPDATE unknown_games SET status = 'approved', decided_by = $2, decided_at = now() WHERE game_id = $1")
         .bind(&id)
         .bind(s.user.id)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?;
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "added", format!("Added {name}"))
+            .game(&id, Some(name.clone()))
+            .diff(json!({ "name": name, "from": "unknown" }))
+            .public(true),
+    )
+    .await?;
+    tx.commit().await?;
     audit(
         &st,
         &s,
@@ -3218,6 +3573,19 @@ async fn game_delete(
     ] {
         sqlx::query(q).bind(&id).execute(&mut *tx).await?;
     }
+    let del_name = v["public_name"]
+        .as_str()
+        .or(v["name"].as_str())
+        .map(|s| s.to_string());
+    let del_label = crate::game_history::game_label(&id, del_name.as_deref());
+    crate::game_history::insert(
+        &mut tx,
+        &st,
+        crate::game_history::New::admin(&s, "removed", format!("Removed {del_label}"))
+            .game(&id, del_name)
+            .diff(json!({ "source": v["source"], "exes": v["exes"] })),
+    )
+    .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await.ok();
     crate::achievements::clear_all();
@@ -3529,7 +3897,7 @@ struct SettingReq {
     key: String,
     #[serde(default)]
     enabled: bool,
-    /// only for `home_counts`
+    /// only for `home_counts` and the Download page links
     value: Option<String>,
 }
 
@@ -3540,11 +3908,30 @@ async fn settings_set(
     Json(r): Json<SettingReq>,
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
+    if crate::features::is_link(&r.key) {
+        let v = r.value.as_deref().unwrap_or("").trim().to_string();
+        let before = crate::features::links(&st)
+            .await
+            .get(&r.key)
+            .cloned()
+            .unwrap_or_default();
+        crate::features::set_link(&st, &r.key, &v, s.user.id).await?;
+        audit(
+            &st,
+            &s,
+            "site_setting",
+            &r.key,
+            json!({ "value": before }),
+            json!({ "value": v }),
+        )
+        .await?;
+        return Ok(Json(crate::features::admin_list(&st).await?));
+    }
     if r.key == crate::features::HOME_COUNTS_KEY {
         let v = r.value.as_deref().unwrap_or("");
         let before = crate::features::home_counts(&st).await;
         crate::features::set_home_counts(&st, v, s.user.id).await?;
-        *st.home_public.lock().unwrap() = None;
+        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
         audit(
             &st,
             &s,

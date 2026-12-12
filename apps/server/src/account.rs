@@ -58,6 +58,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/me/games/hide", post(hide_game))
         .route("/api/v1/me/games/reset", post(reset_game))
         .route("/api/v1/me/notifications", post(save_notifications))
+        .route("/api/v1/me/timezone", post(save_timezone))
         .route("/api/v1/me/mfa", get(mfa_status))
         .route("/api/v1/notify/off", get(notify_off))
 }
@@ -113,9 +114,27 @@ pub async fn me_extra(st: &AppState, uid: Uuid) -> ApiResult<Value> {
         "mfa": mfa::status(st, uid).await?,
         "details": details_json(st, uid).await?,
         "mail_live": mailer::live(st),
+        // Settings > Account > Timezone: an IANA name, or null = automatic (the browser's)
+        "timezone": crate::week::saved_zone(st, uid).await,
         "avatar_upload_allowed": avatars::upload_block_reason(st, uid).await?.is_none(),
         "avatar_upload_block": avatars::upload_block_reason(st, uid).await?,
+        "has_wow": has_wow(st, uid).await?,
     }))
+}
+
+/// True when this account has any WoW time: a character, an import, or a tracked session.
+async fn has_wow(st: &AppState, uid: Uuid) -> ApiResult<bool> {
+    let on: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM wow_characters WHERE user_id = $1)
+         OR EXISTS(SELECT 1 FROM user_game_stats WHERE user_id = $1
+                    AND game_id IN ('wow', 'wow_forever') AND display_min > 0)
+         OR EXISTS(SELECT 1 FROM sessions WHERE user_id = $1
+                    AND game_id IN ('wow', 'wow_forever'))",
+    )
+    .bind(uid)
+    .fetch_one(&st.db)
+    .await?;
+    Ok(on)
 }
 
 fn notify_defaults(p: &Value) -> Value {
@@ -156,6 +175,26 @@ pub async fn send_verification(st: &AppState, user: &User) -> ApiResult<()> {
     Ok(())
 }
 
+/// Welcome email, once per account (claimed atomically via `welcome_sent_at`). Errors are
+/// logged and never fail the confirmation.
+async fn send_welcome(st: &AppState, uid: Uuid) {
+    let row: Result<Option<(String, String, String)>, _> = sqlx::query_as(
+        "UPDATE users SET welcome_sent_at = now()
+         WHERE id = $1 AND welcome_sent_at IS NULL AND email_verified AND deleted_at IS NULL
+         RETURNING email, display_name, handle",
+    )
+    .bind(uid)
+    .fetch_optional(&st.db)
+    .await;
+    match row {
+        Ok(Some((email, name, handle))) => {
+            mailer::send_email(st, &email, &crate::emails::welcome(&name, &handle));
+        }
+        Ok(None) => {}
+        Err(e) => tracing::warn!(user = %uid, error = %e, "welcome email: claim failed; skipped"),
+    }
+}
+
 #[derive(Deserialize)]
 struct TokenReq {
     token: String,
@@ -190,6 +229,9 @@ async fn verify_email(
     .execute(&st.db)
     .await?
     .rows_affected();
+    if n == 1 {
+        send_welcome(&st, uid).await;
+    }
     Ok(Json(json!({ "verified": n == 1 })))
 }
 
@@ -657,8 +699,11 @@ async fn my_games(
     State(st): State<AppState>,
     a: AuthUser,
     axum::extract::Query(pq): axum::extract::Query<crate::paging::PageQuery>,
+    axum::extract::Query(wq): axum::extract::Query<crate::home::WeekQuery>,
 ) -> ApiResult<Json<Value>> {
-    let rows = api::game_stats(&st, a.user.id).await?;
+    // "this week" per game: tracked only, the home page's week in your zone
+    let tz = crate::week::zone(&st, Some(a.user.id), wq.tz.as_deref()).await;
+    let rows = api::game_stats(&st, a.user.id, &tz).await?;
     let hidden = hidden_games(&st, a.user.id).await?;
     let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
     let named = crate::names::public_names(&st, &ids).await?;
@@ -668,7 +713,7 @@ async fn my_games(
         .map(|g| {
             json!({
                 "game_id": g.game_id, "name": named.get(&g.game_id).cloned().unwrap_or(g.name),
-                "total_min": g.display_min, "minutes_7d": g.minutes_7d, "last_played_at": g.last_played_at,
+                "total_min": g.display_min, "minutes_7d": g.minutes_7d, "tenths_7d": g.tenths_7d, "last_played_at": g.last_played_at,
                 "hidden": hidden.contains(&g.game_id),
             })
         })
@@ -865,6 +910,46 @@ async fn save_notifications(
     Ok(Json(notify_defaults(&v)))
 }
 
+#[derive(Deserialize)]
+struct TimezoneReq {
+    /// IANA name ("America/Los_Angeles"); null or "" = automatic (the browser's zone).
+    #[serde(default)]
+    timezone: Option<String>,
+}
+
+/// Settings > Account > Timezone. Saved zones win over the browser's everywhere a week or a
+/// time is shown (see [`crate::week::zone`]); null goes back to automatic.
+async fn save_timezone(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    a: AuthUser,
+    Json(r): Json<TimezoneReq>,
+) -> ApiResult<Json<Value>> {
+    api::check_origin(&a, &headers, &st)?;
+    let tz = match r
+        .timezone
+        .as_deref()
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+    {
+        None => None,
+        Some(t) => Some(crate::week::check_zone(&st, t).await.ok_or_else(|| {
+            AppError::bad_request(
+                "invalid_timezone",
+                "That isn't a time zone we know. Pick one from the list.",
+            )
+        })?),
+    };
+    sqlx::query("UPDATE users SET timezone = $2 WHERE id = $1")
+        .bind(a.user.id)
+        .bind(&tz)
+        .execute(&st.db)
+        .await?;
+    // the signature card shows this week in the owner's zone
+    crate::sig::forget(&a.user.handle.to_lowercase());
+    Ok(Json(json!({ "timezone": tz })))
+}
+
 async fn mfa_status(State(st): State<AppState>, a: AuthUser) -> ApiResult<Json<Value>> {
     mfa::status(&st, a.user.id).await.map(Json)
 }
@@ -946,8 +1031,9 @@ pub async fn details_json(st: &AppState, uid: Uuid) -> ApiResult<Value> {
 // ------------------------------------------------------------------ per-feature privacy
 
 /// Per-feature visibility switches stored in `users.privacy` (missing key = shown).
-pub const PRIVACY_KEYS: [&str; 13] = [
+pub const PRIVACY_KEYS: [&str; 14] = [
     "now_playing",
+    "wow_characters",
     "games",
     "rig",
     "about",

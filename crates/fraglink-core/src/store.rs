@@ -8,7 +8,18 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
+
+/// Instant server migration 0050 (`wow_forever_beta`) applied on production:
+/// `2026-10-28 07:05:22.843975 +11` (`_sqlx_migrations.installed_on`).
+/// Local `wow_forever` sessions with `started_at` strictly before this unix
+/// second are the retired beta, matching the rows the server retagged.
+pub const WOW_FOREVER_BETA_SPLIT_AT: i64 = 1_793_131_523;
+
+const WOW_FOREVER_ID: &str = "wow_forever";
+const WOW_FOREVER_BETA_ID: &str = "wow_forever_beta";
+const WOW_FOREVER_BETA_NAME: &str = "World of Warcraft: Forever Beta";
+const MILESTONE_RETRACT_REASON: &str = "wow_forever_beta_split";
 
 const SCHEMA: &str = r#"
 CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -113,6 +124,17 @@ pub struct DayRow {
     pub active_seconds: i64,
 }
 
+/// Counts from one pass of [`Store::apply_wow_forever_beta_split`]. A second
+/// pass on the same database returns zeroes (idempotent). Nothing is deleted;
+/// sessions and day rows are retagged, and a bogus milestone is only flagged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct WowForeverBetaSplit {
+    pub sessions_retagged: i64,
+    pub session_days_retagged: i64,
+    pub activity_retagged: i64,
+    pub milestones_retracted: i64,
+}
+
 pub struct Store {
     conn: Connection,
 }
@@ -182,7 +204,116 @@ impl Store {
                  ALTER TABLE sessions ADD COLUMN sync_error TEXT;",
             )?;
         }
+        // v3: retag pre-split WoW Forever Beta hours that were still stored as
+        // `wow_forever`, matching server migration 0050. Idempotent.
+        Self::split_wow_forever_beta(conn)?;
         Ok(())
+    }
+
+    /// Apply the local 0050 equivalent. Safe to call again; see [`WowForeverBetaSplit`].
+    pub fn apply_wow_forever_beta_split(&self) -> Result<WowForeverBetaSplit> {
+        Self::split_wow_forever_beta(&self.conn)
+    }
+
+    fn split_wow_forever_beta(conn: &Connection) -> Result<WowForeverBetaSplit> {
+        let tx = conn.unchecked_transaction()?;
+        let split = WOW_FOREVER_BETA_SPLIT_AT;
+
+        let to_move: i64 = tx.query_row(
+            "SELECT COUNT(*) FROM sessions WHERE game_id = ?1 AND started_at < ?2",
+            params![WOW_FOREVER_ID, split],
+            |r| r.get(0),
+        )?;
+        if to_move > 0 {
+            tx.execute(
+                "INSERT INTO games(id, name, source, created_at) VALUES(?1, ?2, 'signature', ?3)
+                 ON CONFLICT(id) DO NOTHING",
+                params![WOW_FOREVER_BETA_ID, WOW_FOREVER_BETA_NAME, split],
+            )?;
+        }
+
+        let sessions_retagged = tx.execute(
+            "UPDATE sessions SET game_id = ?1 WHERE game_id = ?2 AND started_at < ?3",
+            params![WOW_FOREVER_BETA_ID, WOW_FOREVER_ID, split],
+        )? as i64;
+
+        let session_days_retagged = tx.execute(
+            "UPDATE session_days SET game_id = ?1
+             WHERE session_id IN (
+                 SELECT id FROM sessions WHERE game_id = ?1 AND started_at < ?2
+             ) AND game_id != ?1",
+            params![WOW_FOREVER_BETA_ID, split],
+        )? as i64;
+
+        let activity_retagged = tx.execute(
+            "UPDATE activity SET game_id = ?1
+             WHERE game_id = ?2
+               AND (
+                 session_id IN (
+                     SELECT id FROM sessions WHERE game_id = ?1 AND started_at < ?3
+                 )
+                 OR (session_id IS NULL AND ts < ?3)
+               )",
+            params![WOW_FOREVER_BETA_ID, WOW_FOREVER_ID, split],
+        )? as i64;
+
+        let pre_secs: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(active_seconds), 0) FROM sessions
+             WHERE started_at < ?1 AND game_id = ?2",
+            params![split, WOW_FOREVER_BETA_ID],
+            |r| r.get(0),
+        )?;
+        let post_secs: i64 = tx.query_row(
+            "SELECT COALESCE(SUM(active_seconds), 0) FROM sessions
+             WHERE game_id = ?1 AND started_at >= ?2",
+            params![WOW_FOREVER_ID, split],
+            |r| r.get(0),
+        )?;
+
+        let mut milestones_retracted = 0i64;
+        let rows: Vec<(i64, String)> = {
+            let mut st = tx.prepare(
+                "SELECT id, payload FROM activity
+                 WHERE kind = 'milestone' AND game_id = ?1",
+            )?;
+            let rows = st
+                .query_map(params![WOW_FOREVER_ID], |r| Ok((r.get(0)?, r.get(1)?)))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            rows
+        };
+        for (id, raw) in rows {
+            let mut payload: serde_json::Value =
+                serde_json::from_str(&raw).unwrap_or_else(|_| serde_json::json!({}));
+            if payload.get("retracted").and_then(|v| v.as_bool()) == Some(true) {
+                continue;
+            }
+            let Some(hours) = payload.get("hours").and_then(|v| v.as_i64()) else {
+                continue;
+            };
+            if hours <= 0 {
+                continue;
+            }
+            let threshold = hours.saturating_mul(3600);
+            // Only retract if the mark was crossed with pre-split hours included
+            // and is not actually reached by live Forever alone.
+            if post_secs < threshold && pre_secs + post_secs >= threshold {
+                payload["retracted"] = serde_json::json!(true);
+                payload["retracted_reason"] = serde_json::json!(MILESTONE_RETRACT_REASON);
+                tx.execute(
+                    "UPDATE activity SET payload = ?1 WHERE id = ?2",
+                    params![payload.to_string(), id],
+                )?;
+                milestones_retracted += 1;
+            }
+        }
+
+        tx.commit()?;
+        Ok(WowForeverBetaSplit {
+            sessions_retagged,
+            session_days_retagged,
+            activity_retagged,
+            milestones_retracted,
+        })
     }
 
     pub fn conn(&self) -> &Connection {
@@ -570,7 +701,9 @@ impl Store {
     pub fn recent_activity(&self, limit: i64) -> Result<Vec<ActivityRow>> {
         self.activity_query(
             "SELECT a.id, a.ts, a.kind, a.game_id, g.name, a.session_id, a.payload FROM activity a
-             LEFT JOIN games g ON g.id = a.game_id WHERE COALESCE(g.excluded, 0) = 0
+             LEFT JOIN games g ON g.id = a.game_id
+             WHERE COALESCE(g.excluded, 0) = 0
+               AND COALESCE(json_extract(a.payload, '$.retracted'), 0) = 0
              ORDER BY a.ts DESC, a.id DESC LIMIT ?1",
             params![limit],
         )
@@ -616,6 +749,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn schema_is_idempotent_and_file_backed() {
@@ -682,5 +816,261 @@ mod tests {
         );
         let tags = s.manual_tags().unwrap();
         assert_eq!(tags.get("mygame.exe").unwrap().1, "My Game");
+    }
+
+    fn add_closed(s: &mut Store, uuid: &str, game: &str, start: i64, secs: i64, day: &str) -> i64 {
+        s.upsert_game(game, game, "signature", None, start).unwrap();
+        let id = s
+            .open_session(uuid, game, start, "signature", None, "t")
+            .unwrap();
+        let mut days = BTreeMap::new();
+        days.insert(day.to_string(), secs);
+        s.close_session(id, game, start + secs, secs, 0, &days)
+            .unwrap();
+        id
+    }
+
+    #[test]
+    fn wow_forever_beta_split_at_matches_production_0050() {
+        let ts = chrono::DateTime::parse_from_rfc3339("2026-10-28T07:05:22.843975+11:00")
+            .unwrap()
+            .timestamp();
+        assert_eq!(ts, 1_793_131_522);
+        assert_eq!(WOW_FOREVER_BETA_SPLIT_AT, ts + 1);
+    }
+
+    #[test]
+    fn wow_forever_beta_split_retags_pre_split_only_and_is_idempotent() {
+        let mut s = Store::open_in_memory().unwrap();
+        let split = WOW_FOREVER_BETA_SPLIT_AT;
+        let beta_id = add_closed(
+            &mut s,
+            "beta",
+            "wow_forever",
+            split - 100_000,
+            28 * 3600,
+            "2026-10-20",
+        );
+        let live_id = add_closed(
+            &mut s,
+            "live",
+            "wow_forever",
+            split + 1_000,
+            222 * 3600,
+            "2026-12-03",
+        );
+        s.add_activity(
+            split - 90_000,
+            "stopped",
+            Some("wow_forever"),
+            Some(beta_id),
+            &serde_json::json!({"active_seconds": 28 * 3600}),
+        )
+        .unwrap();
+        s.add_activity(
+            split + 2_000,
+            "stopped",
+            Some("wow_forever"),
+            Some(live_id),
+            &serde_json::json!({"active_seconds": 222 * 3600}),
+        )
+        .unwrap();
+        s.add_activity(
+            split - 80_000,
+            "milestone",
+            Some("wow_forever"),
+            Some(beta_id),
+            &serde_json::json!({"hours": 10}),
+        )
+        .unwrap();
+        s.add_activity(
+            split + 3_000,
+            "milestone",
+            Some("wow_forever"),
+            Some(live_id),
+            &serde_json::json!({"hours": 250}),
+        )
+        .unwrap();
+        s.add_activity(
+            split + 3_100,
+            "milestone",
+            Some("wow_forever"),
+            Some(live_id),
+            &serde_json::json!({"hours": 100}),
+        )
+        .unwrap();
+
+        let before_total: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COALESCE(SUM(active_seconds), 0) FROM sessions WHERE game_id IN ('wow_forever', 'wow_forever_beta')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(before_total, (28 + 222) * 3600);
+
+        let first = s.apply_wow_forever_beta_split().unwrap();
+        assert_eq!(first.sessions_retagged, 1);
+        assert_eq!(first.session_days_retagged, 1);
+        assert_eq!(first.activity_retagged, 2); // beta stopped + beta 10h milestone
+        assert_eq!(first.milestones_retracted, 1); // 250 only; 100 is already reached by live
+
+        let beta = s.session(beta_id).unwrap().unwrap();
+        let live = s.session(live_id).unwrap().unwrap();
+        assert_eq!(beta.game_id, "wow_forever_beta");
+        assert_eq!(live.game_id, "wow_forever");
+        assert_eq!(
+            s.game_total_seconds("wow_forever", None).unwrap(),
+            222 * 3600
+        );
+        assert_eq!(
+            s.game_total_seconds("wow_forever_beta", None).unwrap(),
+            28 * 3600
+        );
+        let after_total: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COALESCE(SUM(active_seconds), 0) FROM sessions WHERE game_id IN ('wow_forever', 'wow_forever_beta')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(after_total, before_total, "no minutes lost across both ids");
+
+        let days = s.all_session_days().unwrap();
+        assert!(days.iter().any(|d| d.session_id == beta_id
+            && d.game_id == "wow_forever_beta"
+            && d.active_seconds == 28 * 3600));
+        assert!(days
+            .iter()
+            .any(|d| d.session_id == live_id && d.game_id == "wow_forever"));
+        assert_eq!(
+            s.game_name("wow_forever_beta").unwrap().as_deref(),
+            Some("World of Warcraft: Forever Beta")
+        );
+
+        let activity = s.all_activity().unwrap();
+        let ten = activity
+            .iter()
+            .find(|a| a.kind == "milestone" && a.payload["hours"] == 10)
+            .unwrap();
+        assert_eq!(ten.game_id.as_deref(), Some("wow_forever_beta"));
+        assert_ne!(ten.payload.get("retracted"), Some(&serde_json::json!(true)));
+        let two_fifty = activity
+            .iter()
+            .find(|a| a.kind == "milestone" && a.payload["hours"] == 250)
+            .unwrap();
+        assert_eq!(two_fifty.game_id.as_deref(), Some("wow_forever"));
+        assert_eq!(two_fifty.payload["retracted"], serde_json::json!(true));
+        assert_eq!(
+            two_fifty.payload["retracted_reason"],
+            serde_json::json!("wow_forever_beta_split")
+        );
+        // row kept (reversible); hidden from the activity tab feed
+        assert!(s
+            .recent_activity(50)
+            .unwrap()
+            .iter()
+            .all(|a| a.payload.get("retracted") != Some(&serde_json::json!(true))));
+        let hundred = activity
+            .iter()
+            .find(|a| a.kind == "milestone" && a.payload["hours"] == 100)
+            .unwrap();
+        assert_eq!(hundred.game_id.as_deref(), Some("wow_forever"));
+        assert_ne!(
+            hundred.payload.get("retracted"),
+            Some(&serde_json::json!(true))
+        );
+
+        let second = s.apply_wow_forever_beta_split().unwrap();
+        assert_eq!(second, WowForeverBetaSplit::default());
+        let after_again: i64 = s
+            .conn()
+            .query_row(
+                "SELECT COALESCE(SUM(active_seconds), 0) FROM sessions WHERE game_id IN ('wow_forever', 'wow_forever_beta')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(after_again, before_total);
+        assert_eq!(s.all_activity().unwrap().len(), activity.len());
+    }
+
+    #[test]
+    fn wow_forever_beta_split_keeps_genuine_250_milestone() {
+        let mut s = Store::open_in_memory().unwrap();
+        let split = WOW_FOREVER_BETA_SPLIT_AT;
+        add_closed(
+            &mut s,
+            "beta",
+            "wow_forever",
+            split - 10,
+            28 * 3600,
+            "2026-10-20",
+        );
+        add_closed(
+            &mut s,
+            "live",
+            "wow_forever",
+            split + 10,
+            250 * 3600,
+            "2026-12-03",
+        );
+        s.add_activity(
+            split + 20,
+            "milestone",
+            Some("wow_forever"),
+            None,
+            &serde_json::json!({"hours": 250}),
+        )
+        .unwrap();
+        let out = s.apply_wow_forever_beta_split().unwrap();
+        assert_eq!(out.sessions_retagged, 1);
+        assert_eq!(out.milestones_retracted, 0);
+        let row = s
+            .all_activity()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.kind == "milestone")
+            .unwrap();
+        assert_eq!(row.game_id.as_deref(), Some("wow_forever"));
+        assert_ne!(row.payload.get("retracted"), Some(&serde_json::json!(true)));
+    }
+
+    #[test]
+    fn wow_forever_beta_split_is_noop_without_pre_split_sessions() {
+        let mut s = Store::open_in_memory().unwrap();
+        add_closed(
+            &mut s,
+            "live",
+            "wow_forever",
+            WOW_FOREVER_BETA_SPLIT_AT + 10,
+            100 * 3600,
+            "2026-11-01",
+        );
+        s.add_activity(
+            WOW_FOREVER_BETA_SPLIT_AT + 20,
+            "milestone",
+            Some("wow_forever"),
+            None,
+            &serde_json::json!({"hours": 250}),
+        )
+        .unwrap();
+        let out = s.apply_wow_forever_beta_split().unwrap();
+        assert_eq!(out, WowForeverBetaSplit::default());
+        assert_eq!(
+            s.game_total_seconds("wow_forever", None).unwrap(),
+            100 * 3600
+        );
+        // 250 was not generated from pre-split data, so it stays (even if the
+        // current total is still below the mark).
+        let row = s
+            .all_activity()
+            .unwrap()
+            .into_iter()
+            .find(|a| a.kind == "milestone")
+            .unwrap();
+        assert_ne!(row.payload.get("retracted"), Some(&serde_json::json!(true)));
     }
 }

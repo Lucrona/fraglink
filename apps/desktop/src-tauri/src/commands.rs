@@ -226,6 +226,8 @@ pub struct SettingsView {
     pub steam_apps: usize,
     pub epic_apps: usize,
     pub gog_apps: usize,
+    /// This version's CHANGELOG.md notes for the "What's new" pop-up.
+    pub whats_new: Option<crate::whatsnew::WhatsNew>,
 }
 
 #[tauri::command]
@@ -259,6 +261,7 @@ pub fn get_settings(app: AppHandle, state: State<'_, AppState>) -> CmdResult<Set
             .detector
             .libs
             .count(fraglink_core::libraries::Launcher::Gog),
+        whats_new: crate::whatsnew::current(),
     })
 }
 
@@ -285,6 +288,8 @@ const ALLOWED: &[&str] = &[
     "sound_signin",
     "sound_signout",
     "sound_pack",
+    // next build: Options > Sounds "Play a sound when someone sends me a friend request" (default on)
+    "sound_request",
     "custom_status",
     "custom_groups",
     "hidden_groups",
@@ -294,6 +299,7 @@ const ALLOWED: &[&str] = &[
     "login_last",
     "save_password",
     "auto_login",
+    "last_run_version",
     "status_history",
     "favorite_friends",
     "friend_groups",
@@ -303,6 +309,10 @@ const ALLOWED: &[&str] = &[
     "side_w",
     "text_size",
     "first_detect_done",
+    // 0.3.0-beta.10: Options > Appearance "Show avatars in friends list" (replaced, still accepted)
+    "show_avatars",
+    // 0.3.0-beta.10.1: Options > Appearance "Icon next to name": game (default) / avatar
+    "name_icon",
 ];
 
 /// Automatic Away is on (10 minutes without keyboard/mouse input).
@@ -661,6 +671,13 @@ pub async fn toast_clicked(app: AppHandle) {
         .as_ref()
         .map(|t| (t.kind.clone(), t.game_id.clone()))
         .unwrap_or_default();
+    if kind.starts_with("update:") {
+        // update-ready toast: clicking the body just dismisses it (the tray arrow stays)
+        if let Some(w) = app.get_webview_window("toast") {
+            let _ = w.close();
+        }
+        return;
+    }
     if kind.starts_with("news:") {
         // staff announcement: open its link (https only), else just close
         if link.starts_with("https://") {
@@ -900,9 +917,22 @@ pub async fn account_change_email(
 }
 
 #[tauri::command]
-pub async fn friend_add(app: AppHandle, handle: String) -> CmdResult<String> {
+pub async fn friend_add(
+    app: AppHandle,
+    handle: String,
+    message: Option<String>,
+) -> CmdResult<String> {
     let h = clean_handle(&handle)?;
-    friend_call(app, move |c| c.friend_request(&h)).await
+    let msg = message.and_then(|m| {
+        let t: String = m.chars().filter(|c| !c.is_control()).take(200).collect();
+        let t = t.trim().to_string();
+        if t.is_empty() {
+            None
+        } else {
+            Some(t)
+        }
+    });
+    friend_call(app, move |c| c.friend_request(&h, msg.as_deref())).await
 }
 
 #[tauri::command]

@@ -130,7 +130,7 @@ fn deliver_mail_with(
         reply_to,
     };
     {
-        let mut o = outbox().lock().unwrap();
+        let mut o = outbox().lock().unwrap_or_else(|e| e.into_inner());
         o.push(m.clone());
         let n = o.len();
         if n > 50 {
@@ -224,6 +224,14 @@ fn cf_address(from: &str) -> serde_json::Value {
 /// mail is actually being delivered.
 pub fn live(st: &AppState) -> bool {
     st.cfg.mail_enabled && settings().provider.is_some()
+}
+
+/// Which provider is configured (no keys), for Admin > Health.
+pub fn provider_name() -> Option<&'static str> {
+    settings().provider.as_ref().map(|p| match p {
+        Provider::Resend { .. } => "Resend",
+        Provider::Cloudflare { .. } => "Cloudflare",
+    })
 }
 
 #[cfg(test)]

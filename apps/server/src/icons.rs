@@ -6,7 +6,8 @@
 //! 1. the game's icon from the detectable list (`icon_hash`), fetched from the
 //!    application icon CDN,
 //! 2. Steam's community icon for the game's app id (184 px "full" version first),
-//!    with the hash from our `games` table or Steam's store API.
+//!    with the hash from our `games` table or Steam's store API. Newer Steam apps
+//!    are only on the community_assets host, which is tried last.
 //!
 //! A game with neither gets 404 and the app falls back to the exe icon on the
 //! user's PC or a generic glyph. Apps only ever download icons from this server.
@@ -258,6 +259,17 @@ async fn fetch(st: &AppState, s: &Sources) -> Option<Vec<u8>> {
             }
         }
     }
+    // Newer Steam apps only have their community icon on the community_assets host.
+    if let Some(url) = fraglink_core::icons::steam_cdn_icon_url(
+        &st.cfg.steam_community_assets_url,
+        appid,
+        &hash,
+        false,
+    ) {
+        if let Some(b) = download(&url).await {
+            return Some(b);
+        }
+    }
     None
 }
 
@@ -275,7 +287,11 @@ fn semaphore() -> &'static tokio::sync::Semaphore {
 /// Fetch and store all sizes. True when an icon is now cached.
 async fn refresh(st: &AppState, id: &str, s: &Sources) -> bool {
     let k = key(id);
-    if !in_flight().lock().unwrap().insert(k.clone()) {
+    if !in_flight()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(k.clone())
+    {
         return false;
     }
     let _permit = semaphore().acquire().await;
@@ -303,7 +319,10 @@ async fn refresh(st: &AppState, id: &str, s: &Sources) -> bool {
             false
         }
     };
-    in_flight().lock().unwrap().remove(&k);
+    in_flight()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(&k);
     if ok {
         tracing::info!("icons: cached {id}");
     } else {
