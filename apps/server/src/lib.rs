@@ -8,27 +8,41 @@ pub mod account;
 pub mod achievements;
 pub mod activity;
 pub mod admin;
+pub mod admin_desk;
+pub mod admin_tools;
 pub mod alerts;
+pub mod all_games;
 pub mod api;
 pub mod art;
+pub mod art_backfill;
 pub mod auth;
 pub mod avatars;
+pub mod catalogue_filter;
 pub mod config;
 pub mod connect;
 pub mod contact;
+pub mod content;
 pub mod detection_aliases;
 pub mod emails;
 pub mod error;
 pub mod features;
 pub mod friends;
+pub mod game_feed_defaults;
+pub mod game_history;
 pub mod game_overrides;
+pub mod game_pages;
+pub mod game_requests;
 pub mod game_status;
+pub mod game_warm;
+pub mod game_wiki;
 pub mod games;
 pub mod geo;
 pub mod home;
 pub mod hours;
+pub mod hours_review;
 pub mod icons;
 pub mod mailer;
+pub mod merge_preview;
 pub mod merge_suggest;
 pub mod mfa;
 pub mod names;
@@ -43,8 +57,15 @@ pub mod seo;
 pub mod sig;
 pub mod status;
 pub mod steam;
+pub mod steam_remap;
+pub mod suggested_merge;
 pub mod turnstile;
 pub mod web;
+pub mod week;
+pub mod wow;
+mod wow_forever_account;
+pub mod wowchar;
+pub mod wowpage;
 
 use axum::Router;
 use sqlx::PgPool;
@@ -61,6 +82,8 @@ pub struct AppState {
     pub db: PgPool,
     pub cfg: Arc<Config>,
     pub steam: steam::SteamClient,
+    /// Site switches cached only for this app/database.
+    pub(crate) feature_cache: features::Cache,
     /// Failed logins per lower-case email (in-memory, per process).
     pub login_failures: Arc<Mutex<HashMap<String, Vec<Instant>>>>,
     /// Last zip export per user (at most one per hour).
@@ -80,9 +103,19 @@ pub struct AppState {
     pub realms: Arc<realms::RealmCache>,
     /// Signed-out `GET /api/v1/home` response, short-lived (see `home`).
     pub home_public: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
+    /// Public `GET /api/v1/games/tab` response, shared for 5 minutes (see `game_pages`).
+    pub games_tab: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
     /// beta.5: user -> (`exe:` id, their own name for it) while they play an unapproved
     /// program. In memory (resent every heartbeat); shown only to that user.
     pub own_names: Arc<std::sync::Mutex<HashMap<uuid::Uuid, (String, String)>>>,
+    /// Steam app ids allowed through `GET /api/v1/art`, refreshed with the public catalogue.
+    pub art_appids: Arc<Mutex<crate::home::ArtAppids>>,
+    /// Public `/games/<slug>` aliases, refreshed with the catalogue.
+    pub game_slugs: Arc<Mutex<crate::game_pages::SlugIndex>>,
+    /// Process-wide cap on outbound store / news fetches.
+    pub feed_gate: Arc<crate::game_pages::FeedGate>,
+    /// Staff-started /games banner backfill. Never starts a run by itself.
+    pub art_backfill: Arc<crate::art_backfill::Ctl>,
 }
 
 impl AppState {
@@ -92,6 +125,7 @@ impl AppState {
             db,
             cfg: Arc::new(cfg),
             steam,
+            feature_cache: features::Cache::default(),
             login_failures: Arc::new(Mutex::new(HashMap::new())),
             export_log: Arc::new(Mutex::new(HashMap::new())),
             hub: Arc::new(presence::Hub::default()),
@@ -102,7 +136,12 @@ impl AppState {
             retired: Arc::new(retire::RetireCache::default()),
             realms: Arc::new(realms::RealmCache::default()),
             home_public: Arc::new(std::sync::Mutex::new(None)),
+            games_tab: Arc::new(std::sync::Mutex::new(None)),
             own_names: Arc::new(std::sync::Mutex::new(HashMap::new())),
+            art_appids: Arc::new(Mutex::new(crate::home::ArtAppids::default())),
+            game_slugs: Arc::new(Mutex::new(crate::game_pages::SlugIndex::default())),
+            feed_gate: Arc::new(crate::game_pages::FeedGate::default()),
+            art_backfill: crate::art_backfill::Ctl::new(),
         }
     }
 
@@ -114,7 +153,7 @@ impl AppState {
         max: usize,
         window: std::time::Duration,
     ) -> error::ApiResult<()> {
-        let mut m = self.limits.lock().unwrap();
+        let mut m = self.limits.lock().unwrap_or_else(|e| e.into_inner());
         if m.len() > 50_000 {
             m.retain(|_, v| {
                 v.last()
@@ -152,12 +191,17 @@ pub fn router(state: AppState) -> Router {
     admin::mark_started();
     Router::new()
         .merge(api::routes())
+        .merge(crate::game_history::routes())
+        .merge(crate::game_pages::routes())
+        .merge(crate::game_pages::admin_routes())
+        .merge(crate::game_requests::routes())
         .merge(web::routes())
         .merge(profile::routes())
         .merge(admin::routes())
         .merge(detection_aliases::routes())
         .merge(merge_suggest::routes())
         .merge(news::routes())
+        .merge(content::routes())
         .merge(polls::routes())
         .merge(status::routes())
         .merge(contact::routes())
@@ -167,6 +211,9 @@ pub fn router(state: AppState) -> Router {
         .merge(home::routes())
         .merge(art::routes())
         .merge(connect::routes())
+        .merge(wow::routes())
+        .merge(wowpage::routes())
+        .merge(wowchar::routes())
         .merge(seo::routes())
         .route("/api/v1/features", axum::routing::get(features::public))
         .layer(axum::middleware::from_fn_with_state(

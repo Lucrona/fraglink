@@ -1,0 +1,46 @@
+<!-- title: Games · Fraglink | page: games | desc: Every game Fraglink can detect, what's being played this week, and a page for each game. -->
+<div class="mid wrap stack games-page">
+  <section class="head"><div><h1>Games</h1><div class="sub">Search the games Fraglink can detect, see what's being played this week, or open any game's page.</div></div></section>
+  <section class="panel g-main">
+    <h2><span class="tab">Games</span></h2>
+    <div class="body g-search">
+      <div class="g-search-box">
+        <input class="in" type="search" id="games-q" placeholder="Search games" autocomplete="off" aria-label="Search games" aria-autocomplete="list" aria-controls="games-suggest" role="combobox" aria-expanded="false" aria-haspopup="listbox">
+        <ul class="g-suggest" id="games-suggest" role="listbox" hidden></ul>
+      </div>
+      <p class="g-search-hint" data-hint>Search supported games</p>
+      <p class="g-try" data-try hidden></p>
+      <div class="g-results" data-list hidden></div>
+      <p class="empty" data-none hidden></p>
+      <p class="g-refine" data-refine hidden>Refine your search to see more.</p>
+    </div>
+  </section>
+  <section class="panel" data-most-played hidden>
+    <h2><span class="tab">Most played this week</span></h2>
+    <div class="body" data-most-body></div>
+  </section>
+  <section class="panel" data-new-list hidden>
+    <h2><span class="tab">New to the list</span></h2>
+    <div class="body" data-new-body></div>
+  </section>
+  <section class="panel">
+    <h2><span class="tab">Recent updates</span></h2>
+    <div class="body" data-updates><p class="empty">Loading…</p></div>
+  </section>
+  <section class="panel g-ask">
+    <h2><span class="tab">Missing a game?</span></h2>
+    <div class="body" data-ask>
+      <p class="g-ask-out">If Fraglink doesn't detect a game you play, <a href="/login?next=/games" data-ask-in>sign in to request</a> it.</p>
+      <form class="f" id="games-req" hidden>
+        <p class="g-ask-in">If a game you play isn't on the list, tell us and we'll look at adding it.</p>
+        <label>Game name <input class="in" name="name" required maxlength="80" autocomplete="off"></label>
+        <p class="hint" data-listed hidden></p>
+        <label>Program or store link <span class="dimt">(optional)</span> <input class="in" name="exe_or_link" maxlength="240" placeholder="Game.exe or a Steam store link" autocomplete="off"></label>
+        <label>Note <span class="dimt">(optional)</span> <textarea class="in" name="note" maxlength="500" rows="3" placeholder="Anything that helps us find it"></textarea></label>
+        <div class="cf-turnstile" data-sitekey="__SITEKEY__" data-theme="dark"></div>
+        <div class="row"><button class="btn dl" type="submit">Send request</button></div>
+        <p class="alert" data-ask-msg hidden></p>
+      </form>
+    </div>
+  </section>
+</div>

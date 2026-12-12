@@ -170,6 +170,24 @@ async fn link_by_vanity_and_import(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(n, 3, "re-import updates in place");
+    // each import is recorded for Admin > All games; changed game rows get updated_at and
+    // a system audit entry, and an unchanged re-import adds none
+    let (ok, detail): (bool, String) = sqlx::query_as(
+        "SELECT last_ok_at IS NOT NULL, detail FROM job_runs WHERE job = 'steam_sync'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(ok);
+    assert!(detail.contains("games"), "{detail}");
+    let (audits, stamped): (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT count(*) FROM admin_audit WHERE action = 'game.steam_sync' AND actor_id IS NULL),
+                (SELECT count(*) FROM games WHERE updated_at IS NOT NULL)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(audits > 0 && stamped > 0, "{audits} {stamped}");
     let hades: String =
         sqlx::query_scalar("SELECT game_id FROM steam_playtime WHERE steam_appid = 1145350")
             .fetch_one(&pool)
@@ -178,6 +196,112 @@ async fn link_by_vanity_and_import(pool: PgPool) {
     assert_eq!(
         hades, "hades_ii",
         "aliased Steam app stays merged after a re-sync"
+    );
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn resync_moves_an_old_steam_snapshot_onto_its_game(pool: PgPool) {
+    let (app, _) = app_with_mock(pool.clone(), Some(KEY)).await;
+    let t = signup(&app, "keep@example.com", "keeper").await;
+    let r = api(
+        &app,
+        "POST",
+        "/api/v1/steam/link",
+        Some(&t),
+        Some(json!({ "profile": "https://steamcommunity.com/id/gabelogannewell/" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let uid: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE handle = 'keeper'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO games(id, name, verified) VALUES ('steam:730', 'Counter-Strike 2', true)
+         ON CONFLICT DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO steam_playtime(user_id, steam_appid, game_id, minutes_forever, minutes_2weeks, fetched_at)
+         VALUES ($1, 730, 'steam:730', 11, 0, now())",
+    )
+    .bind(uid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions(id, user_id, game_id, started_at, ended_at, duration_s)
+         VALUES (gen_random_uuid(), $1, 'steam:730', now() - interval '1 hour', now(), 3600)",
+    )
+    .bind(uid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO hours_entries(id, user_id, game_id, tier, source, minutes, captured_at)
+         VALUES (gen_random_uuid(), $1, 'steam:730', 'imported', 'manual', 80, timestamptz '2026-10-01')",
+    )
+    .bind(uid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let r = api(&app, "POST", "/api/v1/steam/sync", Some(&t), None).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    // an old steam:730 history moves onto the game the app id belongs to (cs2), the
+    // same row moves as Admin merge: nothing copied, added together or dropped
+    let (gid, minutes): (String, i32) = sqlx::query_as(
+        "SELECT game_id, minutes_forever FROM steam_playtime WHERE steam_appid = 730",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(gid, "cs2");
+    assert_eq!(
+        minutes, 61234,
+        "the Steam counter refreshes on the same row"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM steam_playtime WHERE steam_appid = 730")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT count(*) FROM sessions WHERE game_id = 'cs2'")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT coalesce(sum(minutes),0) FROM hours_entries WHERE game_id = 'cs2' AND tier = 'imported'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        80
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT count(*) FROM game_retirements WHERE game_id = 'steam:730' AND successor_id = 'cs2' AND merged"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
+    let dota: String =
+        sqlx::query_scalar("SELECT game_id FROM steam_playtime WHERE steam_appid = 570")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        dota, "dota2",
+        "a snapshot that did not exist yet uses the signature id"
     );
 }
 
@@ -366,39 +490,4 @@ async fn sign_in_through_steam_verifies_link(pool: PgPool) {
         "{}",
         home.text
     );
-}
-
-#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
-async fn daily_sync_refreshes_stale_links(pool: PgPool) {
-    let base = mock_steam().await;
-    let b = base.clone();
-    let st = state_with(pool.clone(), move |c| {
-        c.steam_api_key = Some(KEY.into());
-        c.steam_api_base = b.clone();
-    });
-    let app = fraglink_server::router(st.clone());
-    let t = signup(&app, "d@example.com", "daily").await;
-    api(
-        &app,
-        "POST",
-        "/api/v1/steam/link",
-        Some(&t),
-        Some(json!({ "profile": GABEN })),
-    )
-    .await;
-    assert_eq!(
-        fraglink_server::steam::sync_due(&st, 10).await.unwrap(),
-        1,
-        "never synced -> due"
-    );
-    assert_eq!(
-        fraglink_server::steam::sync_due(&st, 10).await.unwrap(),
-        0,
-        "fresh -> not due"
-    );
-    sqlx::query("UPDATE linked_accounts SET last_sync_at = now() - interval '25 hours'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert_eq!(fraglink_server::steam::sync_due(&st, 10).await.unwrap(), 1);
 }

@@ -222,7 +222,9 @@ async fn home(
         ));
     };
     let uid = a.user.id;
-    let games = api::game_stats(&st, uid).await?;
+    // no browser timezone on this server-rendered page: your saved zone, else Australia/Sydney
+    let tz = crate::week::zone(&st, Some(uid), None).await;
+    let games = api::game_stats(&st, uid, &tz).await?;
     let steam: Option<(String, bool, Option<chrono::DateTime<chrono::Utc>>, Option<String>)> = sqlx::query_as(
         "SELECT provider_uid, verified, last_sync_at, sync_status FROM linked_accounts WHERE user_id = $1 AND provider = 'steam'",
     )
@@ -262,7 +264,7 @@ async fn home(
     let verified: i64 = games.iter().map(|g| g.display_min).sum();
     b += r#"<div class="card"><h2>Your hours</h2><table><tr><th>Game</th><th class="n">Past 7 days</th><th class="n">Total</th></tr>"#;
     if games.is_empty() {
-        b += r#"<tr><td colspan="3"><small class="m">Nothing yet. Pair the tray app, sync Steam or add hours below.</small></td></tr>"#;
+        b += r#"<tr><td colspan="3"><small class="m">Nothing yet. Pair the tray app, import Steam hours or add hours below.</small></td></tr>"#;
     }
     for g in &games {
         let GameStat {
@@ -289,7 +291,7 @@ async fn home(
         );
     }
     b += &format!(
-        r#"</table><p><b>{}</b> verified<br><small class="m"><span class="t-tracked">● Tracked</span> = Fraglink sessions or Steam's own playtime · <span class="t-imported">◆ Imported</span> = a game's own counter you entered (self-reported), never used for ranks.</small></p></div>"#,
+        r#"</table><p><b>{}</b> verified<br><small class="m"><span class="t-tracked">● Tracked</span> = Fraglink sessions or Steam's own playtime · <span class="t-imported">◆ Imported</span> = a game's own counter (self-reported, e.g. WoW /played from the Fraglink addon). Past 7 days counts only what the Fraglink app tracked (never imported hours). All-time leaderboards count WoW /played only for characters verified through Battle.net.</small></p></div>"#,
         hrs(verified)
     );
     // steam
@@ -301,7 +303,7 @@ async fn home(
         }
         Some((sid, verified, last, status)) => {
             b += &format!(
-                "<p>Linked: <a href=\"https://steamcommunity.com/profiles/{sid}\">{sid}</a> {} · last sync: {} {}</p>",
+                "<p>Linked: <a href=\"https://steamcommunity.com/profiles/{sid}\">{sid}</a> {} · hours imported: {} {}</p>",
                 if *verified { "<span class=\"t-tracked\">✓ Verified</span>" } else { "(unverified: <a href=\"/auth/steam/start\">verify by signing in through Steam</a>)" },
                 last.map(|t| t.format("%Y-%m-%d %H:%M UTC").to_string()).unwrap_or_else(|| "never".into()),
                 match status.as_deref() { Some("private") => "· <b>game details are private</b>", _ => "" },
@@ -592,7 +594,8 @@ async fn logout_post(
             let _ = sqlx::query("UPDATE auth_tokens SET revoked_at = now() WHERE id = $1")
                 .bind(a.token_id)
                 .execute(&st.db)
-                .await;
+                .await
+                .inspect_err(|e| tracing::warn!("web logout: revoke token: {e}"));
         }
     }
     let mut r = Redirect::to("/").into_response();
@@ -811,6 +814,8 @@ fn status_page(code: StatusCode, msg: &str) -> Response {
 #[derive(Deserialize)]
 struct HandleForm {
     handle: String,
+    #[serde(default)]
+    message: Option<String>,
 }
 
 async fn web_friend_add(
@@ -822,7 +827,7 @@ async fn web_friend_add(
     if let Err(e) = same_origin(&headers, &st) {
         return e.into_response();
     }
-    match crate::friends::request(&st, &api::person(&a), &f.handle).await {
+    match crate::friends::request(&st, &api::person(&a), &f.handle, f.message.as_deref()).await {
         Ok(crate::friends::RequestOutcome::Accepted) => {
             back(&format!("You and {} are now friends.", f.handle.trim()))
         }

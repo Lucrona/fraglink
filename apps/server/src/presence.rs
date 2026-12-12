@@ -53,6 +53,9 @@ pub struct PresenceView {
     #[serde(default)]
     pub game_detail: Option<String>,
     pub session_started_at: Option<DateTime<Utc>>,
+    /// Friends-visible custom status line. Absent when offline or unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom_status: Option<String>,
 }
 
 impl PresenceView {
@@ -91,6 +94,8 @@ pub enum ServerMsg {
     FriendRequest {
         handle: String,
         display_name: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        message: Option<String>,
     },
     FriendAccepted {
         handle: String,
@@ -127,6 +132,10 @@ pub enum ClientMsg {
     Presence {
         status: String,
         game: Option<GameRef>,
+        /// Present on current desktop apps; omitted by the website and older apps
+        /// (those leave the stored custom status alone). An empty string clears it.
+        #[serde(default)]
+        custom_status: Option<String>,
     },
     Ping,
 }
@@ -179,7 +188,7 @@ impl Hub {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.conns
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .entry(user)
             .or_default()
             .push((id, tx, kill));
@@ -187,7 +196,7 @@ impl Hub {
     }
     /// Remove a connection; returns true if it was the user's last one.
     fn remove(&self, user: Uuid, id: u64) -> bool {
-        let mut c = self.conns.lock().unwrap();
+        let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(v) = c.get_mut(&user) {
             v.retain(|(i, _, _)| *i != id);
             if v.is_empty() {
@@ -199,7 +208,12 @@ impl Hub {
         true
     }
     pub fn send(&self, user: Uuid, msg: ServerMsg) {
-        if let Some(v) = self.conns.lock().unwrap().get(&user) {
+        if let Some(v) = self
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+        {
             for (_, tx, _) in v {
                 let _ = tx.send(msg.clone());
             }
@@ -208,7 +222,12 @@ impl Hub {
     /// Drop every socket of `user` (banned, password reset): their writers end and
     /// close the sockets.
     pub fn kick(&self, user: Uuid) {
-        if let Some(v) = self.conns.lock().unwrap().get(&user) {
+        if let Some(v) = self
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+        {
             for (_, _, kill) in v {
                 kill.notify_one();
             }
@@ -216,13 +235,21 @@ impl Hub {
     }
     /// Users with at least one live socket.
     pub fn online_users(&self) -> usize {
-        self.conns.lock().unwrap().len()
+        self.conns.lock().unwrap_or_else(|e| e.into_inner()).len()
     }
     pub fn is_online(&self, user: Uuid) -> bool {
-        self.conns.lock().unwrap().contains_key(&user)
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .contains_key(&user)
     }
     pub fn connection_count(&self) -> usize {
-        self.conns.lock().unwrap().values().map(Vec::len).sum()
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .map(Vec::len)
+            .sum()
     }
 }
 
@@ -234,12 +261,13 @@ type Row = (
     Option<DateTime<Utc>>,
     DateTime<Utc>,
     bool,
+    Option<String>,
 );
 
 /// `presence.game_name` holds the server's public name (NULL = unlisted), never a
 /// client-sent one, and `game_id` the user's own (private) id.
 fn to_view(r: Row) -> PresenceView {
-    let (status, game_id, game_name, game_detail, started, heartbeat, hidden) = r;
+    let (status, game_id, game_name, game_detail, started, heartbeat, hidden, custom_status) = r;
     let stale = (Utc::now() - heartbeat).num_seconds() > IDLE_TIMEOUT_SECS as i64;
     if status == "invisible" || status == "offline" || stale {
         return PresenceView::offline();
@@ -261,6 +289,9 @@ fn to_view(r: Row) -> PresenceView {
         game_name,
         game_detail,
         session_started_at: started,
+        custom_status: custom_status
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty()),
     }
 }
 
@@ -317,7 +348,7 @@ pub async fn own_names_for(
 
 /// What friends are allowed to see of `user` right now.
 pub async fn visible_presence(st: &AppState, user: Uuid) -> ApiResult<Option<PresenceView>> {
-    let r: Option<Row> = sqlx::query_as("SELECT status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden FROM presence WHERE user_id = $1")
+    let r: Option<Row> = sqlx::query_as("SELECT status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status FROM presence WHERE user_id = $1")
         .bind(user)
         .fetch_optional(&st.db)
         .await?;
@@ -331,8 +362,8 @@ pub async fn visible_presence_many(
     users: &[Uuid],
 ) -> ApiResult<HashMap<Uuid, PresenceView>> {
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(Uuid, String, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>, bool)> = sqlx::query_as(
-        "SELECT user_id, status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden FROM presence WHERE user_id = ANY($1)",
+    let rows: Vec<(Uuid, String, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>, bool, Option<String>)> = sqlx::query_as(
+        "SELECT user_id, status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status FROM presence WHERE user_id = ANY($1)",
     )
     .bind(users)
     .fetch_all(&st.db)
@@ -341,8 +372,11 @@ pub async fn visible_presence_many(
         .iter()
         .map(|u| (*u, PresenceView::offline()))
         .collect();
-    for (u, s, gid, gname, gdetail, started, hb, hidden) in rows {
-        m.insert(u, to_view((s, gid, gname, gdetail, started, hb, hidden)));
+    for (u, s, gid, gname, gdetail, started, hb, hidden, custom) in rows {
+        m.insert(
+            u,
+            to_view((s, gid, gname, gdetail, started, hb, hidden, custom)),
+        );
     }
     // beta.6: a program someone added shows the name they gave it, to everyone (like Discord)
     let unlisted: Vec<Uuid> = m
@@ -369,7 +403,7 @@ pub async fn visible_presence_many(
     Ok(m)
 }
 
-fn clean(s: &str, max: usize) -> String {
+pub(crate) fn clean(s: &str, max: usize) -> String {
     s.chars()
         .filter(|c| !c.is_control())
         .take(max)
@@ -382,7 +416,7 @@ fn clean(s: &str, max: usize) -> String {
 pub const MIN_LIVE_SECS: i64 = 30;
 /// A session that lost its connection ends this long after the last heartbeat
 /// (clients ping every 30 s).
-const HEARTBEAT_GRACE_SECS: i64 = 45;
+pub(crate) const HEARTBEAT_GRACE_SECS: i64 = 45;
 /// Same cap as uploaded sessions had (the sessions table checks it).
 const MAX_SESSION_SECS: i64 = 24 * 3600;
 
@@ -392,6 +426,10 @@ fn session_end(now: DateTime<Utc>, heartbeat: DateTime<Utc>) -> DateTime<Utc> {
 }
 
 /// Keep `start..end` of play the server watched live (split into <= 24 h rows).
+///
+/// Live hours: while it runs, the session already counts through the `play_sessions` view
+/// (presence's open session). The rows are written and presence's `session_started_at`
+/// cleared in one transaction, so no query ever sees the time twice (or not at all).
 pub async fn record_live_session(
     st: &AppState,
     user: Uuid,
@@ -399,14 +437,15 @@ pub async fn record_live_session(
     start: DateTime<Utc>,
     end: DateTime<Utc>,
 ) -> ApiResult<()> {
-    if (end - start).num_seconds() < MIN_LIVE_SECS {
-        return Ok(());
-    }
+    let keep = (end - start).num_seconds() >= MIN_LIVE_SECS;
     let game_id = &crate::names::list_id_for_exe(st, game_id);
     let game_id = &crate::names::resolve_alias(st, game_id).await?;
-    crate::names::ensure_game_row(st, game_id).await?;
+    if keep {
+        crate::names::ensure_game_row(st, game_id).await?;
+    }
+    let mut tx = st.db.begin().await?;
     let mut from = start;
-    while from < end {
+    while keep && from < end {
         let to = end.min(from + chrono::Duration::seconds(MAX_SESSION_SECS));
         sqlx::query(
             "INSERT INTO sessions(id, user_id, game_id, started_at, ended_at, duration_s, source)
@@ -418,10 +457,18 @@ pub async fn record_live_session(
         .bind(from)
         .bind(to)
         .bind((to - from).num_seconds() as i32)
-        .execute(&st.db)
+        .execute(&mut *tx)
         .await?;
         from = to;
     }
+    sqlx::query(
+        "UPDATE presence SET session_started_at = NULL WHERE user_id = $1 AND session_started_at = $2",
+    )
+    .bind(user)
+    .bind(start)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
     Ok(())
 }
 
@@ -475,6 +522,19 @@ pub async fn set_from(
     handle: &str,
     status: &str,
     game: Option<Option<GameRef>>,
+) -> ApiResult<()> {
+    set_from_with(st, user, handle, status, game, None).await
+}
+
+/// `custom_status`: `None` keeps whatever is stored; `Some(None)` clears it;
+/// `Some(Some(text))` stores the sanitised line (max 60 characters).
+pub async fn set_from_with(
+    st: &AppState,
+    user: Uuid,
+    handle: &str,
+    status: &str,
+    game: Option<Option<GameRef>>,
+    custom_status: Option<Option<String>>,
 ) -> ApiResult<()> {
     let keep_game = game.is_none();
     let game = game.flatten();
@@ -575,6 +635,18 @@ pub async fn set_from(
         (Some(_), false) => Some(now),
         (None, _) => None,
     };
+    // Live hours: the open session counts in totals (which join `games`) from the start.
+    if let (Some(id), false) = (&new_id, continuing) {
+        let id = crate::names::resolve_alias(st, id).await?;
+        // ids nobody knows yet are queued in Game approvals only once a session is kept
+        let known = crate::names::list_name(st, &id).is_some()
+            || ["steam:", "exe:", "manual:"]
+                .iter()
+                .any(|p| id.starts_with(p));
+        if known {
+            crate::names::ensure_game_row(st, &id).await?;
+        }
+    }
     let public = match &new_id {
         Some(id) => {
             let n = crate::names::public_name(st, id).await?;
@@ -585,12 +657,18 @@ pub async fn set_from(
         }
         None => None,
     };
+    let set_custom = custom_status.is_some();
+    let custom_val = custom_status
+        .flatten()
+        .map(|s| clean(&s, 60))
+        .filter(|s| !s.is_empty());
     sqlx::query(
-        "INSERT INTO presence(user_id, status, game_id, game_name, session_started_at, game_detail, game_hidden, heartbeat_at, updated_at)
-         VALUES($1, $2, $3, $4, $5, $6, $7, now(), now())
+        "INSERT INTO presence(user_id, status, game_id, game_name, session_started_at, game_detail, game_hidden, custom_status, heartbeat_at, updated_at)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, now(), now())
          ON CONFLICT (user_id) DO UPDATE SET status = excluded.status, game_id = excluded.game_id,
              game_name = excluded.game_name, session_started_at = excluded.session_started_at,
              game_detail = excluded.game_detail, game_hidden = excluded.game_hidden,
+             custom_status = CASE WHEN $9 THEN excluded.custom_status ELSE presence.custom_status END,
              heartbeat_at = now(), updated_at = now()",
     )
     .bind(user)
@@ -601,6 +679,8 @@ pub async fn set_from(
     // WoW realm (game_detail) is ignored for now: detection wasn't reliable (dev.18)
     .bind(None::<String>)
     .bind(game.as_ref().is_some_and(|g| g.2))
+    .bind(&custom_val)
+    .bind(set_custom)
     .execute(&st.db)
     .await?;
     let after = visible_presence(st, user)
@@ -737,11 +817,29 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
         };
         match msg {
             Message::Text(t) => match serde_json::from_str::<ClientMsg>(&t) {
-                Ok(ClientMsg::Presence { status, game }) => {
+                Ok(ClientMsg::Presence {
+                    status,
+                    game,
+                    custom_status,
+                }) => {
                     // Only the desktop app reports games; the website (and any other
                     // sign-in) can change the status, and its game field is ignored.
                     let game = (a.kind == "device").then_some(game);
-                    if let Err(e) = set_from(&st, user, &handle, &status, game).await {
+                    // Desktop always sends custom_status (empty string clears it). Older
+                    // apps and the website omit the field, so we leave the stored line.
+                    let custom = if a.kind == "device" {
+                        custom_status.map(|s| {
+                            let t = clean(&s, 60);
+                            if t.is_empty() {
+                                None
+                            } else {
+                                Some(t)
+                            }
+                        })
+                    } else {
+                        None
+                    };
+                    if let Err(e) = set_from_with(&st, user, &handle, &status, game, custom).await {
                         tracing::warn!("presence set failed: {}", e.message);
                     }
                 }

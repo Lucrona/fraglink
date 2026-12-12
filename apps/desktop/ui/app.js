@@ -6,7 +6,8 @@
   const $ = (s, r = document) => r.querySelector(s);
   const $$ = (s, r = document) => [...r.querySelectorAll(s)];
   const params = new URLSearchParams(location.search);
-  const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+  // HTML-escape for text and attribute values (double- or single-quoted): & < > " '
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
   const FLB = window.FL; const TAURI = !!(FLB && FLB.tauri);
   document.body.classList.add('app-mode'); if (TAURI) document.body.classList.add('tauri');
   // `win`: the page IS the window (Tauri, or ?win=1 for browser previews/screenshots)
@@ -224,6 +225,8 @@
   (params.get('features') || localStorage.getItem('fl-features') || '')
     .split(',').filter(k => k in FEATURES).forEach(k => { FEATURES[k] = true; });
   const tabOn = t => t === 'friends' || FEATURES[t] === true;
+  // Message on Discord (side panel) stays hidden until Discord linking exists.
+  const DISCORD_DM = false;
 
   /* ---------------- state ---------------- */
   const state = {
@@ -260,17 +263,26 @@
   // A game the server can't name yet (a program someone tagged that isn't on Fraglink's
   // list): friends just see "Playing a game" (the server sends game_id "unlisted").
   const UNLISTED = 'unlisted';
+  const customOf = f => ((f.presence && f.presence.custom_status) || f.custom || '').trim();
   function statusText(f) {
     if ((f.kind === 'playing' || f.kind === 'fof') && f.game === UNLISTED) return 'Playing a game' + (f.away ? ' (Away)' : '');
     if (f.kind === 'playing' || f.kind === 'fof') return GAMES[f.game].name + (f.away ? ' (Away)' : '');
-    if (f.kind === 'online' || f.kind === 'req' || f.kind === 'out') return f.status;
+    if (f.kind === 'online') return customOf(f) || f.status;
+    if (f.kind === 'req' || f.kind === 'out') return f.status;
     return 'Offline';
   }
   function row(f, cls = '') {
-    // classic: the game icon sits before the name while playing, a blank slot otherwise
-    const icon = f.game && f.kind !== 'off' ? `<i class="gi">${friendGameIcon(f.game)}</i>` : '<i class="noicon"></i>';
+    // Options > Appearance "Icon next to name": game icon (default; the game they're playing,
+    // an empty slot / just the status dot otherwise) or their avatar
+    const mode = nameIcon(), inGame = !!(f.game && f.kind !== 'off');
+    const icon = mode === 'game' && inGame ? `<i class="gi">${friendGameIcon(f.game)}</i>` : '<i class="noicon"></i>';
     const info = f.kind === 'playing' || f.kind === 'fof' ? f.server : f.kind === 'off' ? (f.last ? 'Last online ' + f.last : '') : (f.info || '');
-    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${f.id}"><span class="c-name">${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status" data-tip="${esc(statusText(f))}">${esc(statusText(f))}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
+    // data-dot / data-ini: the Flat themes draw a letter avatar with a status dot (themes-flat.css)
+    const dot = f.kind === 'off' ? 'off' : f.away || /away/i.test(f.status || '') ? 'away' : /busy|disturb/i.test(f.status || '') ? 'busy' : 'on';
+    // data-ico: which icon sits by the name; data-gm: a game icon is shown in the slot;
+    // data-noav: no picture box (flat themes draw just the status dot)
+    const av = mode === 'avatar' ? rowAvatar(f) : '';
+    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${mode === 'game' && inGame ? ' data-gm' : ''}${av || (mode === 'game' && inGame) ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status" data-tip="${esc(statusText(f))}">${esc(statusText(f))}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
   }
   function sec(key, label, cls, n) {
     const c = state.collapsed[key];
@@ -308,7 +320,7 @@
     const fof = sorted(F.filter(f => f.kind === 'fof')), reqs = F.filter(f => f.kind === 'req' || f.kind === 'out'), off = sorted(F.filter(f => f.kind === 'off'));
     const block = (key, label, cls, rows, rowCls = '', count) => {
       if (hidden.includes(key)) return '';
-      return sec(key, label, cls, count != null ? count : rows.length) + (state.collapsed[key] ? '' : rows.map(f => row(f, rowCls || (f.kind === 'off' ? 'off' : ''))).join(''));
+      return sec(key, label, cls, count != null ? count : rows.length) + (state.collapsed[key] ? '' : rows.map(f => row(f, (rowCls || (f.kind === 'off' ? 'off' : '')) + (f.kind === 'req' ? ' pending' : ''))).join(''));
     };
     const onlineOf = rows => rows.filter(f => f.kind === 'playing' || f.kind === 'online').length;
     let h = note || '';
@@ -338,10 +350,10 @@
     for (const f of l.friends || []) {
       const p = f.presence || {}, name = f.display_name || f.handle, base = { id: 'u:' + f.handle, handle: f.handle, name, avatar: f.avatar, real: true, since: f.since, presence: p, week: 0, total: 0 };
       if (p.status !== 'offline' && p.game_id) out.push({ ...base, kind: 'playing', game: ensureGame(p.game_id, p.game_name), detail: p.game_detail || '', server: sinceText(p.session_started_at), info: '', away: p.status === 'away' });
-      else if (p.status === 'online' || p.status === 'away') out.push({ ...base, kind: 'online', status: p.status === 'away' ? 'Away' : 'Online' });
+      else if (p.status === 'online' || p.status === 'away') out.push({ ...base, kind: 'online', status: p.status === 'away' ? 'Away' : 'Online', custom: p.custom_status || '' });
       else out.push({ ...base, kind: 'off', last: '' });
     }
-    for (const q of l.incoming || []) out.push({ id: 'u:' + q.handle, handle: q.handle, avatar: q.avatar, name: q.display_name || q.handle, kind: 'req', status: 'Wants to add you', info: '', real: true, incoming: true });
+    for (const q of l.incoming || []) out.push({ id: 'u:' + q.handle, handle: q.handle, avatar: q.avatar, name: q.display_name || q.handle, kind: 'req', status: 'Wants to add you', info: q.message || '', message: q.message || '', real: true, incoming: true });
     for (const q of l.outgoing || []) out.push({ id: 'u:' + q.handle, handle: q.handle, avatar: q.avatar, name: q.display_name || q.handle, kind: 'out', status: 'Request sent', info: '', real: true });
     return out;
   }
@@ -430,12 +442,12 @@
       <label for="add-handle">Search by nickname, username or email:</label>
       <input id="add-handle" maxlength="60" autocomplete="off" spellcheck="false" value="${esc(A.q)}" />
       <div class="af-ex">(Example: Jo, Jo Doe, or jo@doe.com)</div>
-      <div class="af-btns"><button class="af-b" type="button" data-action="add-cancel">Cancel</button><button class="af-b" type="button" id="add-search" data-action="add-friend-go"${A.q.trim() ? '' : ' disabled'}>Search</button></div>
+      <div class="af-btns"><button class="af-b" type="button" data-action="add-cancel">Cancel</button><button class="af-b primary" type="button" id="add-search" data-action="add-friend-go"${A.q.trim() ? '' : ' disabled'}>Search</button></div>
       <div class="af-h"><span>Search Results (select one):</span><span>${us ? `${n} User${n === 1 ? '' : 's'} Found` : ''}</span></div>
       <div class="af-tw"><table class="af-t"><tr><th>Username</th><th>Nickname</th></tr>${rows}</table></div>
       <label for="add-msg-text">Personal Message:</label><textarea id="add-msg-text" maxlength="200" rows="3">${esc(A.msg)}</textarea>
       <div id="add-msg" class="${A.bad ? 'bad' : ''}">${esc(A.out || '')}</div>
-      <div class="af-btns"><button class="af-b" type="button" data-action="friend-profile" data-handle="${esc(sel)}"${sel ? '' : ' disabled'}>View Profile</button><button class="af-b" type="button" data-action="add-friend-send" data-handle="${esc(sel)}"${canAdd ? '' : ' disabled'}${rel === 'friend' || rel === 'out' ? ` data-tip="${REL_TAG[rel]}"` : ''}>${A.busy ? 'Adding…' : rel === 'in' ? 'Accept' : 'Add Friend'}</button></div>
+      <div class="af-btns"><button class="af-b" type="button" data-action="friend-profile" data-handle="${esc(sel)}"${sel ? '' : ' disabled'}>View Profile</button><button class="af-b primary" type="button" data-action="add-friend-send" data-handle="${esc(sel)}"${canAdd ? '' : ' disabled'}${rel === 'friend' || rel === 'out' ? ` data-tip="${REL_TAG[rel]}"` : ''}>${A.busy ? 'Adding…' : rel === 'in' ? 'Accept' : 'Add Friend'}</button></div>
     </div></div>`;
   }
   function renderAddFriend() {
@@ -476,12 +488,14 @@
     // the arrow sits on the active column and points the way it's sorted (click again to flip)
     const arrow = k => s.key === k ? ` sort${s.dir < 0 ? ' desc' : ''}` : '';
     const cw = colWidths(), cs = cw ? ` cw" style="--cw-name:${cw.name}px;--cw-status:${cw.status}px` : '';
-    let h = `<div class="xf-grid${cs}"><div class="xf-head"><span class="c-name${arrow('name')}" data-sort="name">Name<i class="col-grip" data-col="name" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-status${arrow('status')}" data-sort="status">Status<i class="col-grip" data-col="status" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-info">Game Info</span></div>`;
+    let h = `<div class="xf-grid${cs}"><div class="xf-head"><span class="c-name${arrow('name')}" data-sort="name"><b class="hl">Name</b><i class="col-grip" data-col="name" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-status${arrow('status')}" data-sort="status"><b class="hl">Status</b><i class="col-grip" data-col="status" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-info"><b class="hl">Game Info</b></span></div>`;
     if (realMode()) {
       const F = realFriends(), fs = LIVE.friends;
       let note = '';
-      if (!fs.list) note = `<div class="fl-mock">${fs.connected ? 'Loading friends…' : 'Connecting to your Fraglink server…'}</div>`;
-      else if (!fs.connected) note = `<div class="fl-mock">Offline: friends' status may be out of date. Reconnecting…</div>`;
+      // No plain-HTTP fallback: when HTTPS to playfraglink.com fails, say so and keep retrying (secure only).
+      const cant = `<div class="fl-mock fl-cant" data-tip="Fraglink only connects securely (HTTPS). Check your internet connection, VPN or firewall; it keeps trying on its own."><b>Can't connect to Fraglink.</b> Check your internet connection. Retrying…</div>`;
+      if (!fs.list) note = fs.connected ? '<div class="fl-mock">Loading friends…</div>' : fs.cant_connect ? cant : '<div class="fl-mock">Connecting to Fraglink…</div>';
+      else if (!fs.connected) note = fs.cant_connect ? cant.replace('Check your internet connection.', "Friends' status may be out of date.") : `<div class="fl-mock">Offline: friends' status may be out of date. Reconnecting…</div>`;
       h += groupsHtml(F, note);
       if (fs.list && !(fs.list.friends || []).length && !F.some(f => f.kind === 'req' || f.kind === 'out')) h += `<div class="fl-empty">No friends yet. <a data-action="add-friend">Add a friend</a> by their Fraglink username.</div>`;
     } else {
@@ -566,16 +580,17 @@
   }
   function renderActivity() {
     let h = `<div class="av"><div class="xf-head av-head"><span class="c-name" style="width:auto;flex:1">Your Activity</span><span class="av-when">When</span></div>`;
-    h += `<div class="fl-mock">Friends' activity arrives in a later update. For now this is what Fraglink logged on this PC.</div>`;
+    h += `<div class="fl-mock">Your friends' activity is on <a data-action="activity-web">playfraglink.com</a>. Here's what Fraglink logged on this PC.</div>`;
     if (!LIVE.activity.length) h += `<div class="fl-empty">Nothing yet. Start a game and it shows up here.</div>`;
     let cur = null;
     for (const a of LIVE.activity) {
+      if (a.payload && a.payload.retracted) continue;
       const lbl = dayLabel(a.ts);
       if (lbl !== cur) { cur = lbl; h += `<div class="xf-sec s-day"><i class="tri"></i>${esc(lbl)}</div>`; }
       const kindTile = a.game_id ? ensureGame(a.game_id, a.game_name) : '_new';
       h += `<div class="av-row" data-tip="${esc(new Date(a.ts * 1000).toLocaleString())}"><i class="gi">${gameIcon(kindTile)}</i><div class="av-tx"><b class="me">You</b> ${activityHtml(a)}</div><span class="av-t">${esc(whenLabel(a.ts))}</span></div>`;
     }
-    h += `<div class="st-link"><a data-action="website">&raquo; All activity on playfraglink.com (later)</a></div></div>`;
+    h += `<div class="st-link"><a data-action="activity-web">&raquo; All activity on playfraglink.com</a></div></div>`;
     list.innerHTML = h;
   }
   function pendingReqCount() {
@@ -605,6 +620,13 @@
 
   /* ---------------- side panel ---------------- */
   function renderSide() {
+    renderSideInner();
+    // Flat themes: a copy of the friend's avatar sits outside the scroller, half above the panel's top edge
+    // (the copy inside the scroller keeps its space but is hidden there). Cobalt hides .side-float.
+    const av = SS.vp.querySelector('.sf-head .sf-av'), fl = $('#side-float');
+    if (fl) fl.innerHTML = av ? av.outerHTML : '';
+  }
+  function renderSideInner() {
     const el = SS.vp; requestAnimationFrame(SS.update);
     if (signedOut() && !state.detectRun) { el.innerHTML = offlineSide(); return; }
     // A selected group heading (not Friends Online): its name and a short description (classic style).
@@ -638,7 +660,7 @@
     const inst = (CATALOG || []).filter(g => g.installed && !g.excluded);
     const games = CATALOG === null ? '<li><span>Looking for games…</span></li>'
       : inst.map(g => { const id = ensureGame(g.id, g.name); return `<li data-tip="${esc(g.game_path || g.detect_path || '')}"><i class="gi">${gameIcon(id)}</i><span>${esc(g.name)}</span>${g.can_launch ? `<a data-action="launch" data-game="${esc(g.id)}">Launch</a>` : ''}</li>`; }).join('') || '<li><span>No games found on this PC yet.</span></li>';
-    return `<div class="side-sec"><h4>${inst.length} Installed Game${inst.length === 1 ? '' : 's'}</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
+    return `<div class="side-sec"><h4 data-tip="${inst.length} installed game${inst.length === 1 ? '' : 's'}">Installed (${inst.length})</h4><a data-action="detect-games" class="side-more side-detect" data-tip="Detect Games: look for installed games on this PC">Detect</a></div><ul class="games launch">${games}</ul>`;
   }
   function fmtMins(m) { m = Math.max(0, Math.round(m)); return m >= 60 ? `${Math.floor(m / 60)}h ${String(m % 60).padStart(2, '0')}m` : `${m}m`; }
   function agoText(iso) {
@@ -646,7 +668,7 @@
     return m < 1 ? 'just now' : m < 60 ? `${m}m ago` : m < 1440 ? `${Math.floor(m / 60)}h ago` : `${Math.floor(m / 1440)}d ago`;
   }
   /* Friend info panel (dev.17). Top to bottom: header (avatar, name, username, status),
-     Playing Game (icon, name, Realm and a live "Playing for" timer), Stats (This week, Total), then
+     Playing Game (icon, name, Realm), Stats (This session, This week, Total), then
      the buttons. Empty rows and sections are left out. Real friends use presence plus the
      server's friend summary and profile; sample friends (browser preview) their own fields. */
   const sampleStart = {};
@@ -658,6 +680,8 @@
   // val is HTML (already escaped); plain values also get a title so a clipped value can be read
   const kv = (label, val) => val ? `<div class="sf-kv"><span>${label}</span><b${/</.test(val) ? '' : ` data-tip="${val}"`}>${val}</b></div>` : '';
   const sfSec = title => `<div class="side-sec"><h4>${title}</h4></div>`;
+  // "1h 23m" / "45m": the friend's current game session, ticked each minute by clock()
+  const fmtSess = ms => { const m = Math.max(0, Math.floor(ms / 60000)); return m >= 60 ? `${Math.floor(m / 60)}h ${m % 60}m` : `${m}m`; };
   const hrsText = sec => sec == null ? '' : fmtHrs(sec) + 'h';
   /* Profile pictures (dev.19), drawn like the website: an uploaded picture (fetched and
      cached by the app), a preset tile, or the Fraglink mark on one of six muted colours. */
@@ -676,16 +700,28 @@
     return null;
   }
   function avColor(f) { if (f.avatar && f.avatar.color != null) return f.avatar.color % 6; const n = String(f.handle || f.name || ''); let h = 0; for (const c of n) h = (h * 31 + c.codePointAt(0)) >>> 0; return h % 6; }
+  // Options > Appearance "Icon next to name" (name_icon): 'game' (default; anything else unset or
+  // unknown is game too) or 'avatar', same in every skin. The side panel always shows the real avatar.
+  const nameIcon = () => (SET().name_icon === 'avatar' ? 'avatar' : 'game');
   function avatarHtml(f, size = 48, cls = 'sf-av') {
     const a = f.avatar || {}, c = avColor(f), st = `width:${size}px;height:${size}px`;
     if (a.kind === 'upload') { const src = avImg(size > 32 ? a.url_64 : a.url_32); if (src) return `<i class="fav-av up ${cls}" style="${st}"><img src="${src}" alt=""></i>`; }
     if (a.kind === 'preset') return `<i class="fav-av ${cls} p c${a.preset % 6}" style="${st};font-size:${Math.round(size * .46)}px">${AV_GLYPHS[a.preset % 12]}</i>`;
-    return `<i class="fav-av ${cls} c${c}" style="${st}"><img class="mk" src="brand/v28-mark.svg" alt=""></i>`;
+    // no picture (or an upload still loading): the website's default, its Fraglink mark on the account's colour
+    return `<i class="fav-av ${cls} c${c}" style="${st}"><img class="mk" src="brand/av-mark.svg" alt=""></i>`;
+  }
+  // Friends list picture ("Icon next to name" = Avatar): exactly what the website shows
+  // (upload, preset tile or the default mark on the account's colour).
+  function rowAvatar(f) {
+    return avatarHtml(f, 28, 'row-av');
   }
   function friendStatus(f) {
     const playing = f.kind === 'playing' || f.kind === 'fof';
     if (playing) return f.away ? ['away', 'In game · Away'] : ['game', 'In game'];
-    if (f.kind === 'online') return f.status === 'Away' ? ['away', 'Away'] : ['on', 'Online'];
+    if (f.kind === 'online') {
+      const c = customOf(f);
+      return f.status === 'Away' ? ['away', c ? 'Away · ' + c : 'Away'] : ['on', c || 'Online'];
+    }
     if (f.kind === 'req') return ['off', 'Friend request'];
     if (f.kind === 'out') return ['off', 'Request sent'];
     return ['off', 'Offline'];
@@ -705,30 +741,32 @@
     const [dot, stText] = friendStatus(f);
     const since = f.since ? 'Friends since ' + new Date(f.since).toLocaleDateString('en-AU', { day: 'numeric', month: 'short', year: 'numeric' }) : '';
     let h = `<div class="sf-head" data-tip="${esc(since)}">${avatarHtml(f, 48)}<div class="sf-id"><div class="sf-name">${esc(f.name)}</div>${f.handle || f.real ? `<div class="sf-user">@${H}</div>` : ''}<div class="sf-st"><i class="sf-dot ${dot}"></i>${esc(stText)}</div></div></div>`;
-    if (f.kind === 'req') return h + `<p class="sf-note">Wants to be your friend.</p><div class="sf-foot"><button class="dk-btn" data-action="friend-accept" data-handle="${H}">Accept</button><button class="dk-btn" data-action="friend-decline" data-handle="${H}">Decline</button><a class="sf-small" data-action="friend-block" data-handle="${H}">Block</a></div>`;
+    if (f.kind === 'req') return h + `<p class="sf-note">Wants to be your friend.</p>${f.message ? `<p class="sf-note sf-msg">“${esc(f.message)}”</p>` : ''}<div class="sf-foot"><button class="dk-btn" data-action="friend-accept" data-handle="${H}">Accept</button><button class="dk-btn" data-action="friend-decline" data-handle="${H}">Decline</button><a class="sf-small" data-action="friend-block" data-handle="${H}">Block</a></div>`;
     if (f.kind === 'out') return h + `<p class="sf-note">Friend request sent. They'll show up here once they accept.</p><div class="sf-foot"><a class="sf-small" data-action="friend-remove" data-handle="${H}">Cancel request</a></div>`;
     if (playing) {
-      const t0 = sessionStart(f);
       h += sfSec('Playing Game') + `<div class="sf-game"><i class="gi sf-gi">${friendGameIcon(f.game)}</i><div class="sf-gn"><b data-tip="${esc(gameLabel(f))}">${esc(gameLabel(f))}</b></div></div>`;
       if (realmOf(f)) h += kv('Realm', esc(realmOf(f)));
-      h += kv('Playing for', t0 ? `<span class="sf-timer" data-start="${t0}">${fmtT(Date.now() - t0)}</span>` : '');
     }
+    if (customOf(f) && f.kind !== 'req' && f.kind !== 'out') h += kv('Status', esc(customOf(f)));
     if (f.kind === 'off' && f.last) h += kv('Last online', esc(f.last));
     if (f.kind === 'fof') {
       const m = mutualOf(f);
       h += sfSec(`Mutual Friends <small>(${m.length})</small>`) + `<ul class="games">${m.map(x => `<li><i class="noicon"></i><span>${esc(x)}</span></li>`).join('') || '<li><span>None known</span></li>'}</ul>`;
     } else {
-      const s = friendHistory(f);
-      if (!s) h += sfSec('Stats') + '<p class="sf-note">Loading…</p>';
-      else if (s.private) h += sfSec('Stats') + `<p class="sf-note">${esc(f.name)} keeps their play history private.</p>`;
-      else if (!s.none) {
-        const rows = kv('This week', hrsText(s.week)) + kv('Total', s.total ? hrsText(s.total) : '');
+      // This session: the friend's current game session (live presence, so it shows while they're
+      // in game even when their history is private or still loading); the only session clock.
+      const s = friendHistory(f), t0 = playing ? sessionStart(f) : null;
+      const sess = kv('This session', t0 ? `<span class="sf-sess" data-start="${t0}">${fmtSess(Date.now() - t0)}</span>` : '');
+      if (!s) h += sfSec('Stats') + sess + '<p class="sf-note">Loading…</p>';
+      else if (s.private) h += sfSec('Stats') + sess + `<p class="sf-note">${esc(f.name)} keeps their play history private.</p>`;
+      else {
+        const rows = sess + (s.none ? '' : kv('This week', hrsText(s.week)) + kv('Total', s.total ? hrsText(s.total) : ''));
         if (rows) h += sfSec('Stats') + rows;
       }
     }
-    // Footer: View Profile, Message on Discord (only when the friend has Discord linked), Mute pop-ups
+    // Footer: View Profile, Message on Discord (hidden until Discord linking exists), Mute pop-ups
     h += `<div class="sf-foot"><button class="dk-btn" data-action="friend-profile" data-handle="${H}">View Profile</button>`;
-    if (f.discord) h += `<button class="dk-btn" data-action="chat">Message on Discord</button>`;
+    if (DISCORD_DM && f.discord) h += `<button class="dk-btn" data-action="chat">Message on Discord</button>`;
     if (f.real && (f.kind === 'playing' || f.kind === 'online' || f.kind === 'off')) {
       const muted = (LIVE.friends.muted || []).includes(f.handle.toLowerCase());
       h += `<a class="sf-small" data-action="friend-mute" data-handle="${H}" data-mute="${muted ? 0 : 1}">${muted ? 'Unmute' : 'Mute'} pop-ups</a>`;
@@ -782,7 +820,8 @@
     chat.style.left = (app.offsetLeft + w) + 'px'; chat.style.top = (app.offsetTop + 30) + 'px';
   }
   function openChat(id) {
-    if (document.body.classList.contains('app-mode')) { notice('Chat', 'Fraglink has no built-in chat. Once friends arrive (a later update), the chat button opens your friend on Discord.'); return; }
+    // The app has no built-in chat; Message on Discord comes back once Discord linking exists.
+    if (document.body.classList.contains('app-mode')) return;
     const f = FRIENDS.find(x => x.id === id) || FRIENDS[0];
     state.chatWith = f.id; state.sel = f.id;
     chat.hidden = false; $('#task-chat').hidden = false; $('#task-chat').textContent = f.name + ' - Instant Message';
@@ -974,8 +1013,8 @@
     notice('Change Nickname', `<div class="nick-dlg"><p>Your nickname is the name friends see in Fraglink and on the website. Your username <b>@${esc(me)}</b> stays the same.</p>
       <label>Nickname <input type="text" id="nick-in" maxlength="32" value="${esc(cur)}" spellcheck="false"></label>
       <small>Up to 32 characters, 3 changes a day. It can't be someone else's name or look like staff. Leave it empty to use your username.</small>
-      <div class="nick-foot"><span id="nick-msg" class="msg"></span></div></div>`);
-    $('#notice .dlg-foot').innerHTML = `<button class="hw" type="button" id="nick-save">Save</button> <button class="hw" data-action="notice-close" type="button">Cancel</button>`;
+      <div class="nick-foot"><span id="nick-msg" class="msg"></span></div></div>`,
+      [{ label: 'Cancel', action: 'notice-close' }, { label: 'Save', id: 'nick-save', primary: true }]);
     const inp = $('#nick-in'); inp.focus(); inp.select();
     const save = async () => {
       const b = $('#nick-save'), m = $('#nick-msg'); b.disabled = true; m.className = 'msg'; m.textContent = 'Saving…';
@@ -1017,8 +1056,40 @@
     if (newsCur.link && /^https:\/\//.test(newsCur.link)) { if (FLB.openUrl) FLB.openUrl(newsCur.link).catch(() => {}); else open(newsCur.link, '_blank'); }
   });
   setTimeout(loadNews, 1500); setInterval(loadNews, 2 * 60 * 1000); addEventListener('focus', () => loadNews());
-  function notice(title, html) {
-    const foot = $('#notice .dlg-foot'); foot.innerHTML = `<button class="hw" data-action="notice-close" type="button">OK</button>`;
+  /* "What's new" after an update: the installed version's CHANGELOG.md notes (New / Changes /
+     Fixes), compiled into the app and sent with the settings (whats_new). Hero-header pop-up. */
+  const WN_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function wnDate(d) { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(d || ''); return m ? `${+m[3]} ${WN_MON[+m[2] - 1]} ${m[1]}` : ''; }
+  function whatsNewHtml(v, w) {
+    const short = v.replace(/^\d+\.\d+\.\d+-/, '');
+    const sec = (cls, label, a) => a && a.length ? `<div class="wn-h2"><i class="${cls}"></i>${label}</div><ul>${a.map(i => `<li data-tip="${esc(i)}">${esc(i)}</li>`).join('')}</ul>` : '';
+    const d = w ? wnDate(w.date) : '';
+    const body = w ? sec('new', 'New', w.new) + sec('chg', 'Changes', w.changes) + sec('fix', 'Fixes', w.fixes) : '';
+    return `<div class="wn-hero"><img class="wn-mark" src="brand/v28-mark.svg" alt="" draggable="false"><div class="t"><div class="k">Updated</div><b>What's new in ${esc(short)}</b><span>${esc(v)}${d ? ` · ${d}` : ''}</span></div></div>`
+      + `<div class="wn-cols">${body || '<p>Bug fixes and polish.</p>'}</div>`;
+  }
+  function showWhatsNew(v, w) {
+    notice('Fraglink updated', whatsNewHtml(v, w), [{ label: 'Got it', action: 'notice-close', primary: true }]);
+    const d = $('#notice'); d.classList.add('wn');
+    $('#notice .dlg-foot').insertAdjacentHTML('afterbegin', '<a class="wn-full" data-action="changelog-web">Full changelog</a>');
+    placeDlg(d);
+  }
+  if (!TAURI) window.__showWN = v => showWhatsNew(v, (LIVE.settings || {}).whats_new); // browser preview / QA only
+  function whatsNew() {
+    const s = LIVE.settings; if (!s || !s.version) return;
+    const v = devVer(s.version), last = SET().last_run_version;
+    // Not a first install: an earlier version ran (older builds didn't record it, so use other traces).
+    const before = last || SET().login_last || SET().games_detected_once;
+    if (last === v) return;
+    saveSetting('last_run_version', v);
+    if (!before) return;
+    showWhatsNew(v, s.whats_new);
+  }
+  // Footer buttons: secondary ones first, the primary (blue) action last. Default is a single primary OK.
+  function notice(title, html, btns = [{ label: 'OK', action: 'notice-close', primary: true }]) {
+    const foot = $('#notice .dlg-foot');
+    foot.innerHTML = btns.map(b => `<button class="hw${b.primary ? ' primary' : ''}" type="button"${b.id ? ` id="${b.id}"` : ''}${b.action ? ` data-action="${b.action}"` : ''}>${esc(b.label)}</button>`).join('');
+    $('#notice').classList.remove('wn');
     $('#notice-title').textContent = title; $('#notice-body').innerHTML = html; $('#notice').hidden = false; placeDlg($('#notice'));
   }
   // In-window dialogs open centred near the top and can then be dragged by their title bar.
@@ -1031,6 +1102,8 @@
     d.style.top = '56px';
   }
   const LATER = 'This lives on the Fraglink website, which arrives in a later update. Your hours are already being recorded on this PC.';
+  // Open a page of the live site in the browser (browser preview: a new tab).
+  const openSite = page => { if (TAURI && FLB.openWebsite) FLB.openWebsite(page).catch(toastErr); else open('https://playfraglink.com/' + page, '_blank'); };
   function minimize() { if (TAURI) { FLB.hide(); return; } $('#app').hidden = true; $('#task-app').classList.remove('active'); }
   function restore() { $('#app').hidden = false; $('#task-app').classList.add('active'); }
   // Short status message at the bottom of the main window (fades after a few seconds).
@@ -1076,7 +1149,7 @@
     if (LIVE.settings) (LIVE.settings.settings = LIVE.settings.settings || {})[k] = v;
     if (k === 'theme') applyTheme(v);
     if (k === 'text_size') applyTextSize(v);
-    if (['show_offline', 'show_fof', 'always_on_top', 'share_game', 'custom_status', 'hidden_groups', 'custom_groups', 'custom_on', 'status_history'].includes(k)) { syncMenus(); syncStatus(); render(); }
+    if (['show_offline', 'show_fof', 'name_icon', 'always_on_top', 'share_game', 'custom_status', 'hidden_groups', 'custom_groups', 'custom_on', 'status_history'].includes(k)) { syncMenus(); syncStatus(); render(); }
     if (k.startsWith('game_path:') || k.startsWith('launch_args:')) loadCatalog();
   });
 
@@ -1147,7 +1220,7 @@
       if (rel === 'friend' || rel === 'out') { Object.assign(A, { out: rel === 'friend' ? `${h} is already your friend.` : `Request already sent to ${h}.`, bad: true }); renderAddFriend(); return; }
       Object.assign(A, { busy: true, out: '', bad: false }); renderAddFriend();
       try {
-        const r = await FLB.friendAdd(h);
+        const r = await FLB.friendAdd(h, A.msg);
         if (state.addFriend !== A) return;
         state.addFriend = null; render();
         flash(r === 'accepted' ? (rel === 'in' ? `You and ${h} are now friends.` : `${h} is already your friend.`) : `Friend request sent to ${h}.`);
@@ -1167,8 +1240,10 @@
       else if (r.result === 'installing') m.innerHTML = `Installing Fraglink ${esc(devVer(r.version))}…<br><small>Fraglink restarts when it's done.</small>`;
       else m.innerHTML = `Couldn't check for updates.<br><small>${esc(r.message || '')}</small>`;
     },
+    'changelog-web': () => { const u = 'https://playfraglink.com/changelog'; if (FLB.openUrl) FLB.openUrl(u).catch(() => {}); else open(u, '_blank'); },
     'detect-skip': () => { state.detectRun = false; if (TAURI) saveSetting('games_detected_once', '1'); render(); },
-    'activity-more': () => { if (tabOn('activity')) { state.tab = 'activity'; render(); } else notice('Activity Report', 'The full Activity Report (all of your friends\' recent games, with filters) arrives with the Fraglink website. The side panel shows the latest few.'); },
+    'activity-more': () => { if (tabOn('activity')) { state.tab = 'activity'; render(); } else actions['activity-web'](); },
+    'activity-web': () => openSite('friends'),
     'status-menu': a => statusMenu(a),
     'games': () => openOptions('games'),
     'web': a => { if (TAURI && FLB.openWebsite) FLB.openWebsite(a.dataset.page).catch(toastErr); else notice('Fraglink website', LATER); },
@@ -1218,14 +1293,15 @@
     'friend-remove': a => { if (a.dataset.confirm && !confirm(`Remove ${a.dataset.handle} from your friends?`)) return; FLB.friendRemove(a.dataset.handle).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
     'friend-block': a => { if (!confirm(`Block ${a.dataset.handle}? They won't be able to send you requests or see your status. They aren't told.`)) return; FLB.friendBlock(a.dataset.handle, true).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
     'friend-mute': a => FLB.friendMute(a.dataset.handle, a.dataset.mute === '1').then(refreshFriends).catch(toastErr),
-    'my-profile': () => notice('My Profile', LATER),
+    // My Profile (bottom bar): your own profile page on the website, like Tools > My Stats
+    'my-profile': () => { const u = realMode() && LIVE.friends.me; if (TAURI && FLB.openWebsite) FLB.openWebsite(u ? 'u/' + u : 'login').catch(toastErr); else notice('My Profile', LATER); },
     'friend-profile': a => { const h = a && a.dataset && a.dataset.handle || a && a.dataset && a.dataset.key; if (TAURI && FLB.openWebsite && h) FLB.openWebsite('u/' + h).catch(toastErr); else notice('Profile', LATER); },
     'my-stats': () => notice('Full stats', LATER), 'website': () => notice('playfraglink.com', LATER),
     'about': async () => { let v = ''; try { const st = await FLB.settings(); v = `${devVer(st.version)}${st.sim ? ' (simulation mode)' : ''}`; } catch (e) {}
       notice('About Fraglink', `<div class="about-box"><img class="about-lock" src="brand/v28-lockup.svg" alt="Fraglink" draggable="false"><b class="about-ver">Fraglink ${esc(v)}</b><div class="about-slogan">PLAY. CONNECT. TRACK.</div>
         <p>Track your game hours and see what friends are playing.</p><p class="about-c">\u00a9 2026 Lucrona. All rights reserved.</p>
         <p class="about-credits">Logo: <i>Split Orbit</i>. Fonts: Saira Expanded, Russo One (SIL OFL 1.1), Wine Tahoma clone (LGPL).</p></div>`); },
-    'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) { notice('Chat', 'Fraglink has no built-in chat. Linking Discord so this opens a DM arrives in a later update.'); return; } openChat(state.sel); },
+    'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) return; openChat(state.sel); },
     'join': () => notice('Join Game', 'Joining friends arrives with friends in a later update.'),
     'clear-sel': () => { state.sel = null; render(); },
     'download': () => notice('Download', 'You are already running Fraglink.'),
@@ -1251,11 +1327,16 @@
     render();
   }
   const loadCatalog = () => FLB.catalog ? FLB.catalog().then(setCatalog).catch(e => console.warn('catalog', e)) : null;
-  const THEMES = { blue: ['#4b82d6', '#1f4f9e', '#173d7c'], crimson: ['#d65b5b', '#9e1f2a', '#7c1720'], emerald: ['#4bb87a', '#1f7e4a', '#175f38'], graphite: ['#8a9099', '#4f555e', '#3a3f46'] };
-  function applyTheme(t) {
-    if (!THEMES[t]) t = 'blue';
-    const [a, b, c] = THEMES[t], r = document.documentElement.style;
-    r.setProperty('--dk-blue1', a); r.setProperty('--dk-blue2', b); r.setProperty('--dk-blue3', c);
+  /* Themes (0.3.0-beta.9): Cobalt is the classic look; Flat Navy / Flat Grey are flat recolours
+     without the banner (themes-flat.css, scoped by a class on <html>). Crimson, Emerald and
+     Graphite were removed: anyone still on one falls back to Cobalt and the setting is rewritten. */
+  const THEMES = { blue: ['#4b82d6', '#1f4f9e', '#173d7c'], 'flat-navy': null, 'flat-grey': null };
+  function applyTheme(t, migrate) {
+    if (!(t in THEMES)) { if (migrate && t) saveSetting('theme', 'blue'); t = 'blue'; }
+    const root = document.documentElement, r = root.style, pal = THEMES[t];
+    root.classList.toggle('theme-flat-navy', t === 'flat-navy'); root.classList.toggle('theme-flat-grey', t === 'flat-grey');
+    if (pal) { r.setProperty('--dk-blue1', pal[0]); r.setProperty('--dk-blue2', pal[1]); r.setProperty('--dk-blue3', pal[2]); }
+    else ['--dk-blue1', '--dk-blue2', '--dk-blue3'].forEach(k => r.removeProperty(k));
     $$('.theme-opt').forEach(x => x.classList.toggle('checked', x.dataset.theme === t));
   }
   function syncMenus() {
@@ -1359,7 +1440,9 @@
     stipTimer = setTimeout(() => {
       if (!el.isConnected || stipEl !== el) return;
       stip.textContent = el.dataset.tip; stip.hidden = false;
-      placeTip(stip, mx + 4, my + 20, my - 6);
+      // data-tip-left (the corner resize grip): open to the left so it stays over the main window, not the side panel
+      const tx = el.hasAttribute('data-tip-left') ? Math.max(4, mx - stip.getBoundingClientRect().width - 4) : mx + 4;
+      placeTip(stip, tx, my + 20, my - 6);
     }, 450);
   }, true);
   document.addEventListener('mousedown', hideSTip, true);
@@ -1430,7 +1513,7 @@
   });
   function addGroup(moveKey) {
     state.moveAfterAdd = moveKey || null;
-    notice('Add Custom Group', `Group name:<br><input id="group-name" maxlength="30" autocomplete="off" /><div class="opt-btns"><button class="hw" type="button" data-action="add-group-go">Add</button></div>`);
+    notice('Add Custom Group', `Group name:<br><input id="group-name" maxlength="30" autocomplete="off" />`, [{ label: 'Cancel', action: 'notice-close' }, { label: 'Add', action: 'add-group-go', primary: true }]);
     setTimeout(() => $('#group-name') && $('#group-name').focus(), 0);
   }
   // Join Game only when we know a joinable address (e.g. a Source server IP → steam://connect)
@@ -1465,7 +1548,7 @@
     const btn = $('#status-btn'), np = LIVE.glance && LIVE.glance.now_playing, custom = SET().custom_status || '';
     const customOn = SET().custom_on === '1' && custom;
     btn.disabled = signedOut();
-    if (btn.disabled) { btn.querySelector('span').textContent = 'Offline'; btn.dataset.user = '(Offline)'; $('#username').textContent = '(Offline)'; if ($('#px-user')) $('#px-user').textContent = '(Offline)'; return; }
+    if (btn.disabled) { btn.querySelector('span').innerHTML = '<b class="st-txt">Offline</b>'; btn.dataset.user = '(Offline)'; $('#username').textContent = '(Offline)'; if ($('#px-user')) $('#px-user').textContent = '(Offline)'; return; }
     const auto = myStatus === 'online' && autoAway, game = np && setOn('share_game') ? np.name : '';
     const txt = auto ? (game ? game + ' (Away)' : 'Away') : myStatus === 'away' ? 'Away' : myStatus === 'invisible' ? 'Invisible' : customOn ? custom : game ? game : 'Online';
     // hover: the game with its detail (WoW realm), e.g. "Playing World of Warcraft: Forever · Frostmourne"
@@ -1473,7 +1556,7 @@
     const tipTxt = detail && txt.includes(game) ? txt.replace(game, game + detail) : txt;
     // the game's 16 px icon and its name (no "Playing"; the hover says it), nothing when not in a game
     const stIcon = game && txt.startsWith(game) ? `<i class="st-gi">${gameIcon(ensureGame(np.game_id, np.name))}</i>` : '';
-    btn.querySelector('span').innerHTML = stIcon + esc(txt); btn.dataset.tip = (detail ? '' : game && txt.startsWith(game) ? 'Playing ' : 'Status: ') + tipTxt + (auto ? ' (no keyboard or mouse input for 10 minutes)' : '');
+    btn.querySelector('span').innerHTML = stIcon + `<b class="st-txt">${esc(txt)}</b>`; btn.dataset.tip = (detail ? '' : game && txt.startsWith(game) ? 'Playing ' : 'Status: ') + tipTxt + (auto ? ' (no keyboard or mouse input for 10 minutes)' : '');
     btn.dataset.st = shownStatus();
     const me = realMode() && LIVE.friends.me ? LIVE.friends.me : ME.name;
     // nickname shown, username (permanent) in the hover; click either to change the nickname
@@ -1517,7 +1600,7 @@
     const r = btn.getBoundingClientRect(); // viewport px (already includes the text-size zoom)
     showMenu(items, r.left, r.bottom, id => {
       if (id === 'custom') {
-        notice('Set Custom Status', `Shown under your name in this window. <em>(Friends see it in a later update.)</em><br><input id="custom-status" maxlength="60" value="${esc(SET().custom_status || '')}" autocomplete="off" /><div class="opt-btns"><button class="hw" type="button" data-action="custom-status-go">OK</button></div>`);
+        notice('Set Custom Status', `Shown under your name, and your friends can see it too.<br><input id="custom-status" maxlength="60" value="${esc(SET().custom_status || '')}" autocomplete="off" />`, [{ label: 'Cancel', action: 'notice-close' }, { label: 'OK', action: 'custom-status-go', primary: true }]);
         setTimeout(() => $('#custom-status') && $('#custom-status').focus(), 0);
       } else if (id === 'looking') useCustom(LOOKING);
       else if (id.startsWith('h:')) useCustom(hist[+id.slice(2)]);
@@ -1526,10 +1609,10 @@
     });
   }
 
-  /* Text size (Options > Appearance): Normal / Large / Larger scales the whole dark window. */
-  const TEXT_ZOOM = { normal: 1, large: 1.15, larger: 1.3 };
+  /* Text size (Options > Appearance): Small / Normal (default) / Large / Larger scales the whole dark window. */
+  const TEXT_ZOOM = { small: 1, normal: 1.15, large: 1.3, larger: 1.45 };
   function applyTextSize(v) {
-    const z = TEXT_ZOOM[v] || 1;
+    const z = TEXT_ZOOM[v] || TEXT_ZOOM.normal;
     document.body.style.zoom = z === 1 ? '' : String(z);
     document.body.classList.toggle('ts-big', z !== 1);
     requestAnimationFrame(() => { LS.update(); SS.update(); });
@@ -1592,12 +1675,18 @@
     }
     placeChat();
   }
+  // Auto-Login needs a saved session: ticking it ticks Save Password; unticking Save Password unticks Auto-Login.
+  document.addEventListener('change', e => {
+    const t = e.target; if (!t || !t.id) return;
+    if (t.id === 'lg-auto' && t.checked && $('#lg-save')) $('#lg-save').checked = true;
+    if (t.id === 'lg-save' && !t.checked && $('#lg-auto')) $('#lg-auto').checked = false;
+  });
   $('#zoom').addEventListener('change', e => setZoom(e.target.value));
   window.addEventListener('resize', layout);
   function clock() {
     $('#clock').textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
     const s = $('#session'); if (s) s.textContent = fmtT(liveSeconds() * 1000);
-    $$('.sf-timer').forEach(t => { t.textContent = fmtT(Date.now() - +t.dataset.start); });
+    $$('.sf-sess').forEach(t => { const v = fmtSess(Date.now() - +t.dataset.start); if (t.textContent !== v) t.textContent = v; });
   }
   setInterval(clock, 1000);
   document.addEventListener('input', e => { if (!state.addFriend) return; if (e.target.id === 'add-handle') { state.addFriend.q = e.target.value; $('#add-search').disabled = !e.target.value.trim(); } else if (e.target.id === 'add-msg-text') state.addFriend.msg = e.target.value; });
@@ -1610,7 +1699,7 @@
     try { st = await FLB.settings(); LIVE.settings = st; } catch (e) {}
     const saved = st && st.settings || {};
     if (['online', 'away', 'invisible'].includes(saved.status)) myStatus = saved.status;
-    applyTheme(saved.theme); syncMenus(); syncStatus();
+    applyTheme(saved.theme, true); syncMenus(); syncStatus();
     for (const k of jsonList('collapsed_groups')) state.collapsed[k] = true;
     setZoom(params.get('zoom') || (TAURI ? (saved.zoom || '1.5') : (document.body.classList.contains('compare') ? 1 : 2)));
     applySkin();
@@ -1635,6 +1724,7 @@
     }
     await refreshFriends();
     await refresh();
+    whatsNew();
     loadCatalog();
     FLB.on('fraglink://events', () => { for (const k in ICONS) if (ICONS[k] === null && !k.startsWith('f:')) delete ICONS[k]; refreshSoon(); }); // a newly detected game may now have an exe icon
     FLB.on('fraglink://friends', refreshFriends);

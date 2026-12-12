@@ -2,14 +2,54 @@
 
 import /etc/caddy/beta-gate.caddy
 
-(fraglink) {
-	encode gzip
-	# desktop auto-update files (latest.json + signed installers), put there by scripts/publish-update.sh
+# latest.json + signed installers, put there by scripts/publish-update.sh.
+# /updates/fraglink-setup.exe is a stable copy of the current NSIS installer for
+# the website Download button. latest.json still points at the versioned file
+# (and its .sig), so already-installed apps keep updating as before.
+(updates_files) {
 	handle_path /updates/* {
 		root * /var/www/fraglink-updates
+		@setup path /fraglink-setup.exe
+		header @setup Content-Disposition "attachment; filename=\"fraglink-setup.exe\""
+		header @setup Content-Type "application/octet-stream"
+		header @setup Cache-Control "no-cache"
+		@manifest path /latest.json /latest.json.prev
+		header @manifest Cache-Control "no-cache"
 		file_server
 	}
+}
+
+# Same file under a short path on the Download page. Must come before the
+# catch-all that would serve /download as the HTML page.
+(stable_installer) {
+	handle /download/fraglink-setup.exe {
+		root * /var/www/fraglink-updates
+		rewrite * /fraglink-setup.exe
+		header Content-Disposition "attachment; filename=\"fraglink-setup.exe\""
+		header Content-Type "application/octet-stream"
+		header Cache-Control "no-cache"
+		file_server
+	}
+}
+
+(fraglink) {
+	encode gzip
+	import updates_files
+	import stable_installer
 	reverse_proxy 127.0.0.1:8787
+}
+
+# Website security headers (playfraglink.com and beta). HSTS: one year, this host only, no preload
+# (raise or preload later once it's been fine for a while). CSP: scripts only from us, Cloudflare
+# Turnstile and Wowhead tooltips, plus the one inline script in apps/site-web/layout.html (its
+# sha256 below: change the hash if that line changes). No inline event handlers anywhere; app.js
+# handles broken images and those buttons by data attributes. Images from any https host (Discord,
+# Steam, Battle.net avatars, news images); inline styles allowed.
+(site_security) {
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		Content-Security-Policy "default-src 'self'; script-src 'self' 'sha256-YbuIS4nuLvY/KMK82ZtaZogzewZbja9ix1WEc5yfD8o=' https://challenges.cloudflare.com https://wow.zamimg.com; style-src 'self' 'unsafe-inline' https://wow.zamimg.com https://use.typekit.net https://p.typekit.net; img-src 'self' data: blob: https:; font-src 'self' data: https://use.typekit.net https://wow.zamimg.com; connect-src 'self' wss://{host} https://nether.wowhead.com https://www.wowhead.com https://wow.zamimg.com https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com; worker-src 'self' blob:; media-src 'self' https:; object-src 'none'; base-uri 'self'; form-action 'self' https://steamcommunity.com; frame-ancestors 'none'"
+	}
 }
 
 # Access log for update downloads only (everything else is skipped).
@@ -31,6 +71,7 @@ import /etc/caddy/beta-gate.caddy
 # Steam sign-in (/auth/*) and the old form posts (/web/*, /logout); Caddy serves the site files.
 playfraglink.com {
 	encode gzip
+	import site_security
 	header {
 		Referrer-Policy "strict-origin-when-cross-origin"
 		X-Content-Type-Options "nosniff"
@@ -46,10 +87,8 @@ playfraglink.com {
 	@page_html path_regexp page_html ^/([a-z0-9_-]+)\.html$
 	redir @page_html /{re.page_html.1} 308
 	# desktop auto-update files (latest.json + signed installers), put there by scripts/publish-update.sh
-	handle_path /updates/* {
-		root * /var/www/fraglink-updates
-		file_server
-	}
+	import updates_files
+	import stable_installer
 	# Brand images (Discord webhook avatars, embed thumbnails/banners), from the media kit.
 	handle /brand/* {
 		root * /var/www/fraglink-site
@@ -67,9 +106,10 @@ playfraglink.com {
 		rewrite * /icons/games{path}
 		reverse_proxy 127.0.0.1:8787
 	}
-	# the server also answers the sitemap and the profile page (/u/*: u.html from the site files
-	# with that profile's robots, canonical and preview tags; see apps/server/src/seo.rs)
-	@server path /api/* /icons/* /pair /auth/* /web/* /logout /sitemap.xml /sitemaps/* /u/*
+	# the server also answers the sitemap, the profile page (/u/*: u.html from the site files
+	# with that profile's robots, canonical and preview tags; see apps/server/src/seo.rs),
+	# and public game pages (/games/<slug>; /games itself stays a static file).
+	@server path /api/* /icons/* /pair /auth/* /web/* /logout /sitemap.xml /sitemaps/* /u/* /games/*
 	handle @server {
 		reverse_proxy 127.0.0.1:8787
 	}
@@ -133,6 +173,7 @@ playfraglink.com {
 # The gate snippet with the key lives in /etc/caddy/beta-gate.caddy (root:caddy 0640, not in git).
 beta.playfraglink.com {
 	encode gzip
+	import site_security
 	header {
 		X-Robots-Tag "noindex, nofollow, noarchive"
 		Referrer-Policy "no-referrer"
@@ -148,11 +189,8 @@ Disallow: /
 	handle /api/* {
 		reverse_proxy 127.0.0.1:8787
 	}
-	handle_path /updates/* {
-		root * /var/www/fraglink-updates
-		header Cache-Control "no-cache"
-		file_server
-	}
+	import updates_files
+	import stable_installer
 	# official game icons from the server (/icons/g/ is the preview site's alias)
 	handle /icons/games/* {
 		reverse_proxy 127.0.0.1:8787
@@ -174,6 +212,12 @@ Disallow: /
 	handle /u/* {
 		root * /var/www/fraglink-beta
 		rewrite * /u.html
+		header Cache-Control "no-cache"
+		file_server
+	}
+	handle /games/* {
+		root * /var/www/fraglink-beta
+		rewrite * /games-one.html
 		header Cache-Control "no-cache"
 		file_server
 	}

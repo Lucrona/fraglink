@@ -1,6 +1,6 @@
 //! Home page data (`GET /api/v1/home`, signed in or out), Steam header art for game tiles
 //! (`/api/v1/art/<appid>.jpg`, fetched once and cached on disk so browsers never talk to
-//! Steam), and the shareable signature image (`/api/v1/sig/<handle>.png`).
+//! Steam, and only for app ids in the public catalogue or the games table), and the shareable signature image (`/api/v1/sig/<handle>.png`).
 //!
 //! Privacy: signed out, only aggregate numbers and people who turned on "public profile"
 //! appear. Signed in, top players are people who share their activity (like the game
@@ -11,19 +11,19 @@ use crate::error::ApiResult;
 use crate::{avatars, friends, names, presence, AppState};
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::{header, StatusCode};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
-use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
-use std::collections::HashMap;
-use std::time::{Duration, Instant};
+use std::collections::{HashMap, HashSet};
+use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/home", get(home))
+        .route("/api/v1/home/week", get(home_week))
         .route("/api/v1/art/{file}", get(art))
         .route("/api/v1/sig/{file}", get(crate::sig::serve))
 }
@@ -48,20 +48,195 @@ pub async fn appids(st: &AppState, ids: &[String]) -> ApiResult<HashMap<String, 
     Ok(out)
 }
 
-async fn home(State(st): State<AppState>, m: MaybeUser) -> ApiResult<Json<Value>> {
+/// Signed out, the page is cached and its "this week" figures use the default timezone
+/// (Australia/Sydney); signed in, they use the viewer's zone ([`crate::week::zone`]: saved,
+/// else `?tz=`, else Sydney), like `/home/week`.
+async fn home(
+    State(st): State<AppState>,
+    m: MaybeUser,
+    axum::extract::Query(q): axum::extract::Query<WeekQuery>,
+) -> ApiResult<Json<Value>> {
     let viewer = m.0.as_ref().map(|a| a.user.id);
     if viewer.is_none() {
-        if let Some((t, v)) = st.home_public.lock().unwrap().as_ref() {
+        if let Some((t, v)) = st
+            .home_public
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .as_ref()
+        {
             if t.elapsed() < Duration::from_secs(60) {
                 return Ok(Json(v.clone()));
             }
         }
     }
-    let v = build(&st, viewer).await?;
+    let tz = crate::week::zone(&st, viewer, viewer.and(q.tz.as_deref())).await;
+    let v = build(&st, viewer, &tz).await?;
     if viewer.is_none() {
-        *st.home_public.lock().unwrap() = Some((Instant::now(), v.clone()));
+        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) =
+            Some((Instant::now(), v.clone()));
     }
     Ok(Json(v))
+}
+
+#[derive(serde::Deserialize, Default)]
+pub struct WeekQuery {
+    pub tz: Option<String>,
+}
+
+/// Signed-in home "this week" block: headline hours, daily bars, per-game totals and the
+/// friends leaderboard, all from [`crate::week`] (see there for the definition).
+async fn home_week(
+    State(st): State<AppState>,
+    a: crate::auth::AuthUser,
+    axum::extract::Query(q): axum::extract::Query<WeekQuery>,
+) -> ApiResult<Json<Value>> {
+    st.rate_limit(
+        format!("homeweek:{}", a.user.id),
+        120,
+        Duration::from_secs(600),
+    )?;
+    let tz = crate::week::zone(&st, Some(a.user.id), q.tz.as_deref()).await;
+    Ok(Json(
+        week_json(&st, a.user.id, &tz, chrono::Utc::now()).await?,
+    ))
+}
+
+fn hm(min: i64) -> String {
+    format!("{}h {:02}m", min / 60, min % 60)
+}
+
+/// The week block for `me` at `now` (public so tests can pin the clock).
+pub async fn week_json(
+    st: &AppState,
+    me: Uuid,
+    tz_name: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> ApiResult<Value> {
+    use crate::week;
+    let tz = week::parse_tz(tz_name);
+    let w = week::window(tz, now);
+    let friend_ids = friends::public_friend_ids(st, me).await?;
+    // leaderboard: you, plus friends whose games are visible to friends
+    let shown: Vec<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT u.id, u.handle, u.display_name FROM users u
+         WHERE (u.id = $1 OR (u.id = ANY($2) AND {}))
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL",
+        crate::account::sql_shows("games")
+    )))
+    .bind(me)
+    .bind(&friend_ids)
+    .fetch_all(&st.db)
+    .await?;
+    let ids: Vec<Uuid> = shown.iter().map(|r| r.0).collect();
+    let data = week::load(st, w.clone(), &ids, Some(me)).await?;
+    let mine = data.user(me);
+    let secs = mine.seconds();
+    let total_t = week::tenths(secs);
+    let total_m = week::minutes(secs);
+    let day_s = mine.days();
+    let day_t = week::apportion(total_t, &day_s);
+    let day_m = week::apportion(total_m, &day_s);
+    let days: Vec<Value> = (0..week::DAYS)
+        .map(|i| {
+            let d = w.dates[i];
+            json!({
+                "date": d.to_string(),
+                "dow": d.format("%a").to_string(),
+                "label": d.format("%a %-d %b").to_string(),
+                "today": i == week::DAYS - 1,
+                "seconds": day_s[i],
+                "tenths": day_t[i],
+                "minutes": day_m[i],
+                "hm": hm(day_m[i]),
+            })
+        })
+        .collect();
+    // games in the home page's order with their tenths (the same split every surface uses)
+    let shown_wk = mine.shown(|_| true);
+    let games = &shown_wk.games;
+    let gids: Vec<String> = games.iter().map(|g| g.game_id.clone()).collect();
+    let named = names::public_names(st, &gids).await?;
+    let own = presence::own_names_for(st, me, &gids).await?;
+    let apps = appids(st, &gids).await?;
+    let name_of = |id: &str| {
+        named
+            .get(id)
+            .or_else(|| own.get(id))
+            .cloned()
+            .unwrap_or_else(|| names::UNLISTED_TITLE.to_string())
+    };
+    let games_json: Vec<Value> = games
+        .iter()
+        .map(|g| {
+            json!({
+                "game_id": g.game_id, "name": name_of(&g.game_id), "steam_appid": apps.get(&g.game_id),
+                "seconds": g.seconds, "tenths": g.tenths, "minutes": g.minutes, "last_played_at": g.last_played,
+            })
+        })
+        .collect();
+    let top = games
+        .iter()
+        .enumerate()
+        .max_by(|a, b| a.1.seconds.cmp(&b.1.seconds).then(b.0.cmp(&a.0)))
+        .map(|(_, g)| json!({ "game_id": g.game_id, "name": name_of(&g.game_id), "seconds": g.seconds, "tenths": g.tenths }));
+    let mut board: Vec<Value> = Vec::new();
+    for (id, handle, name) in &shown {
+        let s = data.user(*id).seconds();
+        if *id != me && s <= 0 {
+            continue;
+        }
+        let t = if *id == me { total_t } else { week::tenths(s) };
+        board.push(json!({ "handle": handle, "display_name": name, "me": *id == me, "seconds": s, "tenths": t }));
+    }
+    board.sort_by(|a, b| {
+        b["seconds"]
+            .as_i64()
+            .cmp(&a["seconds"].as_i64())
+            .then(a["display_name"].as_str().cmp(&b["display_name"].as_str()))
+    });
+    // All time: each person's lifetime total exactly as their Profile shows it to you
+    // (tracked + imported, games they hide from others left out; your own hidden games count).
+    let all_rows: Vec<(Uuid, i64)> = sqlx::query_as(
+        "SELECT g.user_id, coalesce(sum(g.display_min), 0)::bigint FROM user_game_stats g
+         WHERE g.user_id = ANY($1)
+           AND (g.user_id = $2 OR NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = g.user_id AND h.game_id = g.game_id))
+         GROUP BY g.user_id",
+    )
+    .bind(&ids)
+    .bind(me)
+    .fetch_all(&st.db)
+    .await?;
+    let all_min: std::collections::HashMap<Uuid, i64> = all_rows.into_iter().collect();
+    let mut board_all: Vec<Value> = Vec::new();
+    for (id, handle, name) in &shown {
+        let m = all_min.get(id).copied().unwrap_or(0);
+        if *id != me && m <= 0 {
+            continue;
+        }
+        board_all
+            .push(json!({ "handle": handle, "display_name": name, "me": *id == me, "minutes": m }));
+    }
+    board_all.sort_by(|a, b| {
+        b["minutes"]
+            .as_i64()
+            .cmp(&a["minutes"].as_i64())
+            .then(a["display_name"].as_str().cmp(&b["display_name"].as_str()))
+    });
+    let first = w.dates[0];
+    let last = w.dates[week::DAYS - 1];
+    Ok(json!({
+        "tz": tz.name(),
+        "start": chrono::DateTime::from_timestamp(w.bounds[0], 0),
+        "end": chrono::DateTime::from_timestamp(w.bounds[week::DAYS], 0),
+        "label": format!("{} – {}", first.format("%a %-d %b"), last.format("%a %-d %b")),
+        "seconds": secs, "tenths": total_t, "minutes": total_m,
+        "days": days,
+        "games": games_json,
+        "top_game": top,
+        "board": board,
+        "board_all": board_all,
+        "friends": friend_ids.len(),
+    }))
 }
 
 const LIVE_USER: &str =
@@ -69,8 +244,15 @@ const LIVE_USER: &str =
 /// Sessions of test accounts never count in public totals.
 const NO_TEST_SESSIONS: &str = "s.user_id NOT IN (SELECT id FROM users WHERE is_test)";
 
-pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
+/// The home page. Every "this week" figure is tracked play only, over the [`crate::week`]
+/// window in `tz` (imported hours never count in a week), with the same per-session rule and
+/// rounding as `/home/week`, so a person's figures here equal their own home headline.
+pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<Value> {
     let signed_in = viewer.is_some();
+    let w = crate::week::window(crate::week::parse_tz(tz), chrono::Utc::now());
+    let (wa, wb) = (w.bounds[0], w.bounds[crate::week::DAYS]);
+    let secs = crate::week::secs_sql("$1", "$2");
+    let inw = crate::week::in_window_sql("$1", "$2");
     let friend_ids = match viewer {
         Some(v) => friends::public_friend_ids(st, v).await?,
         None => vec![],
@@ -81,23 +263,34 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
         "SELECT (SELECT count(*) FROM users u WHERE {LIVE_USER}),
                 (SELECT count(*) FROM presence p JOIN users u ON u.id = p.user_id WHERE {LIVE_USER} AND p.status IN ('online','away')),
                 (SELECT count(*) FROM presence p JOIN users u ON u.id = p.user_id WHERE {LIVE_USER} AND p.status IN ('online','away') AND p.game_id IS NOT NULL),
-                (SELECT coalesce(sum(s.duration_s), 0)::bigint FROM sessions s WHERE s.started_at >= now() - interval '7 days' AND {NO_TEST_SESSIONS})"
+                (SELECT coalesce(sum({secs}), 0)::bigint FROM play_sessions s WHERE {inw} AND {NO_TEST_SESSIONS})"
     )))
+    .bind(wa)
+    .bind(wb)
     .fetch_one(&st.db)
     .await?;
 
     // ---- most played this week (aggregate; unlisted/hidden games never shown)
-    // (app sessions or Imported counter growth, whichever is larger per player: hours::WEEK_CTE)
-    let rows: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH {wk}
-         SELECT s.game_id, sum(s.m)::bigint, count(DISTINCT s.user_id)
-         FROM wk s WHERE {NO_TEST_SESSIONS}
+    // (tracked play only, crate::week window: imported hours never count in a week)
+    // Private profiles still count (it's an anonymous total), but deleted, banned, pending-delete
+    // and test accounts don't. No player count is shown, so a tile can't point at one person.
+    let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "SELECT s.game_id, sum({secs})::bigint
+         FROM play_sessions s JOIN users u ON u.id = s.user_id
+         WHERE {inw} AND {LIVE_USER}
            AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
-         GROUP BY s.game_id HAVING sum(s.m) >= 1 ORDER BY 2 DESC LIMIT 40",
-        wk = crate::hours::WEEK_CTE
+         GROUP BY s.game_id
+         HAVING sum({secs}) >= 30
+         ORDER BY 2 DESC, 1 LIMIT 40"
     )))
+    .bind(wa)
+    .bind(wb)
     .fetch_all(&st.db)
     .await?;
+    let rows: Vec<(String, i64)> = rows
+        .into_iter()
+        .map(|(g, s)| (g, crate::week::minutes(s)))
+        .collect();
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
     let apps = appids(st, &ids).await?;
@@ -105,8 +298,8 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
         .iter()
         .filter(|r| named.contains_key(&r.0))
         .take(10)
-        .map(|(id, min, players)| {
-            json!({ "game_id": id, "name": named[id], "minutes": min, "players": players,
+        .map(|(id, min)| {
+            json!({ "game_id": id, "name": named[id], "minutes": min,
                     "steam_appid": apps.get(id), "icon_path": crate::icons::icon_path(id, 64) })
         })
         .collect();
@@ -172,17 +365,20 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
         crate::account::sql_shows("leaderboards")
     );
     let tops: Vec<(Uuid, String, String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "WITH {wk}, w AS (
-            SELECT s.user_id, s.game_id, s.m FROM wk s
-            WHERE NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id))
-         SELECT u.id, u.handle, u.display_name, sum(w.m)::bigint AS m,
-                (array_agg(w.game_id ORDER BY w.m DESC))[1]
+        "WITH w AS (
+            SELECT s.user_id, s.game_id, sum({secs})::bigint AS secs FROM play_sessions s
+            WHERE {inw}
+              AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
+            GROUP BY 1, 2)
+         SELECT u.id, u.handle, u.display_name, sum(w.secs)::bigint AS secs,
+                (array_agg(w.game_id ORDER BY w.secs DESC, w.game_id))[1]
          FROM w JOIN users u ON u.id = w.user_id
          WHERE {LIVE_USER} AND {share}
-         GROUP BY u.id, u.handle, u.display_name HAVING sum(w.m) >= 10
-         ORDER BY m DESC, u.handle LIMIT 8",
-        wk = crate::hours::WEEK_CTE
+         GROUP BY u.id, u.handle, u.display_name HAVING sum(w.secs) >= 570
+         ORDER BY secs DESC, u.handle LIMIT 8"
     )))
+    .bind(wa)
+    .bind(wb)
     .fetch_all(&st.db)
     .await?;
     let tids: Vec<Uuid> = tops.iter().map(|t| t.0).collect();
@@ -191,25 +387,11 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
     let tav = avatars::many(st, &tids).await?;
     let top_players: Vec<Value> = tops
         .iter()
-        .map(|(id, h, dn, m, g)| {
-            json!({ "handle": h, "display_name": dn, "minutes": m, "avatar": tav.get(id),
+        .map(|(id, h, dn, secs, g)| {
+            json!({ "handle": h, "display_name": dn, "minutes": crate::week::minutes(*secs),
+            "seconds": secs, "tenths": crate::week::tenths(*secs), "avatar": tav.get(id),
             "top_game": tnamed.get(g) })
         })
-        .collect();
-
-    // ---- newest members
-    let newest_q = "u.public_profile";
-    let newest: Vec<(Uuid, String, String, DateTime<Utc>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT u.id, u.handle, u.display_name, u.created_at FROM users u WHERE {LIVE_USER} AND {newest_q}
-         ORDER BY u.created_at DESC LIMIT 12"
-    )))
-    .fetch_all(&st.db)
-    .await?;
-    let nids: Vec<Uuid> = newest.iter().map(|n| n.0).collect();
-    let nav = avatars::many(st, &nids).await?;
-    let newest: Vec<Value> = newest
-        .iter()
-        .map(|(id, h, dn, at)| json!({ "handle": h, "display_name": dn, "joined": at, "avatar": nav.get(id) }))
         .collect();
 
     // ---- news (Admin > News posts; pinned first)
@@ -218,19 +400,25 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
     // ---- your week
     let mut mine = Value::Null;
     if let Some(v) = viewer {
-        let (w, total): (i64, i64) = sqlx::query_as(
-            "SELECT coalesce((SELECT sum(minutes_7d) FROM user_game_stats WHERE user_id = $1), 0)::bigint,
-                    coalesce((SELECT sum(display_min) FROM user_game_stats WHERE user_id = $1), 0)::bigint",
+        // your own week, as on /home/week (your hidden games count for you)
+        let wk = crate::week::load(st, w.clone(), &[v], Some(v))
+            .await?
+            .user(v)
+            .shown(|_| true);
+        let week_min = wk.minutes;
+        let (total,): (i64,) = sqlx::query_as(
+            "SELECT coalesce((SELECT sum(display_min) FROM user_game_stats WHERE user_id = $1), 0)::bigint",
         )
         .bind(v)
         .fetch_one(&st.db)
         .await?;
-        let top: Option<(String, i64)> = sqlx::query_as(
-            "SELECT game_id, minutes_7d FROM user_game_stats WHERE user_id = $1 AND minutes_7d > 0 ORDER BY minutes_7d DESC LIMIT 1",
-        )
-        .bind(v)
-        .fetch_optional(&st.db)
-        .await?;
+        let top: Option<(String, i64)> = wk
+            .games
+            .iter()
+            .enumerate()
+            .filter(|(_, g)| g.seconds > 0)
+            .max_by(|a, b| a.1.seconds.cmp(&b.1.seconds).then(b.0.cmp(&a.0)))
+            .map(|(_, g)| (g.game_id.clone(), g.minutes));
         let top_name = match &top {
             Some((g, _)) => names::public_names(st, std::slice::from_ref(g))
                 .await?
@@ -244,14 +432,14 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
             .values()
             .filter(|p| p.status != "offline" && p.game_id.is_some())
             .count();
-        mine = json!({ "minutes_7d": w, "total_min": total,
+        mine = json!({ "minutes_7d": week_min, "tenths_7d": wk.tenths, "total_min": total,
             "top_game": top_name, "top_game_min": top.map(|t| t.1),
             "friends_online": fonline, "friends_in_game": fgame, "friends": friend_ids.len() });
     }
 
     // ---- bottom stats strip: all-time hours (no test accounts)
     let (total_s,): (i64,) = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "SELECT coalesce(sum(s.duration_s), 0)::bigint FROM sessions s WHERE {NO_TEST_SESSIONS}"
+        "SELECT coalesce(sum(s.duration_s), 0)::bigint FROM play_sessions s WHERE {NO_TEST_SESSIONS}"
     )))
     .fetch_one(&st.db)
     .await?;
@@ -260,84 +448,308 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>) -> ApiResult<Value> {
         "signed_in": signed_in,
         "counts_style": crate::features::home_counts(st).await,
         "stats_strip": crate::features::on(st, "home_stats").await,
-        "stats": { "registered": registered, "online": online, "in_game": in_game, "minutes_7d": week_s / 60, "minutes_total": total_s / 60 },
+        "stats": { "registered": registered, "online": online, "in_game": in_game, "minutes_7d": crate::week::minutes(week_s), "minutes_total": total_s / 60 },
         "most_played": most,
         "now_playing": now_playing,
         "top_players": top_players,
-        "newest": newest,
         "news": news,
         "me": mine,
     }))
 }
 
 // ------------------------------------------------------------------ Steam header art
+//
+// Paths stay `{data_dir}/art/{appid}.jpg` and `{appid}.miss`. Unknown app ids
+// (not in the public catalogue or the games table) 404 without touching Steam
+// or disk. The in-memory allow set is refreshed whenever the catalogue is built.
+
+/// Allowed Steam app ids for `/api/v1/art`. Refreshed with the public catalogue
+/// (and rebuilt lazily if an art request arrives first).
+#[derive(Default)]
+pub struct ArtAppids {
+    ids: HashSet<u32>,
+    /// When the set was last built. `None` means it has never been populated.
+    at: Option<Instant>,
+}
+
+impl ArtAppids {
+    const TTL: Duration = Duration::from_secs(3600);
+
+    fn remember(&mut self, ids: impl IntoIterator<Item = u32>) {
+        self.ids = ids.into_iter().collect();
+        self.at = Some(Instant::now());
+    }
+
+    fn fresh(&self) -> bool {
+        self.at.is_some_and(|t| t.elapsed() < Self::TTL)
+    }
+
+    pub fn contains(&self, appid: u32) -> bool {
+        self.ids.contains(&appid)
+    }
+}
+
+/// Record the current allow set (called from `public_catalogue`).
+pub fn remember_art_appids(st: &AppState, ids: impl IntoIterator<Item = u32>) {
+    st.art_appids
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remember(ids);
+}
+
+async fn art_appid_allowed(st: &AppState, appid: u32) -> bool {
+    {
+        let g = st.art_appids.lock().unwrap_or_else(|e| e.into_inner());
+        if g.fresh() {
+            return g.contains(appid);
+        }
+    }
+    let _ = crate::game_history::all_catalogue(st).await;
+    st.art_appids
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(appid)
+}
 
 fn art_dir(st: &AppState) -> std::path::PathBuf {
     st.cfg.data_dir.join("art")
 }
 
-async fn art(State(st): State<AppState>, Path(file): Path<String>) -> Response {
+fn is_art_cache_jpg(name: &str) -> bool {
+    name.strip_suffix(".jpg")
+        .is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+fn is_art_cache_miss(name: &str) -> bool {
+    name.strip_suffix(".miss")
+        .is_some_and(|n| n.parse::<u32>().is_ok())
+}
+
+fn art_fresh(path: &std::path::Path, secs: u64) -> bool {
+    std::fs::metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|e| e < Duration::from_secs(secs))
+}
+
+fn touch_mtime(path: &std::path::Path) {
+    if let Ok(f) = std::fs::File::open(path) {
+        let _ = f.set_modified(SystemTime::now());
+    }
+}
+
+/// Delete `{appid}.miss` markers whose mtime is at least `ttl_secs` old.
+/// Only files directly in `dir` matching `{appid}.miss` are touched.
+pub(crate) fn expire_art_misses(dir: &std::path::Path, ttl_secs: u64) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let ttl = Duration::from_secs(ttl_secs);
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !is_art_cache_miss(name) {
+            continue;
+        }
+        let stale = std::fs::metadata(e.path())
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.elapsed().ok())
+            .is_none_or(|age| age >= ttl);
+        if stale {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// Evict least-recently-used (`mtime`) cached header jpegs until the art
+/// directory is at or under `cap` bytes. Only `{appid}.jpg` files directly in
+/// `dir` are considered (never `art/g` or `art/override`). `keep` (a file name
+/// like `730.jpg`) is never deleted, even if the cap is already exceeded.
+pub(crate) fn evict_art_cache(dir: &std::path::Path, cap: u64, keep: Option<&str>) {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut files: Vec<(SystemTime, u64, std::path::PathBuf)> = Vec::new();
+    for e in rd.flatten() {
+        let name = e.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        if !is_art_cache_jpg(name) {
+            continue;
+        }
+        let Ok(meta) = e.metadata() else {
+            continue;
+        };
+        if !meta.is_file() {
+            continue;
+        }
+        let mtime = meta.modified().unwrap_or(SystemTime::UNIX_EPOCH);
+        files.push((mtime, meta.len(), e.path()));
+    }
+    let mut total: u64 = files.iter().map(|f| f.1).sum();
+    if total <= cap {
+        return;
+    }
+    files.sort_by_key(|f| f.0);
+    for (_, size, path) in &files {
+        if total <= cap {
+            break;
+        }
+        if keep.is_some_and(|k| path.file_name().and_then(|n| n.to_str()) == Some(k)) {
+            continue;
+        }
+        if std::fs::remove_file(path).is_ok() {
+            total = total.saturating_sub(*size);
+        }
+    }
+}
+
+fn send_jpeg(b: Vec<u8>) -> Response {
+    (
+        [
+            (header::CONTENT_TYPE, "image/jpeg"),
+            (header::CACHE_CONTROL, "public, max-age=604800"),
+        ],
+        Body::from(b),
+    )
+        .into_response()
+}
+
+async fn fetch_header_jpeg(url: &str, max: usize) -> Option<Vec<u8>> {
+    let r = reqwest::Client::new()
+        .get(url)
+        .timeout(Duration::from_secs(8))
+        .send()
+        .await
+        .ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let b = r.bytes().await.ok()?;
+    (b.len() < max && b.starts_with(&[0xff, 0xd8])).then(|| b.to_vec())
+}
+
+async fn art(State(st): State<AppState>, Path(file): Path<String>, headers: HeaderMap) -> Response {
     let Some(appid) = file
         .strip_suffix(".jpg")
         .and_then(|n| n.parse::<u32>().ok())
     else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    if !art_appid_allowed(&st, appid).await {
+        return StatusCode::NOT_FOUND.into_response();
+    }
     let d = art_dir(&st);
     let p = d.join(format!("{appid}.jpg"));
     let miss = d.join(format!("{appid}.miss"));
-    let fresh = |path: &std::path::Path, secs: u64| {
-        std::fs::metadata(path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| t.elapsed().ok())
-            .is_some_and(|e| e < Duration::from_secs(secs))
-    };
-    let send = |b: Vec<u8>| {
-        (
-            [
-                (header::CONTENT_TYPE, "image/jpeg"),
-                (header::CACHE_CONTROL, "public, max-age=604800"),
-            ],
-            Body::from(b),
-        )
-            .into_response()
-    };
-    if fresh(&p, 30 * 86400) {
+    if art_fresh(&p, 30 * 86400) {
         if let Ok(b) = tokio::fs::read(&p).await {
-            return send(b);
+            touch_mtime(&p);
+            return send_jpeg(b);
         }
     }
-    if fresh(&miss, 86400) {
-        return StatusCode::NOT_FOUND.into_response();
+    if miss.exists() {
+        if art_fresh(&miss, st.cfg.art_miss_ttl_secs) {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        let _ = std::fs::remove_file(&miss);
+    }
+    let ip = crate::client_ip(&headers);
+    if let Err(e) = st.rate_limit(
+        format!("art:{ip}"),
+        st.cfg.art_miss_per_min,
+        Duration::from_secs(60),
+    ) {
+        if let Ok(b) = tokio::fs::read(&p).await {
+            return send_jpeg(b);
+        }
+        return e.into_response();
     }
     let url = format!("{}/{appid}/header.jpg", st.cfg.steam_art_cdn);
-    let got = async {
-        let r = reqwest::Client::new()
-            .get(&url)
-            .timeout(Duration::from_secs(8))
-            .send()
-            .await
-            .ok()?;
-        if !r.status().is_success() {
-            return None;
+    let max = st.cfg.art_max_bytes;
+    let mut got = fetch_header_jpeg(&url, max).await;
+    if got.is_none() {
+        // newer Steam apps: the warmer's stored header_image (Steam image hosts only)
+        if let Some(stored) = crate::art::stored_header_url(&st, appid).await {
+            got = fetch_header_jpeg(&stored, max).await;
         }
-        let b = r.bytes().await.ok()?;
-        (b.len() < 1_500_000 && b.starts_with(&[0xff, 0xd8])).then(|| b.to_vec())
     }
-    .await;
     let _ = std::fs::create_dir_all(&d);
+    expire_art_misses(&d, st.cfg.art_miss_ttl_secs);
     match got {
         Some(b) => {
             let _ = std::fs::write(&p, &b);
-            send(b)
+            evict_art_cache(&d, st.cfg.art_cache_bytes, Some(&format!("{appid}.jpg")));
+            send_jpeg(b)
         }
         None => {
             if let Ok(b) = tokio::fs::read(&p).await {
-                return send(b); // stale copy beats nothing
+                return send_jpeg(b); // stale copy beats nothing
             }
             let _ = std::fs::write(&miss, b"");
             StatusCode::NOT_FOUND.into_response()
         }
+    }
+}
+
+#[cfg(test)]
+mod art_cache_tests {
+    use super::*;
+    use std::time::{Duration, SystemTime};
+
+    fn write_jpg(dir: &std::path::Path, name: &str, size: usize, age: Duration) {
+        let p = dir.join(name);
+        std::fs::write(&p, vec![0u8; size]).unwrap();
+        let m = SystemTime::now() - age;
+        let f = std::fs::File::options().write(true).open(&p).unwrap();
+        f.set_modified(m).unwrap();
+    }
+
+    #[test]
+    fn evicts_oldest_jpg_by_mtime_until_under_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jpg(dir.path(), "111.jpg", 80, Duration::from_secs(30));
+        write_jpg(dir.path(), "222.jpg", 80, Duration::from_secs(20));
+        write_jpg(dir.path(), "333.jpg", 80, Duration::from_secs(1));
+        evict_art_cache(dir.path(), 160, Some("333.jpg"));
+        assert!(!dir.path().join("111.jpg").exists());
+        assert!(dir.path().join("222.jpg").exists());
+        assert!(dir.path().join("333.jpg").exists());
+    }
+
+    #[test]
+    fn evict_skips_subdirs_and_non_appid_files() {
+        let dir = tempfile::tempdir().unwrap();
+        write_jpg(dir.path(), "111.jpg", 80, Duration::from_secs(30));
+        std::fs::create_dir_all(dir.path().join("g")).unwrap();
+        std::fs::create_dir_all(dir.path().join("override")).unwrap();
+        std::fs::write(dir.path().join("g/keep.jpg"), vec![0u8; 200]).unwrap();
+        std::fs::write(dir.path().join("override/1.jpg"), vec![0u8; 200]).unwrap();
+        std::fs::write(dir.path().join("header.jpg"), vec![0u8; 200]).unwrap();
+        evict_art_cache(dir.path(), 0, None);
+        assert!(!dir.path().join("111.jpg").exists());
+        assert!(dir.path().join("g/keep.jpg").exists());
+        assert!(dir.path().join("override/1.jpg").exists());
+        assert!(dir.path().join("header.jpg").exists());
+    }
+
+    #[test]
+    fn expire_art_misses_deletes_stale_markers_only() {
+        let dir = tempfile::tempdir().unwrap();
+        let stale = dir.path().join("111.miss");
+        let fresh = dir.path().join("222.miss");
+        std::fs::write(&stale, b"").unwrap();
+        std::fs::write(&fresh, b"").unwrap();
+        let f = std::fs::File::options().write(true).open(&stale).unwrap();
+        f.set_modified(SystemTime::now() - Duration::from_secs(86_400 * 2))
+            .unwrap();
+        expire_art_misses(dir.path(), 86_400);
+        assert!(!stale.exists());
+        assert!(fresh.exists());
     }
 }

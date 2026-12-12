@@ -39,6 +39,9 @@ pub mod keys {
 pub struct FriendsShared {
     running: AtomicBool,
     connected: AtomicBool,
+    /// The last connect attempt failed (HTTPS/DNS/network): the UI shows "can't connect"
+    /// while the thread keeps retrying over HTTPS (there is no plain-HTTP fallback).
+    cant_connect: AtomicBool,
     /// Latest `FriendsList` JSON from the server (hello or REST refresh).
     pub(crate) list: Mutex<Option<Value>>,
     last_toast: Mutex<HashMap<String, i64>>,
@@ -48,13 +51,14 @@ pub struct FriendsShared {
     dirty: AtomicBool,
 }
 
-fn setting(app: &AppHandle, k: &str) -> Option<String> {
+pub(crate) fn setting(app: &AppHandle, k: &str) -> Option<String> {
     let st = app.state::<AppState>();
     let e = st.engine.lock_ok();
     e.tracker.store.get_setting(k).ok().flatten()
 }
 
 pub fn emit(app: &AppHandle) {
+    crate::refresh_tray_icon(app);
     let _ = app.emit(FRIENDS_EVENT, ());
 }
 
@@ -100,7 +104,31 @@ pub fn my_presence(app: &AppHandle) -> MyPresence {
         detail: n.detail.filter(|_| share),
         hidden: !share,
     });
-    MyPresence { status, game }
+    // Read through this same guard. setting() locks the engine again, and
+    // std::sync::Mutex is not re-entrant — that hung the tray on every
+    // 0.3.0-beta.11 start (icon showed, clicks did nothing).
+    let custom_on = e.tracker.store.get_setting("custom_on").ok().flatten();
+    let custom_text = e.tracker.store.get_setting("custom_status").ok().flatten();
+    let custom_status = published_custom_status(custom_on.as_deref(), custom_text.as_deref());
+    MyPresence {
+        status,
+        game,
+        custom_status,
+    }
+}
+
+/// Custom status sent to friends: only when the toggle is on and the text is not blank.
+pub fn published_custom_status(
+    custom_on: Option<&str>,
+    custom_status: Option<&str>,
+) -> Option<String> {
+    if custom_on != Some("1") {
+        return None;
+    }
+    custom_status
+        .map(str::trim)
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
 }
 
 /// beta.5: the user's own name for a program they added, so their own profile shows
@@ -165,6 +193,10 @@ pub fn should_toast(
 /// "<name> logged on": they were offline in our list and are now online/away.
 pub fn signed_on(old: Option<&str>, new: &str) -> bool {
     old == Some("offline") && matches!(new, "online" | "away")
+}
+
+pub fn signed_off(old: Option<&str>, new: &str) -> bool {
+    matches!(old, Some("online") | Some("away")) && new == "offline"
 }
 
 pub fn should_toast_logon(
@@ -232,10 +264,36 @@ pub fn view(app: &AppHandle) -> Value {
     serde_json::json!({
         "signed_in": signed_in,
         "connected": signed_in && st.friends.connected.load(Ordering::SeqCst),
+        "cant_connect": signed_in && st.friends.cant_connect.load(Ordering::SeqCst),
         "me": setting(app, sync::keys::USER),
         "list": if signed_in { st.friends.list.lock_ok().clone() } else { None },
         "muted": muted(app),
     })
+}
+
+/// Signed in with the presence socket up.
+pub fn connected(app: &AppHandle) -> bool {
+    sync::signed_in(app)
+        && app
+            .state::<AppState>()
+            .friends
+            .connected
+            .load(Ordering::SeqCst)
+}
+
+/// Incoming friend requests waiting in the cached list (0 while signed out).
+pub fn pending_requests(app: &AppHandle) -> usize {
+    if !sync::signed_in(app) {
+        return 0;
+    }
+    app.state::<AppState>()
+        .friends
+        .list
+        .lock_ok()
+        .as_ref()
+        .and_then(|l| l.get("incoming"))
+        .and_then(|v| v.as_array())
+        .map_or(0, |a| a.len())
 }
 
 /// Start the presence thread (no-op when already running or signed out).
@@ -251,6 +309,7 @@ pub fn start(app: &AppHandle) {
             run(&app2);
             let st = app2.state::<AppState>();
             st.friends.connected.store(false, Ordering::SeqCst);
+            st.friends.cant_connect.store(false, Ordering::SeqCst);
             *st.friends.list.lock_ok() = None;
             st.friends.running.store(false, Ordering::SeqCst);
             emit(&app2);
@@ -321,9 +380,11 @@ fn backoff_delay(attempt: u32, retry_after: Option<u64>) -> Duration {
     let cap = (BACKOFF_MIN * 2f64.powi(attempt.min(10) as i32)).min(BACKOFF_MAX);
     let mut secs = cap / 2.0 + rand01() * cap / 2.0;
     if let Some(ra) = retry_after {
-        secs = secs.max(ra as f64 + rand01() * 10.0);
+        // A server Retry-After is trusted only up to an hour, so a bogus huge value
+        // can't stall reconnects for good (or overflow the Duration).
+        secs = secs.max(ra.min(3600) as f64 + rand01() * 10.0);
     }
-    Duration::from_secs_f64(secs)
+    Duration::try_from_secs_f64(secs).unwrap_or(Duration::from_secs_f64(BACKOFF_MAX))
 }
 
 fn run(app: &AppHandle) {
@@ -341,6 +402,9 @@ fn run(app: &AppHandle) {
             Err(e) => {
                 let wait = backoff_delay(attempt, e.retry_after());
                 attempt += 1;
+                if !st.friends.cant_connect.swap(true, Ordering::SeqCst) {
+                    emit(app);
+                }
                 log::info!(
                     "presence: can't connect ({e}); retry in {:.0}s",
                     wait.as_secs_f64()
@@ -354,6 +418,7 @@ fn run(app: &AppHandle) {
         let connected_at = Instant::now();
         log::info!("presence: connected");
         st.friends.connected.store(true, Ordering::SeqCst);
+        st.friends.cant_connect.store(false, Ordering::SeqCst);
         set_live(app, true);
         emit(app);
         let reason = session(app, &client, &mut sock);
@@ -443,6 +508,7 @@ pub fn apply_presence(list: &mut Value, p: &FriendPresence) {
                     "game_name": p.game_name,
                     "game_detail": p.game_detail,
                     "session_started_at": p.session_started_at,
+                    "custom_status": p.custom_status,
                 });
             }
         }
@@ -515,12 +581,19 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
                     },
                 );
             }
+            if signed_on(was.as_deref(), &p.status) {
+                crate::sounds::maybe_play(app, "signin");
+            } else if signed_off(was.as_deref(), &p.status) {
+                crate::sounds::maybe_play(app, "signout");
+            }
         }
         Event::FriendRequest {
             handle,
             display_name,
+            message,
         } => {
             refresh(app, client);
+            crate::sounds::maybe_play(app, "request");
             let p = prefs(app);
             if p.toasts
                 && setting(app, "friend_request_toasts").as_deref() != Some("0")
@@ -539,7 +612,8 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
                         game_id: String::new(),
                         game: format!("@{handle}"),
                         icon: None,
-                        detail: String::new(),
+                        detail: message.clone().unwrap_or_default(),
+                        message: message.unwrap_or_default(),
                         ..Default::default()
                     },
                 );
@@ -554,6 +628,15 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn backoff_survives_a_huge_retry_after() {
+        // A bogus Retry-After used to overflow Duration and panic the presence thread.
+        let d = backoff_delay(3, Some(u64::MAX));
+        assert!(d <= Duration::from_secs(3600 + 10), "{d:?}");
+        assert!(d >= Duration::from_secs(3600));
+        assert!(backoff_delay(u32::MAX, None) <= Duration::from_secs_f64(BACKOFF_MAX));
+    }
 
     #[test]
     fn tagged_programs_are_sent_by_exe_only() {
@@ -581,6 +664,7 @@ mod tests {
             game_name: Some("Dota 2".into()),
             game_detail: None,
             session_started_at: None,
+            custom_status: None,
         }
     }
     fn prefs() -> ToastPrefs {
@@ -599,6 +683,10 @@ mod tests {
         assert!(!signed_on(None, "online")); // first snapshot: no toast
         assert!(!signed_on(Some("online"), "online"));
         assert!(!signed_on(Some("offline"), "offline"));
+        assert!(signed_off(Some("online"), "offline"));
+        assert!(signed_off(Some("away"), "offline"));
+        assert!(!signed_off(Some("offline"), "offline"));
+        assert!(!signed_off(None, "offline"));
         assert!(should_toast_logon("a", &prefs(), false, None, 1000));
         assert!(!should_toast_logon("a", &prefs(), true, None, 1000));
     }
@@ -645,6 +733,55 @@ mod tests {
             ..prefs()
         };
         assert!(!should_toast(&fp(true), &off, false, None, 1000));
+    }
+
+    #[test]
+    fn published_custom_status_rules() {
+        assert_eq!(
+            published_custom_status(Some("1"), Some("Looking to Play")),
+            Some("Looking to Play".into())
+        );
+        assert_eq!(
+            published_custom_status(Some("1"), Some("  hi  ")),
+            Some("hi".into())
+        );
+        assert_eq!(published_custom_status(Some("1"), Some("   ")), None);
+        assert_eq!(published_custom_status(Some("1"), Some("")), None);
+        assert_eq!(published_custom_status(Some("1"), None), None);
+        assert_eq!(
+            published_custom_status(Some("0"), Some("Looking to Play")),
+            None
+        );
+        assert_eq!(published_custom_status(None, Some("Looking to Play")), None);
+    }
+
+    #[test]
+    fn my_presence_does_not_reenter_the_engine_lock() {
+        // setup() builds the tray then calls my_presence on the UI thread.
+        // setting() takes the engine mutex; a second lock on the same thread
+        // deadlocks (std::sync::Mutex is not re-entrant) and the tray icon
+        // appears but never responds. Keep reads on the existing guard.
+        let src = include_str!("friends.rs");
+        let start = src.find("pub fn my_presence").expect("my_presence");
+        let rest = &src[start..];
+        let end = rest[1..]
+            .find(
+                "
+pub fn ",
+            )
+            .map(|i| i + 1)
+            .unwrap_or(rest.len());
+        let body = &rest[..end];
+        assert!(
+            !body.contains("setting(app"),
+            "my_presence must not call setting(app, ...) while the engine lock is held"
+        );
+        let m = std::sync::Mutex::new(0);
+        let _g = m.lock().unwrap();
+        assert!(
+            m.try_lock().is_err(),
+            "a second lock on the same thread would hang the tray"
+        );
     }
 
     #[test]

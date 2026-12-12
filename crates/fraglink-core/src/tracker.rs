@@ -5,7 +5,7 @@
 use crate::detector::{DetectSource, Detection};
 use crate::store::Store;
 use anyhow::Result;
-use chrono::{FixedOffset, Local, TimeZone};
+use chrono::{FixedOffset, Local, Offset, TimeZone};
 use serde::Serialize;
 use serde_json::json;
 use std::collections::BTreeMap;
@@ -21,7 +21,11 @@ pub fn local_day_fn() -> DayFn {
 }
 
 pub fn fixed_offset_day_fn(offset_secs: i32) -> DayFn {
-    let off = FixedOffset::east_opt(offset_secs).expect("valid offset");
+    // An out-of-range offset (24h or more) falls back to UTC instead of panicking.
+    let off = FixedOffset::east_opt(offset_secs).unwrap_or_else(|| {
+        log::warn!("day offset {offset_secs}s is out of range; using UTC");
+        chrono::Utc.fix()
+    });
     Box::new(move |ts| {
         off.timestamp_opt(ts, 0)
             .single()
@@ -273,7 +277,9 @@ impl Tracker {
         let mut ev = Vec::new();
         let thr = self.cfg.idle_threshold_s;
         let today = self.day_of(now);
-        let c = self.cur.as_mut().expect("open session");
+        let Some(c) = self.cur.as_mut() else {
+            return Ok(ev);
+        };
         let before = c.base_total + c.active;
         c.last_seen = now;
         if idle > thr {
@@ -523,6 +529,12 @@ impl Tracker {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn out_of_range_day_offset_falls_back_to_utc() {
+        let f = fixed_offset_day_fn(i32::MAX);
+        assert_eq!(f(0), "1970-01-01");
+    }
 
     const T0: i64 = 1_790_000_000; // 2026-09-22 (Tue) ~00:13 AEST
 
@@ -840,5 +852,75 @@ mod tests {
         // so 4 of its 5 seconds belong to the 22nd and 1 to the 23rd.
         assert_eq!(days.get("2026-09-22"), Some(&594));
         assert_eq!(days.get("2026-09-23"), Some(&601));
+    }
+
+    #[test]
+    fn wow_forever_milestone_uses_post_split_total() {
+        let mut t = tracker();
+        let split = crate::store::WOW_FOREVER_BETA_SPLIT_AT;
+        t.store
+            .upsert_game(
+                "wow_forever",
+                "World of Warcraft: Forever",
+                "signature",
+                None,
+                split - 10,
+            )
+            .unwrap();
+        // Combined pre+post is 10 minutes short of 250h; without the split a
+        // 20-minute session would toast 250. After the split it must not.
+        let pre = t
+            .store
+            .open_session(
+                "beta",
+                "wow_forever",
+                split - 200_000,
+                "signature",
+                None,
+                "t",
+            )
+            .unwrap();
+        let mut days = BTreeMap::new();
+        days.insert("2026-10-20".into(), 28 * 3600 + 30 * 60);
+        t.store
+            .close_session(
+                pre,
+                "wow_forever",
+                split - 100,
+                28 * 3600 + 30 * 60,
+                0,
+                &days,
+            )
+            .unwrap();
+        let post = t
+            .store
+            .open_session("live", "wow_forever", split + 10, "signature", None, "t")
+            .unwrap();
+        let mut days = BTreeMap::new();
+        days.insert("2026-12-03".into(), 221 * 3600 + 20 * 60);
+        t.store
+            .close_session(
+                post,
+                "wow_forever",
+                split + 1_000,
+                221 * 3600 + 20 * 60,
+                0,
+                &days,
+            )
+            .unwrap();
+        t.store.apply_wow_forever_beta_split().unwrap();
+
+        let (_, ev) = run(
+            &mut t,
+            split + 10_000,
+            20 * 60,
+            &[det("wow_forever")],
+            |_| 0,
+        );
+        assert!(
+            ev.iter()
+                .all(|e| !matches!(e, TrackerEvent::Milestone { hours: 250, .. })),
+            "{ev:?}"
+        );
     }
 }

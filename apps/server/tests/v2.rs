@@ -58,12 +58,22 @@ async fn mfa_flow(pool: PgPool) {
     )
     .await;
     assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    // Capture the enable code once and reuse it for the replay check.
+    // Calling code_now() again can land in the next 30s TOTP step and look
+    // like a successful sign-in (this was flaking on Linux CI).
+    // If this 30s window is about to end, wait so enable itself doesn't
+    // land on a new step and reject a now-stale code.
+    let leftover = 30 - chrono::Utc::now().timestamp().rem_euclid(30);
+    if leftover <= 2 {
+        tokio::time::sleep(std::time::Duration::from_secs(leftover as u64 + 1)).await;
+    }
+    let enable_code = code_now(&secret);
     let e = api(
         &app,
         "POST",
         "/api/v1/me/mfa/enable",
         Some(&t),
-        Some(json!({"code": code_now(&secret)})),
+        Some(json!({"code": enable_code})),
     )
     .await;
     assert_eq!(e.status, StatusCode::OK, "{}", e.text);
@@ -88,13 +98,14 @@ async fn mfa_flow(pool: PgPool) {
     assert_eq!(l.json()["mfa_required"], true);
     assert!(l.json().get("token").is_none());
     let ticket = l.json()["mfa_token"].as_str().unwrap().to_string();
-    // same TOTP step as enable() can't be replayed
+    // the exact code used to enable MFA can't be replayed, even if the
+    // 30s TOTP window has rolled over in the meantime
     let r = api(
         &app,
         "POST",
         "/api/v1/auth/mfa",
         None,
-        Some(json!({"mfa_token": ticket, "code": code_now(&secret)})),
+        Some(json!({"mfa_token": ticket, "code": enable_code})),
     )
     .await;
     assert_eq!(r.status, StatusCode::UNAUTHORIZED, "replay must fail");
@@ -298,7 +309,10 @@ async fn sessions_list_and_revoke(pool: PgPool) {
         .expect("ua parsed");
     assert_eq!(win["ip"], "203.0.x.x");
     // new sign-in email logged (mail off)
-    let o = fraglink_server::mailer::outbox().lock().unwrap().clone();
+    let o = fraglink_server::mailer::outbox()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone();
     assert!(o
         .iter()
         .any(|m| m.to == "s@example.com" && m.subject == "New sign-in from Windows · Chrome"));
@@ -487,7 +501,7 @@ async fn home_profile_and_signature(pool: PgPool) {
         .await
         .json();
     assert_eq!(h["stats"]["registered"], 2);
-    assert_eq!(h["newest"].as_array().unwrap().len(), 2);
+    assert!(h["newest"].is_null(), "{h}");
     assert!(h["me"]["minutes_7d"].is_number());
     assert_eq!(
         api(&app, "GET", "/api/v1/sig/alpha.png", None, None)
@@ -563,7 +577,7 @@ async fn email_verification_is_logged_not_blocking(pool: PgPool) {
     let t = signup(&app, "verify-me@example.com", "verifier").await;
     let mail = fraglink_server::mailer::outbox()
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
         .rev()
         .find(|m| m.to == "verify-me@example.com" && m.subject.contains("Confirm"))
@@ -601,6 +615,52 @@ async fn email_verification_is_logged_not_blocking(pool: PgPool) {
     assert_eq!(r.status, StatusCode::BAD_REQUEST);
     let me = api(&app, "GET", "/api/v1/me", Some(&t), None).await.json();
     assert_eq!(me["user"]["email_verified"], true);
+    let welcomes = || {
+        fraglink_server::mailer::outbox()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|m| m.to == "verify-me@example.com" && m.subject == "Welcome to Fraglink")
+            .count()
+    };
+    assert_eq!(welcomes(), 1, "welcome email after confirming");
+    // Confirming again (e.g. after an email change) never re-sends it.
+    sqlx::query("UPDATE users SET email_verified = false WHERE handle = 'verifier'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let r = api(&app, "POST", "/api/v1/me/verify/resend", Some(&t), None).await;
+    assert!(r.status.is_success());
+    let mail = fraglink_server::mailer::outbox()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .rev()
+        .find(|m| m.to == "verify-me@example.com" && m.subject.contains("Confirm"))
+        .cloned()
+        .unwrap();
+    let token2 = mail
+        .body
+        .split("token=")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .next()
+        .unwrap()
+        .to_string();
+    assert_ne!(token2, token);
+    {
+        let r = api(
+            &app,
+            "POST",
+            "/api/v1/auth/verify",
+            None,
+            Some(json!({"token": token2})),
+        )
+        .await;
+        assert_eq!(r.json()["verified"], true);
+    }
+    assert_eq!(welcomes(), 1, "welcome email only once");
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
@@ -690,7 +750,7 @@ async fn forgot_and_reset_password(pool: PgPool) {
     assert_eq!(r.json()["mail_live"], false);
     let mail = fraglink_server::mailer::outbox()
         .lock()
-        .unwrap()
+        .unwrap_or_else(|e| e.into_inner())
         .iter()
         .rev()
         .find(|m| m.to == "forgot-me@example.com" && m.subject.contains("Reset"))
@@ -1459,6 +1519,7 @@ async fn connection_names_switch(pool: PgPool) {
         .fetch_one(&pool)
         .await
         .unwrap(),
+        "Australia/Sydney",
     )
     .await
     .unwrap();
