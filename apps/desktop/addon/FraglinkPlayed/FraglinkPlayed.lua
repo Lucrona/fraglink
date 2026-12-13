@@ -6,6 +6,11 @@
 -- Each entry carries a checksum so hand-edited totals are spotted. It is a deterrent,
 -- not security: leaderboards also need the character verified through Battle.net.
 
+-- Shared namespace for FraglinkPlayedMenu.lua (the game passes the same table to every
+-- file of the addon; plain-Lua test harnesses pass nothing, so fall back to a table).
+local _, ns = ...
+ns = ns or {}
+
 local SIG_VERSION = 3 -- bump with KEY on every release that changes it
 local KEY = "G6vP9cN2rT8mK4wQ1xH5bD7sL3fA0eYz"
 local REFRESH = 600
@@ -195,12 +200,89 @@ local function announce(who)
   DEFAULT_CHAT_FRAME:AddMessage("|cffd4a017Fraglink|r: /played recorded for " .. who .. ".")
 end
 
+-- Hooks for FraglinkPlayedMenu.lua. Nothing here changes what is saved or signed.
+local listeners = {}
+
+local function notify()
+  for _, fn in ipairs(listeners) do pcall(fn) end
+end
+
+ns.RegisterListener = function(fn)
+  if type(fn) == "function" then listeners[#listeners + 1] = fn end
+end
+
+ns.RequestRefresh = function() ask() end
+
+-- Recorded characters, highest /played first.
+ns.GetCharacters = function()
+  local list = {}
+  for key, e in pairs(FraglinkPlayedDB.chars or {}) do
+    if type(e) == "table" then
+      local forever = e.flavour == "forever" or e.flavour == "forever_beta" or e.flavour == "forever_unconfirmed"
+      local name = tostring(e.name or "?")
+      local realm = tostring(e.realm or "")
+      list[#list + 1] = {
+        key = key, name = name, realm = realm, class = e.class, forever = forever,
+        display = (forever or realm == "") and name or (name .. "-" .. realm),
+        level = tonumber(e.level) or 0, seconds = tonumber(e.played) or 0,
+      }
+    end
+  end
+  table.sort(list, function(a, b)
+    if a.seconds ~= b.seconds then return a.seconds > b.seconds end
+    return a.display < b.display
+  end)
+  return list
+end
+
+ns.GetTotalSeconds = function()
+  local total, count = 0, 0
+  for _, e in pairs(FraglinkPlayedDB.chars or {}) do
+    if type(e) == "table" then
+      total = total + (tonumber(e.played) or 0)
+      count = count + 1
+    end
+  end
+  return total, count
+end
+
+ns.FormatHours = function(seconds)
+  seconds = tonumber(seconds) or 0
+  if seconds < 3600 then return string.format("%d min", math.floor(seconds / 60)) end
+  local text = string.format("%.1f", seconds / 3600)
+  local whole, frac = text:match("^(%d+)(%.%d+)$")
+  whole = whole:reverse():gsub("(%d%d%d)", "%1,"):reverse():gsub("^,", "")
+  return whole .. frac .. " h"
+end
+
+ns.RemoveCharacter = function(key)
+  if FraglinkPlayedDB.chars and FraglinkPlayedDB.chars[key] ~= nil then
+    FraglinkPlayedDB.chars[key] = nil
+    notify()
+    return true
+  end
+  return false
+end
+
+ns.ClearAllCharacters = function()
+  FraglinkPlayedDB.chars = {}
+  notify()
+end
+
+ns.IsQuiet = function() return FraglinkPlayedDB.quiet and true or false end
+
+ns.SetQuiet = function(quiet)
+  FraglinkPlayedDB.quiet = quiet and true or false
+  notify()
+end
+
 -- /fragq toggles the login line.
 SLASH_FRAGQ1 = "/fragq"
 SlashCmdList.FRAGQ = function()
   FraglinkPlayedDB.quiet = not FraglinkPlayedDB.quiet
   local state = FraglinkPlayedDB.quiet and "hidden. Type /fragq to show it again." or "shown."
   DEFAULT_CHAT_FRAME:AddMessage("|cffd4a017Fraglink|r: login message " .. state)
+  notify()
 end
 
 local f = CreateFrame("Frame")
@@ -211,6 +293,7 @@ f:SetScript("OnEvent", function(_, event, a1, a2)
   if event == "TIME_PLAYED_MSG" then
     local ok, who = save(a1)
     if ok then announce(who) end
+    notify()
     if pending then
       pending = false
       -- re-enable chat after this event has gone past every frame

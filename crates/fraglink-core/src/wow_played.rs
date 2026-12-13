@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// Addon folder name (also the SavedVariables file stem).
 pub const ADDON: &str = "FraglinkPlayed";
 /// Current addon release (CurseForge project 1766775). The app no longer installs it.
-pub const ADDON_VERSION: &str = "1.1.1";
+pub const ADDON_VERSION: &str = "1.1.3";
 
 /// Checksum keys by signature version. Every addon release that bumps
 /// `SIG_VERSION` adds its key here; the server accepts only listed versions, so an
@@ -451,8 +451,8 @@ mod tests {
         assert!(lua.contains(&format!("local KEY = \"{k}\"")), "addon KEY");
         assert!(ADDON_TOC.contains(&format!("## Version: {ADDON_VERSION}")));
         assert!(ADDON_TOC.contains("## X-Curse-Project-ID: 1766775"));
-        // warcraft.wiki.gg TOC format: Standard 120105, Standard test 120107, Forever 16001.
-        assert!(ADDON_TOC.contains("## Interface: 120105, 120107, 16001"));
+        // Live versions only, never PTR or beta: Retail 12.1.7 (120107, live since 1.1.3) and Forever 1.60.1 (16001).
+        assert!(ADDON_TOC.contains("## Interface: 120107, 16001"));
     }
 
     /// The fixture is what the real addon wrote under Lua 5.1 (see
