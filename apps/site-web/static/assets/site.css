@@ -762,6 +762,7 @@ table.newsadm td.t b{display:block}table.newsadm td.t small{color:var(--dim)}tab
 
 /* /connect/wow */
 .wu-page h2{margin:12px 0 6px;font-size:18px;font-weight:650}
+.wu-addon{margin:10px 0 12px}.wu-addon .wu-fl{margin:6px 0 0;font-size:12px}.wu-addon .wu-fl[hidden]{display:none}
 .wu-paths{margin:10px 0 12px}
 .wu-paths p{margin:0 0 8px}
 .wu-paths span{display:block;color:var(--dim);font-size:11px;font-weight:650;letter-spacing:.4px;text-transform:uppercase}

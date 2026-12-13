@@ -308,6 +308,8 @@
   const WOW_UPLOAD_URL = 'https://playfraglink.com/connect/wow';
   $('#wow-up').addEventListener('click', () => { FLB.openUrl ? FLB.openUrl(WOW_UPLOAD_URL) : window.open(WOW_UPLOAD_URL); });
   $('#wow-get').addEventListener('click', () => { FLB.openUrl ? FLB.openUrl(WOW_ADDON_URL) : window.open(WOW_ADDON_URL); });
+  const FOREVER_LINK_URL = 'https://www.curseforge.com/wow/addons/forever-link';
+  $('#wow-foreverlink').addEventListener('click', e => { e.preventDefault(); FLB.openUrl ? FLB.openUrl(FOREVER_LINK_URL) : window.open(FOREVER_LINK_URL); });
   $('#conn-list').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b || b.dataset.web) return; const m = $('#conn-msg');
     const p = b.dataset.link || b.dataset.unlink, name = (CONN.find(x => x[0] === p) || [])[1];
