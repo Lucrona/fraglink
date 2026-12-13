@@ -1096,17 +1096,32 @@ pub(crate) fn start_first_folder_scan(app: &AppHandle) {
         .ok();
 }
 
-/// Options > Games "Scan for games".
+/// Re-read the Steam / Epic / GOG install lists (and the exe cache), done
+/// without the engine lock while reading the disk.
+fn refresh_installs(app: &AppHandle) {
+    let state = app.state::<AppState>();
+    fraglink_core::installs::clear_exe_cache();
+    let sigs = state.engine.lock_ok().detector.sigs.clone();
+    let scan = fraglink_core::engine::InstallScan::load(&sigs);
+    state.engine.lock_ok().apply_installs(now(), scan);
+}
+
+/// Options > Games "Scan for games": re-read the Steam / Epic / GOG install
+/// lists first (so a game installed since the last refresh, or in a new
+/// library, shows up without launching it), then walk the game folders.
 #[tauri::command]
 pub async fn scan_games(app: AppHandle) -> CmdResult<Vec<catalog::Entry>> {
     if app.state::<AppState>().sim {
         return Ok(catalog_now(&app.state::<AppState>()));
     }
     let a = app.clone();
-    tauri::async_runtime::spawn_blocking(move || run_folder_scan(&a))
-        .await
-        .map_err(err)?
-        .ok_or("A scan is already running.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        refresh_installs(&a);
+        run_folder_scan(&a)
+    })
+    .await
+    .map_err(err)?
+    .ok_or("A scan is already running.")?;
     Ok(catalog_now(&app.state::<AppState>()))
 }
 
