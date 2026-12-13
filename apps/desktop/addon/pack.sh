@@ -3,7 +3,7 @@
 set -eu
 cd "$(dirname "$0")"
 ver=$(sed -n 's/^## Version: //p' FraglinkPlayed/FraglinkPlayed.toc)
-test "$ver" = "1.1.3"
+test "$ver" = "1.1.4"
 if ls FraglinkPlayed/*_*.toc >/dev/null 2>&1; then
   echo "flavour toc files must not ship" >&2
   exit 1
@@ -36,7 +36,7 @@ listed = [l.strip() for l in toc.splitlines() if l.strip() and not l.startswith(
 missing_listed = [f for f in listed if "FraglinkPlayed/" + f not in names]
 if missing_listed:
     raise SystemExit(f"toc lists files missing from zip: {missing_listed}")
-for needle in ("## Version: 1.1.3", "## Interface: 120107, 16001"):
+for needle in ("## Version: 1.1.4", "## Interface: 120107, 16001"):
     if needle not in toc:
         raise SystemExit("toc missing " + needle)
 print("zip ok", sys.argv[1])

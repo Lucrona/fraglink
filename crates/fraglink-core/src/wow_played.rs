@@ -15,7 +15,7 @@ use std::collections::BTreeMap;
 /// Addon folder name (also the SavedVariables file stem).
 pub const ADDON: &str = "FraglinkPlayed";
 /// Current addon release (CurseForge project 1766775). The app no longer installs it.
-pub const ADDON_VERSION: &str = "1.1.3";
+pub const ADDON_VERSION: &str = "1.1.4";
 
 /// Checksum keys by signature version. Every addon release that bumps
 /// `SIG_VERSION` adds its key here; the server accepts only listed versions, so an

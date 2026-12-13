@@ -8,7 +8,7 @@
 local _, ns = ...
 ns = ns or {}
 
-local VERSION = "1.1.3"
+local VERSION = "1.1.4"
 local UPLOAD_URL = "https://playfraglink.com/connect/wow"
 local TAGLINE = "Track hours across 10,000+ games, WoW characters & leaderboards at playfraglink.com."
 local STEP1 = "1. Log into each character once, then /reload or log out."
@@ -114,12 +114,12 @@ local function build(parent, titleInBar)
     ver:SetText("v" .. VERSION)
     local hint = text(parent, "GameFontDisableSmall", "RIGHT")
     hint:SetPoint("TOPRIGHT", -16, -20)
-    hint:SetText("/fragl  /fraglink  /fp")
+    hint:SetText("/fraglink")
     top = -52
   else
     local hint = text(parent, "GameFontDisableSmall", "LEFT")
     hint:SetPoint("TOPLEFT", 16, -10)
-    hint:SetText("v" .. VERSION .. "   |   Open with /fragl, /fraglink or /fp")
+    hint:SetText("v" .. VERSION .. "   |   Open with /fraglink")
     top = -36
   end
 
@@ -346,7 +346,5 @@ end
 
 ns.GetWindow = function() return window end
 
-SLASH_FRAGLINKPLAYED1 = "/fragl"
-SLASH_FRAGLINKPLAYED2 = "/fraglink"
-SLASH_FRAGLINKPLAYED3 = "/fp"
+SLASH_FRAGLINKPLAYED1 = "/fraglink"
 SlashCmdList.FRAGLINKPLAYED = function() ns.ToggleWindow() end

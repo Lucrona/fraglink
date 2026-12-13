@@ -1,3 +1,8 @@
+## 1.1.4
+
+- Slash command is now /fraglink only.
+- The login chat message toggle is in the menu (Show login chat message).
+
 ## 1.1.3
 
 - New menu: Settings > AddOns > Fraglink /played, and a small window with /fragl (also /fraglink or /fp).
