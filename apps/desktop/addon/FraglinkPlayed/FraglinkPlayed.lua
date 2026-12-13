@@ -192,7 +192,7 @@ local function save(total)
   return true, forever and name or (name .. "-" .. realm)
 end
 
--- No in-game UI: one system-style chat line per login, unless /fragq turned it off.
+-- No in-game UI: one system-style chat line per login, unless the menu turned it off.
 local announced = true
 local function announce(who)
   if announced or FraglinkPlayedDB.quiet then return end
@@ -276,14 +276,6 @@ ns.SetQuiet = function(quiet)
   notify()
 end
 
--- /fragq toggles the login line.
-SLASH_FRAGQ1 = "/fragq"
-SlashCmdList.FRAGQ = function()
-  FraglinkPlayedDB.quiet = not FraglinkPlayedDB.quiet
-  local state = FraglinkPlayedDB.quiet and "hidden. Type /fragq to show it again." or "shown."
-  DEFAULT_CHAT_FRAME:AddMessage("|cffd4a017Fraglink|r: login message " .. state)
-  notify()
-end
 
 local f = CreateFrame("Frame")
 f:RegisterEvent("PLAYER_ENTERING_WORLD")

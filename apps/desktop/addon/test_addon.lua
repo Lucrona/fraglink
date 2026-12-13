@@ -48,14 +48,12 @@ handlers(nil, "TIME_PLAYED_MSG", 1234600, 1000)
 handlers(nil, "PLAYER_ENTERING_WORLD", false, true)
 handlers(nil, "TIME_PLAYED_MSG", 1234700, 1000)
 assert(#lines == 1, "one line per login")
--- /fragq hides it on the next login, and toggles back
-SlashCmdList.FRAGQ("")
-assert(FraglinkPlayedDB.quiet == true)
+-- the menu's "Show login chat message" checkbox hides it on the next login, and shows it again
+FraglinkPlayedDB.quiet = true
 handlers(nil, "PLAYER_ENTERING_WORLD", true, false)
 handlers(nil, "TIME_PLAYED_MSG", 1234800, 1000)
-assert(#lines == 2, "quiet: only the toggle reply")
-SlashCmdList.FRAGQ("")
-assert(FraglinkPlayedDB.quiet == false)
+assert(#lines == 1, "quiet: no login line")
+FraglinkPlayedDB.quiet = false
 timers = {}
 -- A stale lower answer must not replace the highest saved answer.
 handlers(nil, "TIME_PLAYED_MSG", 1234567, 1000)
