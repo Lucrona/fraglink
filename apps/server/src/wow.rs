@@ -1059,14 +1059,14 @@ async fn upload_file(
     if r.text.len() > MAX_FILE_BYTES {
         return Err(AppError::bad_request(
             "too_big",
-            &format!("That file is over 1 MB. Pick {files} from SavedVariables."),
+            format!("That file is over 1 MB. Pick {files} from SavedVariables."),
         ));
     }
     let chars = fraglink_core::wow_played::entries_from_saved(&r.text);
     if chars.is_empty() {
         return Err(AppError::bad_request(
             "no_characters",
-            &format!("No Fraglink /played entries in that file. Pick {files}, and log out of WoW (or /reload) first so the game saves it."),
+            format!("No Fraglink /played entries in that file. Pick {files}, and log out of WoW (or /reload) first so the game saves it."),
         ));
     }
     let mut v = ingest(&st, a.user.id, &r.game_id, &chars).await?;
