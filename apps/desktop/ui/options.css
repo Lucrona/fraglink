@@ -143,6 +143,8 @@ body.dark .conn-tx small { color: #8d939c; }
 /* WoW row: the three buttons sit on their own line under the text and wrap if narrow. */
 .conn.conn-wrap { flex-wrap: wrap; }
 .conn-btns { flex-basis: 100%; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+/* Forever Link note under the WoW addon row: small, secondary, same left edge as the row text. */
+.hint.wow-fl { margin: 2px 0 4px; font-size: 11px; }
 .conn .soon { font-size: 9px; color: #c08a1a; text-transform: uppercase; letter-spacing: .5px; width: 72px; }
 body.dark .conn .soon { color: #e0b44a; }
 .hint-link { color: #2a6fdb; cursor: pointer; text-decoration: underline; }

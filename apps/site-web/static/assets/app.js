@@ -563,6 +563,7 @@ pages.wowupload = async () => {
     <h2 data-title>Upload Retail /played</h2>
     <p class="sub">Log in to each character with the addon on, then /reload or log out so WoW saves the file.</p>
     <div class="alert info" data-bnwarn hidden>Heads up: Retail uploads only count once Battle.net is linked and the character's verified. <a href="/connect/battlenet" data-bnlink>Link Battle.net</a></div>
+    <div class="wu-addon"><a class="btn" href="https://www.curseforge.com/wow/addons/fraglink-played" target="_blank" rel="noopener">Get the addon</a><p class="sub wu-fl" data-flnote>Using Forever Link? <a href="https://www.curseforge.com/wow/addons/forever-link" target="_blank" rel="noopener">That works too</a></p></div>
     <div class="wu-paths" data-paths></div>
     <form class="wu-form" data-form>
       <input type="hidden" name="game" value="wow">
@@ -594,6 +595,8 @@ pages.wowupload = async () => {
     // Retail players may use the Fraglink /played addon or Forever Link; Forever only has FraglinkPlayed.lua.
     form.f.setAttribute("aria-label", game === "wow" ? "FraglinkPlayed.lua or ForeverLink.lua" : "FraglinkPlayed.lua");
     $$("[data-ver]", el).forEach(b => { const on = b.dataset.ver === game; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
+    // Forever Link is a Retail addon, so its line only shows on the Retail tab.
+    $("[data-flnote]", el).hidden = game !== "wow";
     bnWarn();
   };
   setGame(game);
