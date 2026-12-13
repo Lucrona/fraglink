@@ -1049,17 +1049,24 @@ async fn upload_file(
     Json(r): Json<FileReq>,
 ) -> ApiResult<Json<Value>> {
     api::check_origin(&a, &headers, &st)?;
+    // Retail players may upload ForeverLink.lua (the Forever Link addon writes the
+    // same FraglinkPlayedDB); Forever only has FraglinkPlayed.lua.
+    let files = if r.game_id == "wow" {
+        "FraglinkPlayed.lua or ForeverLink.lua"
+    } else {
+        "FraglinkPlayed.lua"
+    };
     if r.text.len() > MAX_FILE_BYTES {
         return Err(AppError::bad_request(
             "too_big",
-            "That file is over 1 MB. Pick FraglinkPlayed.lua from SavedVariables.",
+            format!("That file is over 1 MB. Pick {files} from SavedVariables."),
         ));
     }
     let chars = fraglink_core::wow_played::entries_from_saved(&r.text);
     if chars.is_empty() {
         return Err(AppError::bad_request(
             "no_characters",
-            "No Fraglink /played entries in that file. Pick FraglinkPlayed.lua, and log out of WoW (or /reload) first so the game saves it.",
+            format!("No Fraglink /played entries in that file. Pick {files}, and log out of WoW (or /reload) first so the game saves it."),
         ));
     }
     let mut v = ingest(&st, a.user.id, &r.game_id, &chars).await?;

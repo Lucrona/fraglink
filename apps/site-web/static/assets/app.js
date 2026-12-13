@@ -566,7 +566,7 @@ pages.wowupload = async () => {
     <div class="wu-paths" data-paths></div>
     <form class="wu-form" data-form>
       <input type="hidden" name="game" value="wow">
-      <div class="wu-row"><input type="file" name="f" accept=".lua" required aria-label="FraglinkPlayed.lua"> <button class="btn" type="submit">Upload Retail /played</button></div>
+      <div class="wu-row"><input type="file" name="f" accept=".lua" required aria-label="FraglinkPlayed.lua or ForeverLink.lua"> <button class="btn" type="submit">Upload Retail /played</button></div>
     </form>
     <p class="sub">Got more than one WoW account? Upload each one's file.</p>
   </div>
@@ -590,7 +590,9 @@ pages.wowupload = async () => {
     $("button[type=submit]", form).textContent = `Upload ${label} /played`;
     const order = game === "wow_forever" ? ["wow_forever", "wow"] : ["wow", "wow_forever"];
     const names = { wow: "Retail", wow_forever: "Forever" };
-    $("[data-paths]", el).innerHTML = order.map(id => `<p class="${id === game ? "on" : ""}"><span>${names[id]}</span><code>${esc(PATHS[id])}</code></p>`).join("");
+    $("[data-paths]", el).innerHTML = order.map(id => `<p class="${id === game ? "on" : ""}"><span>${names[id]}</span><code>${esc(PATHS[id])}</code>${id === "wow" ? `<code>or ${esc(PATHS.wow.replace("FraglinkPlayed.lua", "ForeverLink.lua"))}</code>` : ""}</p>`).join("");
+    // Retail players may use the Fraglink /played addon or Forever Link; Forever only has FraglinkPlayed.lua.
+    form.f.setAttribute("aria-label", game === "wow" ? "FraglinkPlayed.lua or ForeverLink.lua" : "FraglinkPlayed.lua");
     $$("[data-ver]", el).forEach(b => { const on = b.dataset.ver === game; b.classList.toggle("on", on); b.setAttribute("aria-selected", on ? "true" : "false"); });
     bnWarn();
   };
@@ -629,10 +631,10 @@ pages.wowupload = async () => {
     steps.hidden = false; res.innerHTML = ""; STEPS.forEach(([k]) => step(k, "", ""));
     const fail = (k, x) => { step(k, "bad", x.message || String(x)); btn.disabled = false; };
     step("read", "run");
-    if (f.size > 1024 * 1024) return fail("read", new Error("That file is over 1 MB. Pick FraglinkPlayed.lua from SavedVariables."));
+    if (f.size > 1024 * 1024) return fail("read", new Error(form.game.value === "wow" ? "That file is over 1 MB. Pick FraglinkPlayed.lua or ForeverLink.lua from SavedVariables." : "That file is over 1 MB. Pick FraglinkPlayed.lua from SavedVariables."));
     let text;
     try { text = await f.text(); } catch (x) { return fail("read", new Error("Couldn't read that file.")); }
-    if (!/FraglinkPlayedDB/.test(text)) return fail("read", new Error("That isn't a FraglinkPlayed.lua file."));
+    if (!/FraglinkPlayedDB/.test(text)) return fail("read", new Error(form.game.value === "wow" ? "That isn't a FraglinkPlayed.lua or ForeverLink.lua file." : "That isn't a FraglinkPlayed.lua file."));
     step("read", "ok", `${f.name} · ${nf.format(Math.ceil(f.size / 1024))} KB`);
     step("send", "run");
     let u;
