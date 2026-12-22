@@ -51,9 +51,21 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /usually_on/);
   assert.match(app, /voice_chat/);
   assert.match(app, /gaming_region/);
-  assert.match(app, /settings#gaming-preferences/);
+  assert.match(app, /id="gaming-preferences"/);
   assert.match(app, /Add your gaming preferences in Settings/);
   assert.match(app, /class="details-grid"/);
+  assert.match(app, /class="gpref-grid"/);
+  assert.match(app, /data-gchips/);
+  assert.match(app, /\(Not set\)/);
+  assert.match(app, /\(Use country\)/);
+  assert.match(app, /If set to Use country, your profile Region falls back to your country\./);
+  assert.match(app, /"MMO", "FPS", "Hero shooter"/);
+  assert.match(app, /"Weeknights", "Weekends", "Evenings & weekends"/);
+  assert.match(app, /"Discord", "In-game voice", "TeamSpeak"/);
+  assert.match(app, /"OCE \(GMT\+10\/\+11\)", "NA West \(GMT-8\)", "NA Central \(GMT-6\)"/);
+  assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)"/);
+  assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
+  assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
   assert.match(app, /<h3>About me<\/h3>/);
   assert.match(app, /Media &amp; signatures »/);
   assert.match(app, /More profiles »/);
@@ -65,11 +77,52 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(css, /\.nu \.card \.btn\{flex-shrink:0\}/);
   assert.doesNotMatch(app, /for the first time/);
   assert.doesNotMatch(app, /See more/);
+  assert.doesNotMatch(app, /gpref-edit/);
+  assert.doesNotMatch(app, /settings#gaming-preferences/);
+  assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);
+  assert.match(css, /\.gpref-grid\{display:grid;grid-template-columns:1fr 1fr/);
+  assert.match(css, /\.gchips\{display:flex;flex-wrap:wrap/);
   assert.match(css, /\.gtb \.btn\.sm\.on/);
   assert.match(css, /\.land-two\{display:grid;grid-template-columns:1fr 1fr/);
   assert.match(css, /\.rig dt\{color:#8395a8\}/);
   assert.match(css, /\.ms-tile\{[^}]*border:1px solid #c9a227/);
   assert.match(css, /\.home42 \.feat\.land h1\{font-size:21px/);
+  assert.match(app, /h\.most_played\.slice\(0, 4\)/);
+  assert.match(app, /class="tile2"/);
+  assert.match(app, /strip4/);
+  assert.match(app, /fp-play/);
+  assert.match(app, /<small>@\$\{esc\(f\.handle\)\}<\/small>/);
+  assert.match(app, /avatar\(r\.avatar, 22\)/);
+  assert.match(app, /td class="gm"/);
+  assert.doesNotMatch(app, /class="trend6"/);
+  assert.doesNotMatch(css, /\.trend6\{/);
+  assert.match(css, /\.featp \.fp-kpis>div\{display:flex;align-items:baseline/);
+  assert.match(css, /\.topl2 td\.who a\{display:flex;align-items:center/);
+});
+
+test('gaming preference helpers keep custom saved values', () => {
+  const grab = (name) => {
+    const start = app.indexOf(`const ${name} = `) >= 0 ? app.indexOf(`const ${name} = `) : app.indexOf(`function ${name}(`);
+    assert.ok(start >= 0, name + ' is defined');
+    if (app.startsWith('function ' + name, start) || app.slice(start).startsWith('function ' + name)) {
+      let i = app.indexOf('{', start), depth = 0;
+      for (; i < app.length; i++) { if (app[i] === '{') depth++; else if (app[i] === '}') { depth--; if (!depth) return app.slice(start, i + 1); } }
+    }
+    return app.slice(start, app.indexOf('\n', start));
+  };
+  const src = ['GENRES', 'GENRE_MAX', 'parseGenres', 'canonGenre', 'genreState', 'genreValue', 'prefSelect'].map(grab).join('\n');
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const helpers = eval(`(() => { ${src}; return { genreState, genreValue, prefSelect, GENRES }; })()`);
+  const custom = helpers.genreState('MMO, Puzzle, sim');
+  assert.deepEqual(custom.picked, ['MMO', 'Puzzle', 'Sim']);
+  assert.deepEqual(custom.extras, ['Puzzle']);
+  assert.equal(helpers.genreValue(custom.picked), 'MMO, Puzzle, Sim');
+  const html = helpers.prefSelect('usually_on', 'Evenings', '(Not set)', ['Weeknights', 'Weekends']);
+  assert.match(html, /<option value="Evenings" selected>Evenings<\/option>/);
+  assert.match(html, /\(Not set\)/);
+  const empty = helpers.prefSelect('gaming_region', '', '(Use country)', ['OCE', 'NA']);
+  assert.match(empty, /<option value="" selected>\(Use country\)<\/option>/);
+  assert.doesNotMatch(empty, /selected>OCE/);
 });
 
 test('news summaries drop a raw URL and the preposition immediately before it', () => {
