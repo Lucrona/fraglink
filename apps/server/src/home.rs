@@ -15,6 +15,7 @@ use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant, SystemTime};
@@ -224,12 +225,24 @@ pub async fn week_json(
     });
     let first = w.dates[0];
     let last = w.dates[week::DAYS - 1];
+    let prev_w = week::prev_window(&w);
+    let prev = week::load(st, prev_w, &[me], Some(me))
+        .await?
+        .user(me)
+        .shown(|_| true);
+    let wow_pct = if prev.seconds > 0 {
+        Some(((secs - prev.seconds) as f64 / prev.seconds as f64 * 100.0).round() as i64)
+    } else {
+        None
+    };
     Ok(json!({
         "tz": tz.name(),
         "start": chrono::DateTime::from_timestamp(w.bounds[0], 0),
         "end": chrono::DateTime::from_timestamp(w.bounds[week::DAYS], 0),
         "label": format!("{} – {}", first.format("%a %-d %b"), last.format("%a %-d %b")),
         "seconds": secs, "tenths": total_t, "minutes": total_m,
+        "prev_seconds": prev.seconds, "prev_tenths": prev.tenths, "prev_minutes": prev.minutes,
+        "wow_pct": wow_pct,
         "days": days,
         "games": games_json,
         "top_game": top,
@@ -394,6 +407,10 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         })
         .collect();
 
+    // ---- featured profile: the top public player this week, else the public profile
+    // with the most lifetime hours. Only people who already appear on the home page.
+    let featured = featured_profile(st, top_players.first()).await?;
+
     // ---- news (Admin > News posts; pinned first)
     let news = crate::news::latest(st, 4).await?;
 
@@ -452,8 +469,116 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         "most_played": most,
         "now_playing": now_playing,
         "top_players": top_players,
+        "featured": featured,
         "news": news,
         "me": mine,
+    }))
+}
+
+async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value> {
+    let handle = if let Some(h) = top.and_then(|t| t["handle"].as_str()) {
+        h.to_string()
+    } else {
+        let row: Option<(String,)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "SELECT u.handle FROM users u
+             JOIN user_game_stats g ON g.user_id = u.id
+             WHERE {LIVE_USER} AND u.public_profile AND {} AND {}
+             GROUP BY u.id, u.handle
+             HAVING coalesce(sum(g.display_min), 0) > 0
+             ORDER BY sum(g.display_min) DESC, u.handle LIMIT 1",
+            crate::account::sql_shows("games"),
+            crate::account::sql_shows("leaderboards")
+        )))
+        .fetch_optional(&st.db)
+        .await?;
+        match row {
+            Some((h,)) => h,
+            None => return Ok(Value::Null),
+        }
+    };
+    let user: Option<(
+        Uuid,
+        String,
+        String,
+        DateTime<Utc>,
+        Option<String>,
+        Option<String>,
+        Value,
+    )> = sqlx::query_as(
+        "SELECT id, handle, display_name, created_at, location, country, privacy FROM users
+             WHERE lower(handle) = lower($1) AND deleted_at IS NULL AND banned_at IS NULL",
+    )
+    .bind(&handle)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((id, handle, display_name, created, location, country, privacy)) = user else {
+        return Ok(Value::Null);
+    };
+    let show_loc = crate::account::shows(&privacy, "location");
+    let show_game = crate::account::shows(&privacy, "now_playing");
+    let hidden = crate::account::hidden_games(st, id).await?;
+    let games: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT game_id, display_min FROM user_game_stats
+         WHERE user_id = $1 AND display_min > 0 AND NOT (game_id = ANY($2))
+         ORDER BY display_min DESC, game_id",
+    )
+    .bind(id)
+    .bind(&hidden)
+    .fetch_all(&st.db)
+    .await?;
+    let total_min: i64 = games.iter().map(|g| g.1).sum();
+    let ids: Vec<String> = games.iter().take(4).map(|g| g.0.clone()).collect();
+    let named = names::public_names(st, &ids).await?;
+    let top_games: Vec<Value> = games
+        .iter()
+        .take(4)
+        .filter(|(gid, _)| named.contains_key(gid))
+        .map(|(gid, min)| json!({ "game_id": gid, "name": named[gid], "minutes": min }))
+        .collect();
+    let tz = crate::week::zone(st, Some(id), None).await;
+    let wk = crate::week::for_user(st, id, &tz, false)
+        .await?
+        .shown(|g| !hidden.iter().any(|h| h == g));
+    let mut pres = presence::visible_presence_many(st, &[id]).await?;
+    let mut pv = pres
+        .remove(&id)
+        .unwrap_or_else(presence::PresenceView::offline);
+    if !show_game
+        || pv
+            .game_id
+            .as_ref()
+            .is_some_and(|g| hidden.iter().any(|h| h == g) || g == names::UNLISTED_ID)
+    {
+        pv.game_id = None;
+        pv.game_name = None;
+        pv.game_detail = None;
+        pv.session_started_at = None;
+    } else if let Some(gid) = pv.game_id.clone() {
+        let named_live = names::public_names(st, std::slice::from_ref(&gid)).await?;
+        if let Some(n) = named_live.get(&gid) {
+            pv.game_name = Some(n.clone());
+        } else {
+            pv.game_id = None;
+            pv.game_name = None;
+            pv.game_detail = None;
+        }
+    }
+    let av = avatars::many(st, &[id]).await?;
+    Ok(json!({
+        "handle": handle,
+        "display_name": display_name,
+        "avatar": av.get(&id),
+        "member_since": created,
+        "location": if show_loc { location } else { None },
+        "country": if show_loc { country } else { None },
+        "presence": pv,
+        "total_min": total_min,
+        "minutes_7d": wk.minutes,
+        "tenths_7d": wk.tenths,
+        "games": games.len(),
+        "top_games": top_games,
+        "top_game": top.and_then(|t| t["top_game"].as_str()).map(|s| s.to_string())
+            .or_else(|| top_games.first().and_then(|g| g["name"].as_str()).map(|s| s.to_string())),
     }))
 }
 

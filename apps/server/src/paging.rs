@@ -14,6 +14,8 @@ pub struct PageQuery {
     /// biggest/newest first).
     pub dir: Option<String>,
     pub show: Option<String>,
+    /// `week` keeps only games with tracked hours in the current 7-day window.
+    pub filter: Option<String>,
     pub offset: Option<usize>,
     pub limit: Option<usize>,
 }

@@ -199,7 +199,7 @@ pub fn profile_head(base: &str, seo: &ProfileSeo) -> String {
             )
         }
         _ => "<title>Profile · Fraglink</title>\n<meta name=\"robots\" content=\"noindex\">\n\
-              <meta name=\"description\" content=\"Fraglink: a lightweight gaming tracker for Windows.\">"
+              <meta name=\"description\" content=\"Time well played. Fraglink is a lightweight gaming tracker for Windows.\">"
             .to_string(),
     }
 }

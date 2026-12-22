@@ -15,7 +15,7 @@ layout = open(os.path.join(HERE, "layout.html")).read()
 SITEKEY = os.environ.get("FRAGLINK_TURNSTILE_SITEKEY", "0x4AAAAAAFUF0sKGuaUYzQ8H")
 # Search engines. Production is playfraglink.com; beta sends noindex headers and Disallow: / (Caddy).
 CANON = "https://playfraglink.com"
-DESC = "Fraglink: a small Windows tray app. You play, it tracks your hours, and your friends see what you're playing."
+DESC = "Time well played. Fraglink is a small Windows tray app that tracks your hours in every game, whatever launcher it's on."
 # pages search engines may index -> their one canonical address (also in the server's sitemap)
 INDEXABLE = {"home": "/", "download": "/download", "news": None, "privacy": "/privacy", "terms": "/terms", "faq": "/faq", "games": "/games", "changelog": "/changelog", "contact": "/contact", "status": "/status", "media": "/media"}
 OG_IMG = CANON + "/assets/og-card.png"

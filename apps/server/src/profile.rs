@@ -411,6 +411,12 @@ async fn profile(
         }
     }
     // One page of the games table (search/sort on the server). `show=games` returns only that.
+    let week_only = pq.filter.as_deref() == Some("week");
+    if week_only {
+        games.retain(|g| {
+            g["minutes_7d"].as_i64().unwrap_or(0) > 0 || g["tenths_7d"].as_i64().unwrap_or(0) > 0
+        });
+    }
     let games_all = games.len();
     let games_page = {
         let mut g = games.clone();
@@ -487,6 +493,11 @@ async fn profile(
     }
     let achievements = if can_see_games && show("achievements") {
         crate::achievements::for_user(&st, p.id, &hidden).await?
+    } else {
+        Value::Null
+    };
+    let milestones = if can_see_games {
+        crate::milestones::for_user(&st, p.id, &hidden).await?
     } else {
         Value::Null
     };
@@ -662,6 +673,7 @@ async fn profile(
         "presence": presence,
         "games": games_page.0,
         "games_total": games_all,
+        "games_filter": if week_only { "week" } else { "all" },
         "overall": { "total_min": total_min, "minutes_7d": min_7d, "tenths_7d": tenths_7d, "week_label": week_label },
         "recent": recent,
         "recent_days": RECENT_DAYS,
@@ -675,6 +687,7 @@ async fn profile(
         "country": if show("location") { country } else { None },
         "events": events,
         "achievements": achievements,
+        "milestones": milestones,
         "wow_refreshing": wow_characters.is_array() && crate::wow::stale_refresh_running(p.id),
         "wow_characters": wow_characters,
         "wow_default": wow_default,

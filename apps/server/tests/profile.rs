@@ -56,6 +56,20 @@ async fn profile_visibility(pool: PgPool) {
         "{v}"
     );
     assert_eq!(v["recent"].as_array().unwrap().len(), 2);
+    let miles = v["milestones"]["items"].as_array().expect("milestones");
+    assert!(
+        miles
+            .iter()
+            .any(|m| m["key"] == "joined" && m["title"] == "Beta Pioneer"),
+        "{v}"
+    );
+    assert!(
+        miles[0]["line"]
+            .as_str()
+            .unwrap()
+            .starts_with("Member since "),
+        "{v}"
+    );
 
     // public by default: a stranger sees the profile
     let v = api(&app, "GET", "/api/v1/users/bob/profile", Some(&c), None)
