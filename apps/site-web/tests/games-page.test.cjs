@@ -122,7 +122,8 @@ test('game names and icons link to /games/<slug> on profiles, friends, activity,
   assert.match(app, /iconLink\(g\.game_id, g\.name\)/);
   assert.match(app, /gameLink\(g\.game_id, g\.name\)/);
   assert.match(app, /iconLink\(p\.game_id, p\.game_name\)/);
-  assert.match(app, /class="tile2" href="\$\{gameHref/);
+  assert.match(app, /class="tile2" href="\$\{href\}"/);
+  assert.match(app, /class="tt" href="\$\{href\}"/);
 });
 
 test('admin can edit game page info and a news feed URL', () => {

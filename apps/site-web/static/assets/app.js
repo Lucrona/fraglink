@@ -1134,6 +1134,14 @@ pages.home = async () => {
   const s = h.stats, prof = n => `/u/${encodeURIComponent(n.handle)}`, nm = n => esc(n.display_name || n.handle);
   const panel = (title, body, more, cls) => `<section class="panel f2p${cls ? " " + cls : ""}"><h2>${htab(title, more || "")}</h2>${body}</section>`;
   const gname = (id, n) => isUnlisted(id) ? "a game" : gameLink(id, n);
+  const trendGrid = games => {
+    const mp = (games || []).slice(0, 6), max = (mp[0] && mp[0].minutes) || 1;
+    return mp.length ? `<div class="trend6">${mp.map((g, i) => {
+      const href = gameHref(g.game_id, g.name);
+      const inner = `<span class="th">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span></span><span class="tw"><b>${esc(g.name)}</b><small>${hrsShort(g.minutes)} h this week</small><span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / max * 100))}%"></i></span></span>`;
+      return href ? `<a class="tt" href="${href}">${inner}</a>` : `<div class="tt">${inner}</div>`;
+    }).join("")}</div>` : "";
+  };
   // ---- crumb + community counters (Admin > Site settings: C1 header counters, C2 right-column stats, C4 bar, off)
   const dg = (n, c) => `<span class="d${c ? " " + c : ""}">${nf.format(n).split("").map(ch => /\d/.test(ch) ? `<i>${ch}</i>` : `<i class="c">${esc(ch)}</i>`).join("")}</span>`;
   const cs = h.counts_style || "off";
@@ -1240,8 +1248,7 @@ pages.home = async () => {
     // empty grid hole beside the friends column.
     if (newUser) {
       const nFriends = (fl && (fl.all || (fl.friends && fl.friends.length))) || 0;
-      const trendMax = (h.most_played[0] && h.most_played[0].minutes) || 1;
-      const trendMini = h.most_played.length ? panel("Trending games this week", `<div class="tr">${h.most_played.slice(0, 4).map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / trendMax * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
+      const trendMini = h.most_played.length ? panel("Trending games this week", trendGrid(h.most_played), ` <a class="more" href="/games">All games »</a>`) : "";
       const frEmpty = panel(`Friends (${nFriends})`, `<div class="empty-fr">${nFriends ? "You're all set with friends." : `You haven't added any friends yet. Add a few mates to see when they're online and what they're playing.`}<div style="margin-top:8px"><a class="btn dl" href="/friends">Find friends</a> <a class="btn" href="/friends">Invite a friend</a></div><form class="find" style="margin-top:8px" action="/friends"><input class="search" type="search" name="q" placeholder="Search by name or handle" aria-label="Search by name or handle"></form></div>`);
       const yp = panel("Your profile", `<div class="nu-prof"><b>${esc(u.handle)}</b> · <a href="/settings">Edit »</a><div>${(h.me && h.me.total_min) ? hrsShort(h.me.total_min) : 0} hours tracked · ${nFriends} friend${nFriends === 1 ? "" : "s"}</div><div class="mut">Add a bio and avatar »</div></div>`);
       inner += `<div class="hub"><div>${trendMini}</div><div>${frEmpty}${yp}</div></div>`;
@@ -1262,25 +1269,25 @@ pages.home = async () => {
       a.addEventListener("click", go); a.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") go(e); }); });
   }
   // ---- trending, featured profile (signed out), news, poll + community
-  const mp = h.most_played.slice(0, 4), m0 = (mp[0] && mp[0].minutes) || 1;
-  const trend = mp.length ? panel("Trending games this week", `<div class="tr">${mp.map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / m0 * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
+  const trend = h.most_played.length ? panel("Trending games this week", trendGrid(h.most_played), ` <a class="more" href="/games">All games »</a>`) : "";
   const feat = (!u && h.featured && h.featured.handle) ? (() => {
     const f = h.featured, live = f.presence && f.presence.status !== "offline";
-    const play = live && f.presence.game_name ? ` · Playing ${esc(f.presence.game_name)}` : "";
+    const play = live && f.presence.game_name ? `<div class="fp-play">Playing ${esc(f.presence.game_name)}</div>` : "";
     const when = f.member_since ? `member since ${fullDate.format(new Date(f.member_since))}` : "";
     const loc = f.location || (f.country ? countryName(f.country) : "");
+    const meta = [`<span class="status"><span class="dot ${live ? esc(f.presence.status) : "offline"}"></span>${live ? "Online" : "Offline"}</span>`, when, loc && esc(loc)].filter(Boolean).join(" · ");
     const bg = (f.top_games && f.top_games[0] && f.top_games[0].game_id) || "";
+    const nick = f.display_name || f.handle;
     return panel("Featured profile", `<div class="featp"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}><div class="fp-l"><div class="fp-who">${avatar(f.avatar, 72)}<div>
-      <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></h3>
-      <div class="fp-h">@${esc(f.handle)}</div>
-      <div class="fp-st"><span class="status"><span class="dot ${live ? esc(f.presence.status) : ""}"></span>${live ? "Online" : "Offline"}</span>${play}</div>
-      <div class="fp-meta">${[when, loc && esc(loc)].filter(Boolean).join(" · ")}</div>
-      <div style="margin-top:10px"><a class="btn" href="/u/${encodeURIComponent(f.handle)}">View ${esc(f.display_name || f.handle)}'s profile »</a></div>
+      <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(nick)}</a> <small>@${esc(f.handle)}</small></h3>
+      <div class="fp-st">${meta}</div>
+      ${play}
+      <div class="fp-go"><a class="btn" href="/u/${encodeURIComponent(f.handle)}">View ${esc(nick)}'s profile »</a></div>
     </div></div></div><div class="fp-r"><div class="fp-card"><div class="fp-kpis"><div><span>Total hours</span><b>${nf.format(Math.round((f.total_min || 0) / 60))}</b></div><div><span>Past 7 days</span><b>${f.tenths_7d != null ? (f.tenths_7d / 10).toFixed(1) : hrsShort(f.minutes_7d)}</b></div><div><span>Games</span><b>${nf.format(f.games || 0)}</b></div></div>
       ${(f.top_games || []).map(g => `<div class="fp-g">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="n">${hrsShort(g.minutes)} h</span></div>`).join("")}</div>
       <div class="mut" style="margin-top:8px;font-size:11px">Profiles are public unless the player chooses otherwise.</div></div></div>`, ` <a class="more" href="/games">More profiles »</a>`);
   })() : "";
-  const tops = (!u && h.top_players && h.top_players.length) ? panel("Top players this week", `<table class="topl2"><tbody>${h.top_players.slice(0, 8).map((r, i) => `<tr><td class="rk">${i + 1}</td><td><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a>${r.top_game ? ` <span class="tg">${esc(r.top_game)}</span>` : ""}</td><td class="n">${h1(r.tenths)}</td></tr>`).join("")}</tbody></table><div class="per" style="padding:6px 10px;font-size:11px;color:var(--dim)">Hours this week. Only players who opted in to Top players show up here. Sign up to join »</div>`, ` <a class="more" href="/games">Leaderboards »</a>`) : "";
+  const tops = (!u && h.top_players && h.top_players.length) ? panel("Top players this week", `<table class="topl2"><tbody>${h.top_players.slice(0, 8).map((r, i) => `<tr><td class="rk">${i + 1}</td><td class="who"><a href="/u/${encodeURIComponent(r.handle)}">${avatar(r.avatar, 22)}<span>${esc(r.display_name || r.handle)}</span></a></td><td class="gm">${r.top_game ? esc(r.top_game) : ""}</td><td class="n">${h1(r.tenths)}</td></tr>`).join("")}</tbody></table><div class="per" style="padding:6px 10px;font-size:11px;color:var(--dim)">Hours this week. Only players who opted in to Top players show up here. Sign up to join »</div>`, ` <a class="more" href="/games">Leaderboards »</a>`) : "";
   const how = "";
   const news = h.news.length ? panel(u ? "News" : "Latest news", h.news.slice(0, 3).map(n => `<div class="ni${n.image ? " has-img" : ""}">${n.image ? `<a class="nimg" href="${esc(n.url)}" tabindex="-1"><img src="${esc(n.image)}" alt="" loading="lazy"></a>` : ""}<div><h4><a href="${esc(n.url)}">${esc(n.title)}</a></h4><div class="d">${fullDate.format(new Date(n.at))}</div>${n.summary ? `<p class="sum">${esc(cleanSummary(n.summary))}</p>` : ""}<a class="rm" href="${esc(n.url)}">Read more »</a></div></div>`).join(""), ` <a class="more" href="/news">More news »</a>`) : "";
   const pollP = panel("Quick poll", `<div class="poll2" id="poll42"><span class="dimt">Loading…</span></div>`);
@@ -2236,11 +2243,10 @@ pages.profile = async () => {
   const kv = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
   const loc = [p.location ? esc(p.location) : (p.country ? esc(countryName(p.country)) : ""), flag(p.country)].filter(Boolean).join(" ");
   const regionVal = p.gaming_region ? esc(p.gaming_region) : (p.country ? `${esc(countryName(p.country))} ${flag(p.country)}` : "");
-  const gpFilled = [p.favorite_genres, p.usually_on, p.voice_chat, p.gaming_region || p.country].some(Boolean);
-  const gpEdit = self ? ` <a class="gpref-edit" href="/settings#gaming-preferences">Edit</a>` : "";
-  const gpref = gpFilled
-    ? `<div class="gpref"><h3>Gaming preferences${gpEdit}</h3><div class="details-grid"><dl class="kv">${kv("Genres", p.favorite_genres ? esc(p.favorite_genres) : "")}${kv("Usually on", p.usually_on ? esc(p.usually_on) : "")}</dl><dl class="kv">${kv("Voice chat", p.voice_chat ? esc(p.voice_chat) : "")}${kv("Region", regionVal)}</dl></div></div>`
-    : self ? `<div class="gpref"><h3>Gaming preferences${gpEdit}</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
+  const gpItems = [["Genres", p.favorite_genres ? esc(p.favorite_genres) : ""], ["Usually on", p.usually_on ? esc(p.usually_on) : ""], ["Voice chat", p.voice_chat ? esc(p.voice_chat) : ""], ["Region", regionVal]].filter(([, v]) => v);
+  const gpref = gpItems.length
+    ? `<div class="gpref"><h3>Gaming preferences</h3><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`
+    : self ? `<div class="gpref"><h3>Gaming preferences</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
   const details = sec("Details", `<div class="body"><div class="details-grid">
       <dl class="kv">${kv("Name", `${esc(nick)}${nick !== p.handle ? ` <span class="mut">(${esc(p.handle)})</span>` : ""}`)}${kv("Location", loc)}${kv("Age", p.age != null ? String(p.age) : "")}${kv("Gender", p.gender ? esc(p.gender) : "")}${kv("Real name", p.real_name ? esc(p.real_name) : "")}</dl>
       <dl class="kv">${kv("Style", p.gaming_style ? esc(p.gaming_style) : "")}${main ? kv("Main game", gameLink(main.game_id, main.name)) : ""}${kv("Member since", p.member_since ? fullDate.format(new Date(p.member_since)) : "")}</dl>
@@ -2473,6 +2479,41 @@ pages.friends = async () => {
 /* ----- settings (tabs) ----- */
 const RIG_FIELDS = [["manufacturer", "Manufacturer", "e.g. Custom build, Alienware"], ["cpu", "Processor", "e.g. Ryzen 7 7800X3D"], ["gpu", "Video card", "e.g. RTX 4070"], ["memory", "Memory", "e.g. 32 GB DDR5"], ["storage", "Storage", "e.g. 2 TB NVMe"], ["motherboard", "Motherboard", ""], ["monitor", "Monitor", "e.g. 27\" 1440p 165 Hz"], ["headset", "Headset", ""], ["keyboard", "Keyboard", ""], ["mouse", "Mouse", ""], ["mousepad", "Mouse pad", ""], ["case", "Case", ""], ["os", "Operating system", "e.g. Windows 11"]];
 const STYLES = ["Casual", "Weekend warrior", "Competitive", "Completionist", "MMO addict", "Sniper only", "Support main", "Speedrunner", "Explorer", "Clueless"];
+const GENRES = ["MMO", "FPS", "Hero shooter", "RPG", "ARPG", "Strategy", "Sim", "Survival", "MOBA", "Co-op", "Racing", "Sports", "Sandbox", "Fighting", "Horror", "Indie"];
+const USUALLY_ON = ["Weeknights", "Weekends", "Evenings & weekends", "Mornings", "Afternoons", "Late nights", "Anytime"];
+const VOICE_CHAT = ["Discord", "In-game voice", "TeamSpeak", "Discord or in-game", "Text only / no mic"];
+const GP_REGIONS = ["OCE", "NA", "NA West", "NA East", "EU", "EU West", "EU East", "UK", "SEA", "East Asia", "SA", "MEA"];
+const GENRE_MAX = 4;
+const parseGenres = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
+const canonGenre = g => GENRES.find(x => x.toLowerCase() === String(g).toLowerCase()) || g;
+function genreState(saved) {
+  const picked = [];
+  parseGenres(saved).forEach(g => { const c = canonGenre(g); if (!picked.some(x => x.toLowerCase() === c.toLowerCase())) picked.push(c); });
+  return { picked, extras: picked.filter(g => !GENRES.some(x => x.toLowerCase() === g.toLowerCase())) };
+}
+function genreValue(picked) { return picked.join(", "); }
+function genreChipsHtml(saved) {
+  const { picked, extras } = genreState(saved);
+  const selected = new Set(picked.map(g => g.toLowerCase()));
+  const atMax = picked.length >= GENRE_MAX;
+  const chips = GENRES.concat(extras).map(g => {
+    const on = selected.has(g.toLowerCase());
+    return `<button type="button" class="chip${on ? " on" : ""}" data-genre="${esc(g)}" aria-pressed="${on ? "true" : "false"}"${!on && atMax ? " disabled" : ""}>${esc(g)}</button>`;
+  }).join("");
+  return `<div class="gchips" data-gchips role="group" aria-label="Genres">${chips}</div><input type="hidden" name="favorite_genres" value="${esc(genreValue(picked))}">`;
+}
+function prefSelect(name, cur, emptyLabel, options) {
+  const extra = cur && !options.includes(cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : "";
+  return `<select class="t" name="${name}"><option value=""${cur ? "" : " selected"}>${esc(emptyLabel)}</option>${extra}${options.map(o => `<option value="${esc(o)}"${o === cur ? " selected" : ""}>${esc(o)}</option>`).join("")}</select>`;
+}
+function syncGenreChips(box) {
+  if (!box) return;
+  const chips = $$("[data-genre]", box), on = chips.filter(c => c.classList.contains("on"));
+  const hidden = box.parentNode && box.parentNode.querySelector('input[name="favorite_genres"]');
+  if (hidden) hidden.value = genreValue(on.map(c => c.dataset.genre));
+  const atMax = on.length >= GENRE_MAX;
+  chips.forEach(c => { c.disabled = !c.classList.contains("on") && atMax; });
+}
 /* Settings > Account > Time zone: every IANA zone the browser knows, grouped by region. */
 const ZONES = (() => { let z = []; try { z = Intl.supportedValuesOf("timeZone"); } catch (e) { /* old browser */ }
   if (!z.length) z = ["Africa/Johannesburg", "America/Chicago", "America/Los_Angeles", "America/New_York", "America/Sao_Paulo", "Asia/Kolkata", "Asia/Singapore", "Asia/Tokyo", "Australia/Brisbane", "Australia/Perth", "Australia/Sydney", "Europe/Berlin", "Europe/London", "Pacific/Auckland"];
@@ -2532,10 +2573,10 @@ pages.settings = async () => {
       ${row("Gaming style", `<select class="t" name="gaming_style"><option value="">(none)</option>${STYLES.map(s => `<option ${u.gaming_style === s ? "selected" : ""}>${s}</option>`).join("")}</select>`)}
       ${row("", `<button class="btn dl">Save</button>`)}</div></form>
     <h3 id="gaming-preferences">${htab("Gaming preferences")}</h3><form ${FA} data-f="gprefs">${msg}<div class="frm">
-      ${row("Genres", `<input class="t" name="favorite_genres" maxlength="80" value="${esc(u.favorite_genres || "")}" placeholder="e.g. MMO, Hero shooter, Sim">`, "Shown on your profile. Up to 80 characters.")}
-      ${row("Usually on", `<input class="t" name="usually_on" maxlength="40" value="${esc(u.usually_on || "")}" placeholder="e.g. Evenings &amp; weekends">`, "When you usually play.")}
-      ${row("Voice chat", `<input class="t" name="voice_chat" maxlength="40" value="${esc(u.voice_chat || "")}" placeholder="e.g. Discord">`)}
-      ${row("Region", `<input class="t" name="gaming_region" maxlength="24" value="${esc(u.gaming_region || "")}" placeholder="e.g. OCE, NA, EU, SEA" list="gp-regions"><datalist id="gp-regions"><option value="OCE"></option><option value="NA"></option><option value="EU"></option><option value="SEA"></option><option value="SA"></option><option value="ASIA"></option></datalist>`, "Free text, or pick a preset. If this is empty, your profile Region falls back to your country.")}
+      ${row("Genres", genreChipsHtml(u.favorite_genres), "Pick up to 4. Shown on your profile.")}
+      ${row("Usually on", prefSelect("usually_on", u.usually_on || "", "(Not set)", USUALLY_ON), "When you usually play.")}
+      ${row("Voice chat", prefSelect("voice_chat", u.voice_chat || "", "(Not set)", VOICE_CHAT))}
+      ${row("Region", prefSelect("gaming_region", u.gaming_region || "", "(Use country)", GP_REGIONS), "If set to Use country, your profile Region falls back to your country.")}
       ${row("", `<button class="btn dl">Save</button>`)}</div></form>
     <h3>${htab("Change email")}</h3><form ${FA} data-f="email">${msg}<div class="frm">
       ${row("New email", `<input class="t" type="email" name="new_email" required autocomplete="email">`)}
@@ -2718,6 +2759,16 @@ pages.settings = async () => {
     if (!e.target.matches || !e.target.matches("[data-tzq]")) return;
     const sel = e.target.parentNode.querySelector("select[name=timezone]"); if (!sel) return;
     sel.innerHTML = zoneOptions(sel.value, e.target.value);
+  });
+  root.addEventListener("click", e => {
+    const chip = e.target.closest("[data-genre]");
+    if (!chip || chip.disabled) return;
+    const box = chip.closest("[data-gchips]"); if (!box) return;
+    const on = chip.classList.contains("on");
+    if (!on && $$("[data-genre].on", box).length >= GENRE_MAX) return;
+    chip.classList.toggle("on", !on);
+    chip.setAttribute("aria-pressed", !on ? "true" : "false");
+    syncGenreChips(box);
   });
   root.addEventListener("submit", async e => {
     const f = e.target.closest("form[data-f]"); if (!f) return; e.preventDefault();
