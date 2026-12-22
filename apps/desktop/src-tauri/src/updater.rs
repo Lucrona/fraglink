@@ -1,4 +1,4 @@
-//! Updates, Discord/Xfire style.
+//! Updates, in the classic tray-client style.
 //!
 //! * **Startup window** (0.2.0-dev.10): when Fraglink starts with its window, a
 //!   small borderless window ("Checking for updates…") checks first. A newer build is

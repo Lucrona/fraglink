@@ -51,7 +51,7 @@ body.skin-dark .xf-banner { left: 6px; right: 6px; top: 47px; width: auto; heigh
 body.skin-dark .xf-banner-ad { position: absolute; inset: 0; justify-content: center; align-items: center; gap: 8px; color: #fff; border: 0; background: repeating-linear-gradient(0deg, rgba(255,255,255,.035) 0 1px, transparent 1px 3px); }
 body.skin-dark .xf-banner-ad svg { width: 44px; height: 30px; }
 body.skin-dark .xf-banner-ad b { font-size: 20px; }
-body.skin-dark .xf-banner-ad small { font-size: 7px; letter-spacing: 2px; }
+body.skin-dark .xf-banner-ad small { font-size: 8px; letter-spacing: 0.4px; }
 
 /* ---- status row: name left, status dropdown right ---- */
 body.skin-dark .xf-identity { position: absolute; left: 6px; right: 6px; top: 107px; height: 20px; padding: 3px 0 0 6px; background: var(--dk-panel); border: 1px solid #000; color: #fff; font-weight: bold; overflow: hidden; white-space: nowrap; }
@@ -135,7 +135,7 @@ body.skin-dark .xf-logo-lock { display: block; height: 13px; width: auto; pointe
 body.skin-dark .xf-logo { top: 5px; }
 .ban-lock { display: flex; flex-direction: column; align-items: center; gap: 3px; }
 body.skin-dark .ban-lock img { height: 30px; width: auto; filter: drop-shadow(0 1px 1px rgba(0,0,0,.6)); }
-body.skin-dark .xf-banner-ad small { font-size: 7px; letter-spacing: 3px; color: #cfd8e8; }
+body.skin-dark .xf-banner-ad small { font-size: 8px; letter-spacing: 0.4px; color: #cfd8e8; }
 body.skin-dark .xf-sec { color: #fff; font-weight: bold; background: linear-gradient(#1b2c4e, #13213c); border-top: 1px solid #25385e; }
 body.skin-dark .xf-sec small { font-weight: normal; color: #9fb4d6; margin-left: 3px; }
 body.skin-dark .xf-sec.s-fof { color: #6cc6ff; } body.skin-dark .xf-sec.s-off { color: #aab1bc; } body.skin-dark .xf-sec.s-cus { color: #e8d49a; }
@@ -347,7 +347,7 @@ body.side-dragging, body.side-dragging * { cursor: ew-resize !important; user-se
 .fl-ctx hr { border-top-color: #d0d0d0; margin: 3px 2px; }
 .fl-ctx .ctx-subm { background: #f2f2f2; border-color: #a0a0a0; box-shadow: 2px 2px 4px rgba(0,0,0,.35); }
 /* About */
-.about-slogan { font-size: 8px; letter-spacing: 3px; color: #9fb4d6; margin: 3px 0 6px; }
+.about-slogan { font-size: 10px; letter-spacing: 0.3px; color: #9fb4d6; margin: 3px 0 6px; }
 /* text size: the window keeps its layout; content scales via zoom on <body> (set by app.js) */
 
 /* 0.2.0-dev.11: a little air above each friends group, slightly taller rows (still dense) */

@@ -5,6 +5,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### Changed
+- Slogan is now "Time well played." on the app banner, About box, splash, installer, README and site copy.
+
 ## [0.3.0-beta.11.3] - 2026-12-08
 
 ### New

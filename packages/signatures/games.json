@@ -1,7 +1,7 @@
 {
  "schema": 1,
  "version": "2026.10.05.1",
- "note": "Fraglink seed signatures. Hand-curated exe names + Steam app ids only; uncertain=true means unverified. Not derived from Discord's detectable list.",
+ "note": "Fraglink seed signatures. Hand-curated exe names + Steam app ids only; uncertain=true means unverified. Fraglink's own games list.",
  "ignore_exes": [
   "Agent.exe",
   "Battle.net.exe",

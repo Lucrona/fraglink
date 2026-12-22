@@ -79,7 +79,8 @@ fn layout(p: Parts) -> String {
 </td></tr>
 <tr><td bgcolor="#f4f6f9" style="background:#f4f6f9;padding:16px 28px;border-radius:0 0 6px 6px;border-top:1px solid #e1e6ec;">
 <p style="margin:0 0 6px 0;font-family:{FONT};font-size:12px;line-height:18px;color:#7a8592;">{reason}</p>
-<p style="margin:0;font-family:{FONT};font-size:12px;line-height:18px;color:#7a8592;">Questions? <a href="mailto:support@playfraglink.com" style="color:#7a8592;">support@playfraglink.com</a> &middot; <a href="https://playfraglink.com" style="color:#7a8592;">playfraglink.com</a></p>
+<p style="margin:0 0 4px 0;font-family:{FONT};font-size:12px;line-height:18px;color:#7a8592;">Questions? <a href="mailto:support@playfraglink.com" style="color:#7a8592;">support@playfraglink.com</a> &middot; <a href="https://playfraglink.com" style="color:#7a8592;">playfraglink.com</a></p>
+<p style="margin:0;font-family:{FONT};font-size:12px;line-height:18px;color:#7a8592;">Time well played.</p>
 </td></tr>
 </table></td></tr></table>
 </body></html>"##,
@@ -121,7 +122,10 @@ pub fn alert(
     for l in lines {
         text.push_str(&format!("- {l}\n"));
     }
-    text.push_str(&format!("\n{}: {}\n\nFraglink", button.0, button.1));
+    text.push_str(&format!(
+        "\n{}: {}\n\nTime well played.\nFraglink",
+        button.0, button.1
+    ));
     let mut paras = vec![esc(intro)];
     if !table.is_empty() {
         paras.push(table);
@@ -145,14 +149,14 @@ pub fn confirm(name: &str, url: &str) -> Email {
     Email {
         subject: "Confirm your email for Fraglink".into(),
         text: format!(
-            "Hi {name},\n\nConfirm this email address for your Fraglink account:\n{url}\n\nThe link works for 3 days. If you didn't sign up, ignore this email.\n\nFraglink"
+            "Hi {name},\n\nOne click and this email is confirmed for your Fraglink account:\n{url}\n\nThe link works for 3 days. If you didn't sign up, you can ignore this.\n\nTime well played.\nFraglink"
         ),
         html: layout(Parts {
-            preheader: "One click to confirm your email address. The link works for 3 days.",
+            preheader: "One click to confirm your email. The link works for 3 days.",
             heading: "Confirm your email",
             paras: vec![
                 format!("Hi {},", esc(name)),
-                "Please confirm this email address for your Fraglink account. We use it for password resets and sign-in alerts.".into(),
+                "One click and this email is confirmed for your Fraglink account. We use it for password resets and sign-in alerts.".into(),
             ],
             button: Some(("Confirm email", url)),
             after: vec!["The link works for 3 days. If you didn't sign up for Fraglink, you can ignore this email.".into()],
@@ -166,7 +170,7 @@ pub fn reset(name: &str, url: &str) -> Email {
     Email {
         subject: "Reset your Fraglink password".into(),
         text: format!(
-            "Hi {name},\n\nReset your Fraglink password here (works for 1 hour):\n{url}\n\nIf you didn't ask for this, ignore this email.\n\nFraglink"
+            "Hi {name},\n\nReset your Fraglink password here (works for 1 hour):\n{url}\n\nIf you didn't ask for this, ignore this email.\n\nTime well played.\nFraglink"
         ),
         html: layout(Parts {
             preheader: "Your password reset link. It works for 1 hour.",
@@ -187,7 +191,7 @@ pub fn signin(name: &str, what: &str, security_url: &str) -> Email {
     Email {
         subject: format!("New sign-in from {what}"),
         text: format!(
-            "Hi {name},\n\nYour Fraglink account was just signed in from {what}.\n\nIf this was you, there's nothing to do. If not, change your password and sign out other devices at {security_url}.\n\nFraglink"
+            "Hi {name},\n\nYour Fraglink account was just signed in from {what}.\n\nIf this was you, there's nothing to do. If not, change your password and sign out other devices at {security_url}.\n\nTime well played.\nFraglink"
         ),
         html: layout(Parts {
             preheader: "Your Fraglink account was just signed in. Not you? Secure your account.",
@@ -227,12 +231,12 @@ pub fn friend_request(
         .map(|m| format!("\nThey said:\n{m}\n"))
         .unwrap_or_default();
     let text_body = format!(
-        "Hi {to_name},\n\n{who} sent you a friend request on Fraglink.{text_note}\nSee it here:\n{friends_url}\n\nTurn off these emails:\n{turn_off_url}\n\nFraglink"
+        "Hi {to_name},\n\n{who} sent you a friend request on Fraglink.{text_note}\nSee it here:\n{friends_url}\n\nTurn off these emails:\n{turn_off_url}\n\nTime well played.\nFraglink"
     );
     let mut paras = vec![
         format!("Hi {},", esc(to_name)),
         format!(
-            r##"<b style="color:#10161f;">{}</b> wants to be friends on Fraglink."##,
+            r##"<b style="color:#10161f;">{}</b> wants to add you on Fraglink."##,
             esc(&who)
         ),
     ];
@@ -272,7 +276,7 @@ pub fn welcome(nickname: &str, username: &str) -> Email {
         subject: "Welcome to Fraglink".into(),
         text,
         html: layout(Parts {
-            preheader: "Get the app, bring your Steam and WoW hours, and add your friends.",
+            preheader: "Time well played. Grab the app, bring your Steam and WoW hours, and add your friends.",
             heading: "Welcome to Fraglink",
             paras: vec![],
             button: None,
@@ -380,5 +384,16 @@ mod tests {
         assert!(w
             .html
             .contains("https://www.curseforge.com/wow/addons/fraglink-played"));
+        assert!(w.html.contains("Time well played."));
+        assert!(w.text.contains("Time well played."));
+        assert!(w.html.contains("Sam &quot;Lucrona&quot;") || w.html.contains("Sam \"Lucrona\""));
+        assert!(w.text.contains("Sam \"Lucrona\""));
+        for blob in [&w.html, &w.text, &e.html, &e.text] {
+            let lower = blob.to_lowercase();
+            assert!(!lower.contains("play. connect. track"));
+            assert!(!lower.contains("fraglink.gg"));
+            assert!(!lower.contains("xfire"));
+            assert!(!lower.contains("gaming, tracked"));
+        }
     }
 }

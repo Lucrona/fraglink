@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fraglink app icon v2 (Xfire-style): light silver tile, thin darker edge, charcoal Split Orbit mark.
+"""Fraglink app icon v2: light silver tile, thin darker edge, charcoal Split Orbit mark.
 16 px is hand-drawn pixel art, 24-48 px use crisp 1x tiles and a thickened mark, 64 px and up are
 rendered from the SVG. Needs rsvg-convert and Pillow. Writes apps/desktop/src-tauri/icons/, including
 the tray icons tray-16/20/24/32.png (same silver design; the app picks the size Windows asks for) and

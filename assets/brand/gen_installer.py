@@ -20,11 +20,11 @@ def wordmark(w):
     word = word.crop(word.getchannel('A').getbbox())
     return word.resize((w, round(w * word.height / word.width)), Image.LANCZOS)
 
-SLOGAN = 'PLAY. CONNECT. TRACK.'
+SLOGAN = 'Time well played.'
 FONT = os.path.join(HERE, 'RussoOne-Regular.ttf')
 
-def slogan(img, y, size=7, spacing=1.6, color=(150, 156, 166, 255)):
-    """The slogan in small, letter-spaced caps, centred at height y."""
+def slogan(img, y, size=8, spacing=0.3, color=(150, 156, 166, 255)):
+    """The slogan in small type, centred at height y."""
     f = ImageFont.truetype(FONT, size * 4)
     widths = [f.getlength(c) for c in SLOGAN]
     total = sum(widths) + spacing * 4 * (len(SLOGAN) - 1)
@@ -97,11 +97,11 @@ def svg_raw(rel, w):
     return im.crop(im.getchannel('A').getbbox())
 
 def slogan_k(img, y, k):
-    f = ImageFont.truetype(FONT, round(10.5 * k * 4))
-    sp = 4.6 * k * 4
+    f = ImageFont.truetype(FONT, round(11 * k * 4))
+    sp = 0.4 * k * 4
     widths = [f.getlength(c) for c in SLOGAN]
     total = sum(widths) + sp * (len(SLOGAN) - 1)
-    big = Image.new('RGBA', (int(total) + 16, round(10.5 * k * 4 * 2)), (0, 0, 0, 0)); d = ImageDraw.Draw(big); x = 8
+    big = Image.new('RGBA', (int(total) + 16, round(11 * k * 4 * 2)), (0, 0, 0, 0)); d = ImageDraw.Draw(big); x = 8
     for c, cw in zip(SLOGAN, widths):
         d.text((x, 4), c, font=f, fill=(169, 177, 188, 255)); x += cw + sp
     big = big.crop(big.getchannel('A').getbbox())
@@ -119,6 +119,6 @@ if __name__ == '__main__':
     prev.paste(sb.resize((328, 628), Image.NEAREST), (10, 10))
     prev.paste(hd.resize((450, 171), Image.NEAREST), (358, 10))
     prev.paste(sb, (358, 200)); prev.paste(hd, (540, 200))
-    prev.save('/workspace/fraglink-brand/installer-preview.png')
+    prev.save('/tmp/fraglink-installer-preview.png')
     build_splash()
     print('installer art written')
