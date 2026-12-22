@@ -64,6 +64,24 @@ pub fn window(tz: Tz, now: DateTime<Utc>) -> Window {
     Window { tz, dates, bounds }
 }
 
+/// The 7 local days immediately before [`window`]: from local midnight 13 days ago up to
+/// the start of the current week. Used for week-over-week comparisons on the home page.
+pub fn prev_window(w: &Window) -> Window {
+    let first = w.dates[0];
+    let dates: [NaiveDate; DAYS] =
+        std::array::from_fn(|i| first - Duration::days((DAYS - i) as i64));
+    let mut bounds = [0i64; DAYS + 1];
+    for (i, d) in dates.iter().enumerate() {
+        bounds[i] = local_midnight(w.tz, *d).timestamp();
+    }
+    bounds[DAYS] = w.bounds[0];
+    Window {
+        tz: w.tz,
+        dates,
+        bounds,
+    }
+}
+
 /// A zone name both chrono-tz and Postgres know (Postgres is used for some day splits in
 /// SQL), in its canonical spelling; None for anything else.
 pub async fn check_zone(st: &AppState, name: &str) -> Option<String> {
@@ -363,6 +381,16 @@ mod tests {
             .earliest()
             .unwrap()
             .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn previous_week_ends_when_this_week_starts() {
+        let w = window(Sydney, at(Sydney, 2026, 10, 6, 12, 0));
+        let p = prev_window(&w);
+        assert_eq!(p.dates[0].to_string(), "2026-09-23");
+        assert_eq!(p.dates[6].to_string(), "2026-09-29");
+        assert_eq!(p.bounds[7], w.bounds[0]);
+        assert_eq!(p.bounds[0], local_midnight(Sydney, p.dates[0]).timestamp());
     }
 
     #[test]

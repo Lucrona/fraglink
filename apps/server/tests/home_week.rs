@@ -233,6 +233,9 @@ async fn week_adds_up_across_midnight_week_start_and_dst(pool: PgPool) {
         .unwrap();
     println!("week: {v}");
     assert_consistent(&v);
+    assert!(v["prev_seconds"].as_i64().unwrap() >= 7200, "{v}");
+    assert!(v["prev_tenths"].as_i64().is_some(), "{v}");
+    assert!(v.get("wow_pct").is_some(), "{v}");
 
     let days: Vec<i64> = v["days"]
         .as_array()
