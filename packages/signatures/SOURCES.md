@@ -29,4 +29,4 @@ Steam copies are detected by install folder anyway. The exe names matter for cop
 | Hollow Knight: Silksong (1030300) | ✅ kept | Steam launch config. |
 | Civilization VII (1295660) | 🔧 **fixed** | `CivilizationVII.exe` was the macOS name. Windows runs `Base\Binaries\Win64\Civ7_Win64_DX12_FinalRelease.exe` (or the Vulkan/Release variants), per the Steam launch config. |
 
-None of this came from Discord's detectable-games list. Exe names change with patches, so reports from testers still help: use the bug template.
+These notes cover Fraglink's own games list. Exe names change with patches, so reports from testers still help: use the bug template.

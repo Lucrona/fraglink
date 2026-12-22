@@ -1,40 +1,42 @@
 Hi {nickname},
 
-Your account @{username} is ready. Here's how to get set up:
+You're in. Your Fraglink account @{username} is ready, and your hours can start counting whenever you play.
 
-1. Get the desktop app
-The small Windows tray app counts your hours in every game it detects, whatever launcher you use. Hours only count while it's signed in and connected.
+Time well played. Here's the short version of getting set up:
+
+1. Grab the desktop app
+It's a small Windows tray app. It spots the game you're in, whatever launcher you use, and keeps the hours. They only count while you're signed in and connected.
 Download for Windows: https://playfraglink.com/download
 
-2. Bring your Steam hours
-Link Steam in Settings > Connections and import your playtime once. Hours you play after that add on top. Your Steam game details need to be public.
+2. Bring your Steam hours over
+Link Steam in Settings > Connections and import once. Hours you play after that add on top. Steam needs your game details set to public, or the import comes back empty.
 Link Steam: https://playfraglink.com/settings#connections
 
-3. Playing WoW? Add your /played
-Link Battle.net, install the Fraglink /played addon from CurseForge, type /played in game, then upload it once on the WoW page. Hours you play after that add on top.
+3. Playing WoW? Drop in your /played
+Link Battle.net, install the Fraglink /played addon from CurseForge, type /played in game, then upload it once on the WoW page. After that, new hours add on top.
 Get the addon: https://www.curseforge.com/wow/addons/fraglink-played
 Upload /played: https://playfraglink.com/connect/battlenet
 
 4. Add your friends
-See who's online and what they're playing, with a pop-up when they come online or start a game.
+See who's online and what they're playing. You'll get a pop-up when they come online or start a game.
 Find friends: https://playfraglink.com/friends
 
-5. Make your profile yours
-Add a picture, an about me and your gaming rig.
+5. Make the profile yours
+Add a picture, a short about me, and your gaming rig if you want it on show.
 Edit profile: https://playfraglink.com/settings#account
 
-Handy settings
-- Go private or pick what shows: https://playfraglink.com/settings#privacy
+A few handy settings
+- Go private, or pick what shows: https://playfraglink.com/settings#privacy
 - Hide a game from your profile: https://playfraglink.com/settings#games
 - Hide a WoW character or its guild: https://playfraglink.com/connect/battlenet
 - Choose your emails and app pop-ups: https://playfraglink.com/settings#notifications
 - Turn on two-step sign-in: https://playfraglink.com/settings#security
 
-Stuck? Read the FAQ: https://playfraglink.com/faq
+Stuck on something? Read the FAQ: https://playfraglink.com/faq
 Or come say hi on Discord: https://discord.gg/QbaYRtvADj
 
-See you online,
-Fraglink
+See you in game,
+Sam "Lucrona"
 
 --
 You got this once because you just created a Fraglink account.

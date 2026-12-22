@@ -440,7 +440,7 @@ body.compare .xf-app { left: 0 !important; top: 0 !important; }
 
 .xf-banner-ad svg { width: 36px; height: 25px; filter: drop-shadow(0 1px 1px #000); }
 .xf-banner-ad b { display: block; font: italic 400 16px/1 "Fraglink Russo", "Arial Black", Verdana, sans-serif; letter-spacing: .8px; }
-.xf-banner-ad small { display: block; font-size: 6px; letter-spacing: 1px; color: #cfe0ff; }
+.xf-banner-ad small { display: block; font-size: 8px; letter-spacing: 0.3px; color: #cfe0ff; }
 
 .px-actions { position: absolute; left: 14px; top: 322px; width: 254px; height: 22px; display: flex; background: linear-gradient(#222327, #17181b); border-top: 1px solid #000; }
 .px-actions button { flex: 1; border: 0; border-right: 1px solid #0c0c0e; background: radial-gradient(ellipse at 50% 0, #34363c, #202226 70%); color: #8b8f97; font-weight: bold; font-size: 10px; cursor: pointer; }

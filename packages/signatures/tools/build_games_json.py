@@ -3,7 +3,7 @@
 
 Sources: hand-curated from public knowledge of each game's executable name and
 Steam app id; the 0.1.1 review of previously-uncertain rows is documented in
-../SOURCES.md. NOT derived from Discord's detectable-games list (see README).
+../SOURCES.md. Fraglink's own games list (see README).
 Rows marked U=True are unverified guesses: please confirm on a real install.
 
 Row format: (id, name, exes, path_exes, path_hints, steam_appids, platform, uncertain, note)
@@ -250,7 +250,7 @@ NON_GAME = [
 ]
 
 out = dict(schema=1, version="2026.10.05.1",
-           note="Fraglink seed signatures. Hand-curated exe names + Steam app ids only; uncertain=true means unverified. Not derived from Discord's detectable list.",
+           note="Fraglink seed signatures. Hand-curated exe names + Steam app ids only; uncertain=true means unverified. Fraglink's own games list.",
            ignore_exes=sorted(set(IGNORE), key=str.lower), non_game_exes=sorted(set(NON_GAME), key=str.lower), games=G)
 p = pathlib.Path(__file__).resolve().parent.parent / "games.json"
 p.write_text(json.dumps(out, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")

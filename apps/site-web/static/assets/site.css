@@ -197,7 +197,7 @@ details.hist[open] summary .s{display:none} details.hist:not([open]) summary .h{
 /* home */
 .hero{text-align:center;padding:56px 0 34px}
 .hero img.lockup{width:min(420px,80vw);height:auto;margin:0 auto;filter:drop-shadow(0 2px 6px #0009)}
-.hero .slogan{margin:20px 0 0;color:#b9c0cc;font-size:12px;font-weight:700;letter-spacing:.42em;padding-left:.42em}
+.hero .slogan{margin:20px 0 0;color:#b9c0cc;font-size:13px;font-weight:700;letter-spacing:.04em;padding-left:.04em}
 .hero p.pitch{max-width:520px;margin:18px auto 0;font-size:15px;color:#aeb6c1}
 .hero .cta{margin-top:24px;display:flex;gap:10px;justify-content:center;flex-wrap:wrap;align-items:center}
 .hero .ver{display:block;margin-top:10px;color:var(--dim);font-size:12px}

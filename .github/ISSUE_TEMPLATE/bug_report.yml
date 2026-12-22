@@ -22,7 +22,7 @@ body:
     attributes:
       label: Fraglink version and build
       description: Tools → Options shows the version. The CI run or commit is a bonus.
-      placeholder: 0.1.0 (CI run #…)
+      placeholder: 0.3.0-beta.11.3
   - type: input
     id: windows
     attributes:

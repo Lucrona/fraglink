@@ -211,7 +211,7 @@ pub fn show_main(app: &AppHandle) {
     });
 }
 
-/// Startup window ("Checking for updates…"), Discord/Xfire style: small, borderless,
+/// Startup window ("Checking for updates…"): small, borderless,
 /// centred. See `updater::start_with_splash`.
 pub fn show_splash(app: &AppHandle) {
     off_main(app, "splash", |app| {

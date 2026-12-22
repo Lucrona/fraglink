@@ -117,7 +117,7 @@ Open *Tools → Options → Games* and press **Detect Games**. Every game instal
 ### One-click installer, announcements, games list (0.2.0-dev.16)
 
 - dev.15 installed: it updates itself to dev.16 (startup or Help > Check for Updates). The update window is the dark Fraglink window saying **Updating Fraglink…**, then Fraglink restarts by itself. Help > About shows 0.2.0-dev.16.
-- Fresh install (Apps & features > Fraglink > Uninstall first, or another Windows user): run `Fraglink_0.2.0-16_x64-setup.exe`. After SmartScreen (*More info > Run anyway*) there are **no questions and no UAC prompt**: a small borderless dark window (logo, "PLAY. CONNECT. TRACK.", **Installing Fraglink…**, blue progress bar on a dark track) closes after a few seconds and Fraglink opens at its sign-in screen.
+- Fresh install (Apps & features > Fraglink > Uninstall first, or another Windows user): run `Fraglink_0.2.0-16_x64-setup.exe`. After SmartScreen (*More info > Run anyway*) there are **no questions and no UAC prompt**: a small borderless dark window (logo, "Time well played.", **Installing Fraglink…**, blue progress bar on a dark track) closes after a few seconds and Fraglink opens at its sign-in screen.
 - Check: `%LOCALAPPDATA%\Fraglink\fraglink.exe` exists; **Fraglink** shortcuts on the Desktop and in Start > Fraglink; Apps & features lists Fraglink 0.2.0-16 (publisher Lucrona).
 - At 125 %, 150 % and 200 % display scaling the window is sharp and proportionally bigger (not blurry or cut off).
 - Run the setup again while Fraglink is running: it closes Fraglink, updates in place without asking, and starts it again.

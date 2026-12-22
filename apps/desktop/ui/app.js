@@ -894,7 +894,7 @@
   /* ---------------- website ---------------- */
   function webHeader(active) {
     const tabs = [['Home', 'home'], ['Games', 'home'], ['Friends', 'home'], ['My Stats', 'profile'], ['My Profile', 'profile'], ['Download', 'home']];
-    return `<div class="wp-top"><div class="wp-logo"><img class="wp-wordmark" src="brand/fraglink-wordmark.svg" alt="Fraglink"><small>Play. Connect. Track.</small></div>
+    return `<div class="wp-top"><div class="wp-logo"><img class="wp-wordmark" src="brand/fraglink-wordmark.svg" alt="Fraglink"><small>Time well played.</small></div>
       <div class="wp-search"><input placeholder="Find gamers and games" /><button>Search</button></div>
       <div class="wp-login">Logged in as <b>Lucrona</b> · <a>Settings</a> · <a>Log out</a></div></div>
       <div class="wp-nav">${tabs.map(([t, pg]) => `<a class="${t === active ? 'on' : ''}" data-web="${pg}">${t}</a>`).join('')}</div>`;
@@ -1298,7 +1298,7 @@
     'friend-profile': a => { const h = a && a.dataset && a.dataset.handle || a && a.dataset && a.dataset.key; if (TAURI && FLB.openWebsite && h) FLB.openWebsite('u/' + h).catch(toastErr); else notice('Profile', LATER); },
     'my-stats': () => notice('Full stats', LATER), 'website': () => notice('playfraglink.com', LATER),
     'about': async () => { let v = ''; try { const st = await FLB.settings(); v = `${devVer(st.version)}${st.sim ? ' (simulation mode)' : ''}`; } catch (e) {}
-      notice('About Fraglink', `<div class="about-box"><img class="about-lock" src="brand/v28-lockup.svg" alt="Fraglink" draggable="false"><b class="about-ver">Fraglink ${esc(v)}</b><div class="about-slogan">PLAY. CONNECT. TRACK.</div>
+      notice('About Fraglink', `<div class="about-box"><img class="about-lock" src="brand/v28-lockup.svg" alt="Fraglink" draggable="false"><b class="about-ver">Fraglink ${esc(v)}</b><div class="about-slogan">Time well played.</div>
         <p>Track your game hours and see what friends are playing.</p><p class="about-c">\u00a9 2026 Lucrona. All rights reserved.</p>
         <p class="about-credits">Logo: <i>Split Orbit</i>. Fonts: Saira Expanded, Russo One (SIL OFL 1.1), Wine Tahoma clone (LGPL).</p></div>`); },
     'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) return; openChat(state.sel); },

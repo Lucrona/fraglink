@@ -1,6 +1,6 @@
 # Contributing
 
-Fraglink is in early, private development by a solo developer, so outside contributions aren't being accepted yet. Bug reports and game-detection fixes from testers are very welcome through the issue templates.
+Fraglink is in public beta, built by a solo developer, so outside code contributions aren't being accepted yet. Bug reports and game-detection fixes from testers are very welcome through the issue templates.
 
 If you are working in this repo:
 
