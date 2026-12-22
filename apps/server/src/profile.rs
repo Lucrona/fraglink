@@ -260,14 +260,38 @@ async fn profile(
         Option<DateTime<Utc>>,
         Value,
     );
-    let (created, shares, public, show_friends, akind, ahash, apreset, about, location, style, rig, delete_after, privacy): Extra =
-        sqlx::query_as(
-            "SELECT created_at, share_activity, public_profile, show_friends, avatar_kind, avatar_hash, avatar_preset,
+    let (
+        created,
+        shares,
+        public,
+        show_friends,
+        akind,
+        ahash,
+        apreset,
+        about,
+        location,
+        style,
+        rig,
+        delete_after,
+        privacy,
+    ): Extra = sqlx::query_as(
+        "SELECT created_at, share_activity, public_profile, show_friends, avatar_kind, avatar_hash, avatar_preset,
                     about, location, gaming_style, rig, delete_after, privacy FROM users WHERE id = $1",
-        )
+    )
         .bind(p.id)
         .fetch_one(&st.db)
         .await?;
+    let (favorite_genres, usually_on, voice_chat, gaming_region): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT favorite_genres, usually_on, voice_chat, gaming_region FROM users WHERE id = $1",
+    )
+    .bind(p.id)
+    .fetch_one(&st.db)
+    .await?;
     if delete_after.is_some() && !is_self {
         return Err(not_found());
     }
@@ -658,7 +682,7 @@ async fn profile(
         .collect();
     let has_rig = rig.as_object().is_some_and(|o| !o.is_empty());
 
-    Ok(Json(json!({
+    let mut body = json!({
         "handle": p.handle,
         "display_name": p.display_name,
         "member_since": created,
@@ -698,7 +722,27 @@ async fn profile(
         "friends": friend_grid,
         "linked": linked,
         "delete_after": if is_self { json!(delete_after) } else { Value::Null },
-    })))
+    });
+    if let Some(obj) = body.as_object_mut() {
+        let show_gp = show("gaming_preferences");
+        obj.insert(
+            "favorite_genres".into(),
+            json!(if show_gp { favorite_genres } else { None }),
+        );
+        obj.insert(
+            "usually_on".into(),
+            json!(if show_gp { usually_on } else { None }),
+        );
+        obj.insert(
+            "voice_chat".into(),
+            json!(if show_gp { voice_chat } else { None }),
+        );
+        obj.insert(
+            "gaming_region".into(),
+            json!(if show_gp { gaming_region } else { None }),
+        );
+    }
+    Ok(Json(body))
 }
 
 async fn recent_sessions(st: &AppState, user: Uuid, is_self: bool) -> ApiResult<Vec<Value>> {

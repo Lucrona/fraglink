@@ -44,3 +44,28 @@ test('signed-in home, new-user empty state and profile milestones use live label
   assert.doesNotMatch(app, /FIRST TIME/);
   assert.doesNotMatch(app, /xfire/i);
 });
+
+test('gaming preferences editor, profile layout and mockup copy are wired', () => {
+  assert.match(app, /Gaming preferences/);
+  assert.match(app, /favorite_genres/);
+  assert.match(app, /usually_on/);
+  assert.match(app, /voice_chat/);
+  assert.match(app, /gaming_region/);
+  assert.match(app, /settings#gaming-preferences/);
+  assert.match(app, /Add your gaming preferences in Settings/);
+  assert.match(app, /class="details-grid"/);
+  assert.match(app, /<h3>About me<\/h3>/);
+  assert.match(app, /Media &amp; signatures »/);
+  assert.match(app, /More profiles »/);
+  assert.match(app, /Hover a day for details/);
+  assert.match(app, /This week · /);
+  assert.match(app, /In game/);
+  assert.match(app, /cleanSummary/);
+  assert.doesNotMatch(app, /for the first time/);
+  assert.doesNotMatch(app, /See more/);
+  assert.match(css, /\.gtb \.btn\.sm\.on/);
+  assert.match(css, /\.land-two\{display:grid;grid-template-columns:1fr 1fr/);
+  assert.match(css, /\.rig dt\{color:#8395a8\}/);
+  assert.match(css, /\.ms-tile\{[^}]*border:1px solid #c9a227/);
+  assert.match(css, /\.home42 \.feat\.land h1\{font-size:21px/);
+});
