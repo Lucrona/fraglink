@@ -1545,10 +1545,11 @@ a.glink-art{width:auto;height:auto;max-width:100%}
 .nu .nu-h h1{margin:0;font-size:22px;color:#fff}
 .nu .nu-h p{margin:4px 0 0;color:#c8d4e0}
 .nu .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
-.nu .card{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:center;padding:12px;border:1px solid #2a3a4d;border-radius:3px;background:#121922;min-width:0}
+.nu .card{display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:12px;align-items:center;padding:12px;border:1px solid #2a3a4d;border-radius:3px;background:#121922;min-width:0}
 .nu .card>div{min-width:0}
 .nu .card img,.nu .card .nu-ico{width:28px;height:28px}
-.nu .card b{display:block;color:#fff;white-space:nowrap}
+.nu .card b{display:block;color:#fff;font-size:13px;font-weight:700;margin:0;white-space:nowrap;font-variant-numeric:normal}
+.nu .card .btn{flex-shrink:0}
 .nu .card .mut,.nu .card span.mut{display:inline;font-weight:400;color:#9fb2c6;white-space:nowrap;text-transform:none;letter-spacing:0;font-size:inherit}
 .nu .card small{display:block;color:#9fb2c6;margin-top:2px;line-height:1.35}
 .nu-side .empty-fr{padding:10px 12px;color:#c8d4e0;font-size:12.5px}

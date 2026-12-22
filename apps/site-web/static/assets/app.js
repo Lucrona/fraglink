@@ -335,7 +335,7 @@ function loadTurnstile() {
   s.src = "https://challenges.cloudflare.com/turnstile/v0/api.js"; s.async = true; s.defer = true;
   document.head.appendChild(s);
 }
-const cleanSummary = s => String(s || "").replace(/https?:\/\/\S+/gi, "").replace(/\s{2,}/g, " ").replace(/\s+([,.;:])/g, "$1").trim();
+const cleanSummary = s => String(s || "").replace(/\s+\b(?:at|from|via)\s+(?=https?:\/\/)/gi, " ").replace(/https?:\/\/\S+/gi, "").replace(/\s{2,}/g, " ").replace(/\s+([,.;:])/g, "$1").trim();
 const plural = (n, w) => nf.format(n) + " " + w + (n === 1 ? "" : "s");
 function hrsShort(min) { min = min || 0; if (min <= 0) return "0"; if (min < 60) return "<1"; return nf.format(Math.round(min / 60)); }
 

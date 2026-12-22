@@ -61,6 +61,8 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /This week · /);
   assert.match(app, /In game/);
   assert.match(app, /cleanSummary/);
+  assert.match(css, /\.nu \.card b\{[^}]*font-size:13px/);
+  assert.match(css, /\.nu \.card \.btn\{flex-shrink:0\}/);
   assert.doesNotMatch(app, /for the first time/);
   assert.doesNotMatch(app, /See more/);
   assert.match(css, /\.gtb \.btn\.sm\.on/);
@@ -68,4 +70,17 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(css, /\.rig dt\{color:#8395a8\}/);
   assert.match(css, /\.ms-tile\{[^}]*border:1px solid #c9a227/);
   assert.match(css, /\.home42 \.feat\.land h1\{font-size:21px/);
+});
+
+test('news summaries drop a raw URL and the preposition immediately before it', () => {
+  const start = app.indexOf('const cleanSummary = ');
+  assert.ok(start >= 0, 'cleanSummary is defined');
+  const line = app.slice(start, app.indexOf('\n', start));
+  const cleanSummary = eval(line.replace('const cleanSummary = ', '').replace(/;$/, ''));
+  assert.equal(
+    cleanSummary('The Fraglink /played addon is on CurseForge at https://www.curseforge.com/projects/1766775 so you can import exact World of Warcraft hours.'),
+    'The Fraglink /played addon is on CurseForge so you can import exact World of Warcraft hours.'
+  );
+  assert.equal(cleanSummary('Available from https://example.com/dl now.'), 'Available now.');
+  assert.equal(cleanSummary('Posted via https://example.com/x yesterday.'), 'Posted yesterday.');
 });
