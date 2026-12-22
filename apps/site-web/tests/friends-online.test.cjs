@@ -28,6 +28,8 @@ test('home Friends online uses a tight status-dot row, not the old pills and sum
   assert.match(block, /\+\$\{extra\} more »/);
   assert.match(block, /None of your friends are online\./);
   assert.match(block, /No friends yet\./);
+  assert.match(block, /fr-leg/);
+  assert.match(block, /In game/);
   assert.doesNotMatch(block, /class="fhd"/);
   assert.doesNotMatch(block, /class="st \$\{st\}"/);
   assert.doesNotMatch(block, /Online, not in a game/);

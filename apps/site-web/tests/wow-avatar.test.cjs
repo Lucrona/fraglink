@@ -53,7 +53,7 @@ test('initial profile hydrates only after the profile cards are mounted',()=>{
  const mount=source.indexOf('root.innerHTML = `<div class="pv3">`');
  const hydrate=source.indexOf('WOWAV.fill(root, p.handle)',mount);
  assert.ok(mount>0 && hydrate>mount);
- assert.ok(hydrate<source.indexOf('const sm =',mount));
+ assert.ok(hydrate<source.indexOf('const rp =',mount));
 });
 
 test('cards, manager rows and the popup use the same avatar crop',()=>{

@@ -11,7 +11,7 @@ use axum::response::Html;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -102,9 +102,22 @@ pub async fn me_extra(st: &AppState, uid: Uuid) -> ApiResult<Value> {
     .bind(uid)
     .fetch_one(&st.db)
     .await?;
+    let (favorite_genres, usually_on, voice_chat, gaming_region): (
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT favorite_genres, usually_on, voice_chat, gaming_region FROM users WHERE id = $1",
+    )
+    .bind(uid)
+    .fetch_one(&st.db)
+    .await?;
     Ok(json!({
         "avatar": avatars::avatar_json(uid, kind.as_deref(), hash.as_deref(), preset),
         "about": about, "location": location, "gaming_style": style, "rig": rig,
+        "favorite_genres": favorite_genres, "usually_on": usually_on,
+        "voice_chat": voice_chat, "gaming_region": gaming_region,
         "public_profile": public, "show_friends": show_friends,
         "is_minor": is_minor(st, uid).await?,
         "privacy": privacy_view(&privacy),
@@ -374,6 +387,24 @@ struct ProfileReq {
     gender: Option<Value>,
     birth_date: Option<Value>,
     country: Option<Value>,
+    // Absent = unchanged; "" or null = cleared.
+    #[serde(default, deserialize_with = "present")]
+    favorite_genres: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    usually_on: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    voice_chat: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
+    gaming_region: Option<Value>,
+}
+
+// Keep JSON null distinct from an omitted field so `null` can clear a preference.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 fn clean(s: Option<String>, max: usize) -> Option<String> {
@@ -451,6 +482,46 @@ async fn save_profile(
         sqlx::query("UPDATE users SET country = $2 WHERE id = $1")
             .bind(a.user.id)
             .bind(c)
+            .execute(&st.db)
+            .await?;
+    }
+    let save_pref =
+        |raw: &Value, max: usize, too_long: &'static str| -> ApiResult<Option<String>> {
+            let s = raw.as_str().unwrap_or("").trim();
+            if s.chars().count() > max {
+                return Err(AppError::bad_request("too_long", too_long));
+            }
+            Ok(clean(Some(s.to_string()), max))
+        };
+    if let Some(v) = &r.favorite_genres {
+        let g = save_pref(v, 80, "Genres can be up to 80 characters.")?;
+        sqlx::query("UPDATE users SET favorite_genres = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(g)
+            .execute(&st.db)
+            .await?;
+    }
+    if let Some(v) = &r.usually_on {
+        let g = save_pref(v, 40, "Usually on can be up to 40 characters.")?;
+        sqlx::query("UPDATE users SET usually_on = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(g)
+            .execute(&st.db)
+            .await?;
+    }
+    if let Some(v) = &r.voice_chat {
+        let g = save_pref(v, 40, "Voice chat can be up to 40 characters.")?;
+        sqlx::query("UPDATE users SET voice_chat = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(g)
+            .execute(&st.db)
+            .await?;
+    }
+    if let Some(v) = &r.gaming_region {
+        let g = save_pref(v, 24, "Region can be up to 24 characters.")?;
+        sqlx::query("UPDATE users SET gaming_region = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(g)
             .execute(&st.db)
             .await?;
     }
@@ -1031,7 +1102,7 @@ pub async fn details_json(st: &AppState, uid: Uuid) -> ApiResult<Value> {
 // ------------------------------------------------------------------ per-feature privacy
 
 /// Per-feature visibility switches stored in `users.privacy` (missing key = shown).
-pub const PRIVACY_KEYS: [&str; 14] = [
+pub const PRIVACY_KEYS: [&str; 15] = [
     "now_playing",
     "wow_characters",
     "games",
@@ -1039,6 +1110,7 @@ pub const PRIVACY_KEYS: [&str; 14] = [
     "about",
     "location",
     "gaming_style",
+    "gaming_preferences",
     "leaderboards",
     "name_history",
     "real_name",

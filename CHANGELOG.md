@@ -5,8 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+### New
+- Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
+
 ### Changed
 - Slogan is now "Time well played." on the app banner, About box, splash, installer, README and site copy.
+- Landing, homepage and profile layouts now follow the approved v6/v7 mockups more closely.
 
 ## [0.3.0-beta.11.3] - 2026-12-08
 

@@ -1199,6 +1199,10 @@ pub async fn export_json(st: &AppState, user: &User, tz: &str) -> ApiResult<Valu
         // Settings > Account > Timezone (null = automatic: the browser's zone, else
         // Australia/Sydney); `week_timezone` is the zone this export's 7-day figures used.
         "timezone": q("SELECT coalesce(to_jsonb(timezone), 'null'::jsonb) FROM users WHERE id = $1").await?,
+        "favorite_genres": q("SELECT coalesce(to_jsonb(favorite_genres), 'null'::jsonb) FROM users WHERE id = $1").await?,
+        "usually_on": q("SELECT coalesce(to_jsonb(usually_on), 'null'::jsonb) FROM users WHERE id = $1").await?,
+        "voice_chat": q("SELECT coalesce(to_jsonb(voice_chat), 'null'::jsonb) FROM users WHERE id = $1").await?,
+        "gaming_region": q("SELECT coalesce(to_jsonb(gaming_region), 'null'::jsonb) FROM users WHERE id = $1").await?,
         "week_timezone": tz,
         "linked_accounts": q("SELECT coalesce(jsonb_agg(to_jsonb(l) - 'user_id'), '[]'::jsonb) FROM linked_accounts l WHERE user_id = $1").await?,
         // Effective per-feature switches (missing key = shown), e.g. connection_names.
