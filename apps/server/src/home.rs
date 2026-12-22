@@ -307,7 +307,6 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
     let apps = appids(st, &ids).await?;
-    // Landing and the new-user home show up to 6 trending tiles; keep a few extras for other callers.
     let most: Vec<Value> = rows
         .iter()
         .filter(|r| named.contains_key(&r.0))

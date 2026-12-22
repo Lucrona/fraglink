@@ -1134,14 +1134,6 @@ pages.home = async () => {
   const s = h.stats, prof = n => `/u/${encodeURIComponent(n.handle)}`, nm = n => esc(n.display_name || n.handle);
   const panel = (title, body, more, cls) => `<section class="panel f2p${cls ? " " + cls : ""}"><h2>${htab(title, more || "")}</h2>${body}</section>`;
   const gname = (id, n) => isUnlisted(id) ? "a game" : gameLink(id, n);
-  const trendGrid = games => {
-    const mp = (games || []).slice(0, 6), max = (mp[0] && mp[0].minutes) || 1;
-    return mp.length ? `<div class="trend6">${mp.map((g, i) => {
-      const href = gameHref(g.game_id, g.name);
-      const inner = `<span class="th">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span></span><span class="tw"><b>${esc(g.name)}</b><small>${hrsShort(g.minutes)} h this week</small><span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / max * 100))}%"></i></span></span>`;
-      return href ? `<a class="tt" href="${href}">${inner}</a>` : `<div class="tt">${inner}</div>`;
-    }).join("")}</div>` : "";
-  };
   // ---- crumb + community counters (Admin > Site settings: C1 header counters, C2 right-column stats, C4 bar, off)
   const dg = (n, c) => `<span class="d${c ? " " + c : ""}">${nf.format(n).split("").map(ch => /\d/.test(ch) ? `<i>${ch}</i>` : `<i class="c">${esc(ch)}</i>`).join("")}</span>`;
   const cs = h.counts_style || "off";
@@ -1248,7 +1240,8 @@ pages.home = async () => {
     // empty grid hole beside the friends column.
     if (newUser) {
       const nFriends = (fl && (fl.all || (fl.friends && fl.friends.length))) || 0;
-      const trendMini = h.most_played.length ? panel("Trending games this week", trendGrid(h.most_played), ` <a class="more" href="/games">All games »</a>`) : "";
+      const trendMax = (h.most_played[0] && h.most_played[0].minutes) || 1;
+      const trendMini = h.most_played.length ? panel("Trending games this week", `<div class="tr">${h.most_played.slice(0, 4).map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / trendMax * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
       const frEmpty = panel(`Friends (${nFriends})`, `<div class="empty-fr">${nFriends ? "You're all set with friends." : `You haven't added any friends yet. Add a few mates to see when they're online and what they're playing.`}<div style="margin-top:8px"><a class="btn dl" href="/friends">Find friends</a> <a class="btn" href="/friends">Invite a friend</a></div><form class="find" style="margin-top:8px" action="/friends"><input class="search" type="search" name="q" placeholder="Search by name or handle" aria-label="Search by name or handle"></form></div>`);
       const yp = panel("Your profile", `<div class="nu-prof"><b>${esc(u.handle)}</b> · <a href="/settings">Edit »</a><div>${(h.me && h.me.total_min) ? hrsShort(h.me.total_min) : 0} hours tracked · ${nFriends} friend${nFriends === 1 ? "" : "s"}</div><div class="mut">Add a bio and avatar »</div></div>`);
       inner += `<div class="hub"><div>${trendMini}</div><div>${frEmpty}${yp}</div></div>`;
@@ -1269,7 +1262,8 @@ pages.home = async () => {
       a.addEventListener("click", go); a.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") go(e); }); });
   }
   // ---- trending, featured profile (signed out), news, poll + community
-  const trend = h.most_played.length ? panel("Trending games this week", trendGrid(h.most_played), ` <a class="more" href="/games">All games »</a>`) : "";
+  const mp = h.most_played.slice(0, 4), m0 = (mp[0] && mp[0].minutes) || 1;
+  const trend = mp.length ? panel("Trending games this week", `<div class="tr">${mp.map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / m0 * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
   const feat = (!u && h.featured && h.featured.handle) ? (() => {
     const f = h.featured, live = f.presence && f.presence.status !== "offline";
     const play = live && f.presence.game_name ? `<div class="fp-play">Playing ${esc(f.presence.game_name)}</div>` : "";
@@ -2482,7 +2476,7 @@ const STYLES = ["Casual", "Weekend warrior", "Competitive", "Completionist", "MM
 const GENRES = ["MMO", "FPS", "Hero shooter", "RPG", "ARPG", "Strategy", "Sim", "Survival", "MOBA", "Co-op", "Racing", "Sports", "Sandbox", "Fighting", "Horror", "Indie"];
 const USUALLY_ON = ["Weeknights", "Weekends", "Evenings & weekends", "Mornings", "Afternoons", "Late nights", "Anytime"];
 const VOICE_CHAT = ["Discord", "In-game voice", "TeamSpeak", "Discord or in-game", "Text only / no mic"];
-const GP_REGIONS = ["OCE", "NA", "NA West", "NA East", "EU", "EU West", "EU East", "UK", "SEA", "East Asia", "SA", "MEA"];
+const GP_REGIONS = ["OCE (GMT+10/+11)", "NA West (GMT-8)", "NA Central (GMT-6)", "NA East (GMT-5)", "UK (GMT)", "EU West (GMT+1)", "EU East (GMT+2)", "SEA (GMT+8)", "East Asia (GMT+9)", "SA (GMT-3)", "MEA (GMT+3/+4)"];
 const GENRE_MAX = 4;
 const parseGenres = s => String(s || "").split(",").map(x => x.trim()).filter(Boolean);
 const canonGenre = g => GENRES.find(x => x.toLowerCase() === String(g).toLowerCase()) || g;
