@@ -91,6 +91,51 @@ async fn gaming_preferences_save_load_and_privacy(pool: PgPool) {
     assert!(cleared.json()["voice_chat"].is_null());
     assert_eq!(cleared.json()["gaming_region"], "NA");
 
+    let restored = api(
+        &app,
+        "POST",
+        "/api/v1/me/profile",
+        Some(&a),
+        Some(json!({
+            "favorite_genres": "MMO",
+            "usually_on": "Evenings",
+            "voice_chat": "Discord",
+            "gaming_region": "OCE"
+        })),
+    )
+    .await;
+    assert_eq!(restored.status, StatusCode::OK, "{}", restored.text);
+
+    let nulled = api(
+        &app,
+        "POST",
+        "/api/v1/me/profile",
+        Some(&a),
+        Some(json!({
+            "favorite_genres": null,
+            "usually_on": null,
+            "voice_chat": null,
+            "gaming_region": null
+        })),
+    )
+    .await;
+    assert_eq!(nulled.status, StatusCode::OK, "{}", nulled.text);
+    assert!(nulled.json()["favorite_genres"].is_null());
+    assert!(nulled.json()["usually_on"].is_null());
+    assert!(nulled.json()["voice_chat"].is_null());
+    assert!(nulled.json()["gaming_region"].is_null());
+
+    let region = api(
+        &app,
+        "POST",
+        "/api/v1/me/profile",
+        Some(&a),
+        Some(json!({"gaming_region": "NA"})),
+    )
+    .await;
+    assert_eq!(region.status, StatusCode::OK, "{}", region.text);
+    assert_eq!(region.json()["gaming_region"], "NA");
+
     api(
         &app,
         "POST",

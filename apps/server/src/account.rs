@@ -11,7 +11,7 @@ use axum::response::Html;
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Deserializer};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -388,10 +388,23 @@ struct ProfileReq {
     birth_date: Option<Value>,
     country: Option<Value>,
     // Absent = unchanged; "" or null = cleared.
+    #[serde(default, deserialize_with = "present")]
     favorite_genres: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     usually_on: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     voice_chat: Option<Value>,
+    #[serde(default, deserialize_with = "present")]
     gaming_region: Option<Value>,
+}
+
+// Keep JSON null distinct from an omitted field so `null` can clear a preference.
+fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    T::deserialize(deserializer).map(Some)
 }
 
 fn clean(s: Option<String>, max: usize) -> Option<String> {
