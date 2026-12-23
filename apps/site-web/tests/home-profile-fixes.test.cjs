@@ -49,6 +49,11 @@ test('profile hero uses the compact playing badge and platform icons below it', 
   assert.doesNotMatch(app, /if \(live\) sub \+= ` · Playing/);
   assert.match(css, /\.playing-badge\{display:inline-flex;align-items:center;gap:7px/);
   assert.match(css, /\.playing-badge \.tm\{color:#b7d9b9/);
+  assert.match(css, /\.playing-badge \.tm\{[^}]*white-space:nowrap/);
+  assert.match(css, /\.pv3 a\.lb,.pv3 \.lbadges \.lb\{[^}]*color:#aab6c3/);
+  assert.match(css, /\.pv3 a\.lb:hover,.pv3 a\.lb:focus-visible\{color:var\(--bc\)/);
+  assert.match(css, /@media\(max-width:640px\)\{\s*\.ph \.inr\{flex-wrap:wrap/);
+  assert.match(css, /\.ph \.av\{width:96px!important;height:96px!important\}/);
   assert.match(app, /bnet: \["Battle\.net", "#00aeff"/);
 });
 
