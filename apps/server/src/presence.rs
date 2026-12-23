@@ -56,6 +56,10 @@ pub struct PresenceView {
     /// Friends-visible custom status line. Absent when offline or unset.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_status: Option<String>,
+    /// Last heartbeat, shown to friends as "Last seen …" while this person is offline.
+    /// Hidden for invisible users (they already look offline).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_seen: Option<DateTime<Utc>>,
 }
 
 impl PresenceView {
@@ -269,8 +273,14 @@ type Row = (
 fn to_view(r: Row) -> PresenceView {
     let (status, game_id, game_name, game_detail, started, heartbeat, hidden, custom_status) = r;
     let stale = (Utc::now() - heartbeat).num_seconds() > IDLE_TIMEOUT_SECS as i64;
-    if status == "invisible" || status == "offline" || stale {
+    if status == "invisible" {
         return PresenceView::offline();
+    }
+    if status == "offline" || stale {
+        return PresenceView {
+            last_seen: Some(heartbeat),
+            ..PresenceView::offline()
+        };
     }
     let (game_id, game_name, game_detail, started) = match (game_id, game_name) {
         (Some(_), _) if hidden => (None, None, None, None),
@@ -292,6 +302,7 @@ fn to_view(r: Row) -> PresenceView {
         custom_status: custom_status
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty()),
+        last_seen: None,
     }
 }
 

@@ -496,7 +496,7 @@ function startFriendsLive() {
 
 /* ---------- pages ---------- */
 /* provider logos (Simple Icons paths): profile badges and the Battle.net verify page */
-const BRAND = { steam: ["Steam", "#66c0f4", "M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"], bnet: ["Battle.net", "#148eff", "M18.94 8.296C15.9 6.892 11.534 6 7.426 6.332c.206-1.36.714-2.308 1.548-2.508 1.148-.275 2.4.48 3.594 1.854.782.102 1.71.28 2.355.429C12.747 2.013 9.828-.282 7.607.565c-1.688.644-2.553 2.97-2.448 6.094-2.2.468-3.915 1.3-5.013 2.495-.056.065-.181.227-.137.305.034.058.146-.008.194-.04 1.274-.89 2.904-1.373 5.027-1.676.303 3.333 1.713 7.56 4.055 10.952-1.28.502-2.356.536-2.946-.087-.812-.856-.784-2.318-.19-4.04a26.764 26.764 0 0 1-.807-2.254c-2.459 3.934-2.986 7.61-1.143 9.11 1.402 1.14 3.847.725 6.502-.926 1.505 1.672 3.083 2.74 4.667 3.094.084.015.287.043.332-.034.034-.06-.08-.124-.131-.149-1.408-.657-2.64-1.828-3.964-3.515 2.735-1.929 5.691-5.263 7.457-8.988 1.076.86 1.64 1.773 1.398 2.595-.336 1.131-1.615 1.84-3.403 2.185a27.697 27.697 0 0 1-1.548 1.826c4.634.16 8.08-1.22 8.458-3.565.286-1.786-1.295-3.696-4.053-5.17.696-2.139.832-4.04.346-5.588-.029-.08-.106-.27-.196-.27-.068 0-.067.13-.063.187.135 1.547-.263 3.2-1.062 5.19zm-8.533 9.869c-1.96-3.145-3.09-6.849-3.082-10.594 3.702-.124 7.474.748 10.714 2.627-1.743 3.269-4.385 6.1-7.633 7.966h.001z"], discord: ["Discord", "#5865f2", "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"] };
+const BRAND = { steam: ["Steam", "#66c0f4", "M11.979 0C5.678 0 .511 4.86.022 11.037l6.432 2.658c.545-.371 1.203-.59 1.912-.59.063 0 .125.004.188.006l2.861-4.142V8.91c0-2.495 2.028-4.524 4.524-4.524 2.494 0 4.524 2.031 4.524 4.527s-2.03 4.525-4.524 4.525h-.105l-4.076 2.911c0 .052.004.105.004.159 0 1.875-1.515 3.396-3.39 3.396-1.635 0-3.016-1.173-3.331-2.727L.436 15.27C1.862 20.307 6.486 24 11.979 24c6.627 0 11.999-5.373 11.999-12S18.605 0 11.979 0zM7.54 18.21l-1.473-.61c.262.543.714.999 1.314 1.25 1.297.539 2.793-.076 3.332-1.375.263-.63.264-1.319.005-1.949s-.75-1.121-1.377-1.383c-.624-.26-1.29-.249-1.878-.03l1.523.63c.956.4 1.409 1.5 1.009 2.455-.397.957-1.497 1.41-2.454 1.012H7.54zm11.415-9.303c0-1.662-1.353-3.015-3.015-3.015-1.665 0-3.015 1.353-3.015 3.015 0 1.665 1.35 3.015 3.015 3.015 1.663 0 3.015-1.35 3.015-3.015zm-5.273-.005c0-1.252 1.013-2.266 2.265-2.266 1.249 0 2.266 1.014 2.266 2.266 0 1.251-1.017 2.265-2.266 2.265-1.253 0-2.265-1.014-2.265-2.265z"], bnet: ["Battle.net", "#00aeff", "M18.94 8.296C15.9 6.892 11.534 6 7.426 6.332c.206-1.36.714-2.308 1.548-2.508 1.148-.275 2.4.48 3.594 1.854.782.102 1.71.28 2.355.429C12.747 2.013 9.828-.282 7.607.565c-1.688.644-2.553 2.97-2.448 6.094-2.2.468-3.915 1.3-5.013 2.495-.056.065-.181.227-.137.305.034.058.146-.008.194-.04 1.274-.89 2.904-1.373 5.027-1.676.303 3.333 1.713 7.56 4.055 10.952-1.28.502-2.356.536-2.946-.087-.812-.856-.784-2.318-.19-4.04a26.764 26.764 0 0 1-.807-2.254c-2.459 3.934-2.986 7.61-1.143 9.11 1.402 1.14 3.847.725 6.502-.926 1.505 1.672 3.083 2.74 4.667 3.094.084.015.287.043.332-.034.034-.06-.08-.124-.131-.149-1.408-.657-2.64-1.828-3.964-3.515 2.735-1.929 5.691-5.263 7.457-8.988 1.076.86 1.64 1.773 1.398 2.595-.336 1.131-1.615 1.84-3.403 2.185a27.697 27.697 0 0 1-1.548 1.826c4.634.16 8.08-1.22 8.458-3.565.286-1.786-1.295-3.696-4.053-5.17.696-2.139.832-4.04.346-5.588-.029-.08-.106-.27-.196-.27-.068 0-.067.13-.063.187.135 1.547-.263 3.2-1.062 5.19zm-8.533 9.869c-1.96-3.145-3.09-6.849-3.082-10.594 3.702-.124 7.474.748 10.714 2.627-1.743 3.269-4.385 6.1-7.633 7.966h.001z"], discord: ["Discord", "#5865f2", "M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189Z"] };
 const pages = {};
 
 /* ---------- /changelog: All / App / Website tabs, 8 entries a page ---------- */
@@ -1095,10 +1095,15 @@ async function loadPoll42() {
    the right column (Friends online + leaderboard). The panel itself stretches to the bottom. */
 function fitAct42() {
   const p = document.querySelector("#h42-in .hub .o3"); if (!p) return;
-  const rows = $$(".feed .act", p), days = $$(".feed .day", p), L = p.parentElement, R = L.nextElementSibling;
+  const rows = $$(".feed > .act", p), days = $$(".feed .day", p), L = p.parentElement, R = L.nextElementSibling;
+  const hideKids = () => $$(".feed > .kids", p).forEach(k => {
+    const btn = k.previousElementSibling;
+    k.hidden = !btn || btn.hidden || !btn.classList.contains("open");
+  });
   const sync = () => { days.forEach(d => { let n = d.nextElementSibling, any = false;
-      while (n && !n.classList.contains("day")) { if (!n.hidden) { any = true; break; } n = n.nextElementSibling; }
+      while (n && !n.classList.contains("day")) { if (!n.hidden && !n.classList.contains("kids")) { any = true; break; } n = n.nextElementSibling; }
       d.hidden = !any; });
+    hideKids();
     const vis = rows.filter(r => !r.hidden); rows.forEach(r => r.classList.toggle("lv", r === vis[vis.length - 1])); };
   rows.forEach((r, i) => { r.hidden = i >= 5; });
   const two = R && R.lastElementChild && getComputedStyle(L).display === "flex";
@@ -1108,6 +1113,37 @@ function fitAct42() {
       if (p.getBoundingClientRect().bottom > end + 0.5) { rows[i].hidden = true; break; } }
     p.style.flex = ""; }
   sync();
+}
+const lastSeen42 = iso => {
+  if (!iso) return "Offline";
+  const d = dayLabel(iso), diff = Math.round(dayNo(dayKey(Date.now())) - dayNo(dayKey(iso)));
+  if (d === "Today") {
+    const mins = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
+    if (mins < 2) return "Last seen just now";
+    if (mins < 60) return `Last seen ${mins} minutes ago`;
+    return "Last seen today";
+  }
+  if (d === "Yesterday") return "Last seen Yesterday";
+  if (diff > 1 && diff < 7) return `Last seen ${diff} days ago`;
+  return `Last seen ${d}`;
+};
+const playMins = iso => {
+  if (!iso) return "";
+  const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h}h ${r}m` : `${h}h`;
+};
+function groupHomeFeed(items) {
+  const live = [], groups = [], map = new Map();
+  (items || []).forEach(i => {
+    if (i.kind === "playing") { live.push(i); return; }
+    const key = `${i.handle}|${i.game_id || ""}|${i.day || dayKey(i.at)}`;
+    const cur = map.get(key);
+    if (!cur) { const g = { ...i, parts: [i], duration_s: i.duration_s || 0 }; map.set(key, g); groups.push(g); }
+    else { cur.parts.push(i); cur.duration_s += i.duration_s || 0; if (new Date(i.at) > new Date(cur.at)) cur.at = i.at; }
+  });
+  return { live, groups };
 }
 pages.home = async () => {
   fillDownload();
@@ -1119,7 +1155,7 @@ pages.home = async () => {
   let wk = null, fl = null, act = null, mineP = null, meFull = null;
   if (u) [wk, fl, act, mineP, meFull] = await Promise.all([
     api("/home/week?tz=" + encodeURIComponent(TZ)).catch(() => null),
-    api("/friends/page?show=online&limit=10").catch(() => null),
+    api("/friends/page?limit=30").catch(() => null),
     api("/friends/activity?per=session&tz=" + encodeURIComponent(TZ)).catch(() => null),
     api("/users/" + encodeURIComponent(u.handle) + "/profile?limit=8&tz=" + encodeURIComponent(TZ)).catch(() => null),
     api("/me").catch(() => null)]);
@@ -1175,8 +1211,8 @@ pages.home = async () => {
       const most = topG.length ? topG.map(g => `<div class="row">${iconLink(g.game_id, g.name)}<b>${gname(g.game_id, g.name)}</b><span class="n">${h1(g.tenths)}</span><span class="bar"><i style="width:${Math.max(4, Math.round(g.seconds / topMax * 100))}%"></i></span></div>`).join("") : `<div class="empty">Nothing played this week yet</div>`;
       const bg = (wk.top_game && wk.top_game.game_id) || (mineP && mineP.games && mineP.games[0] && mineP.games[0].game_id) || "";
       inner += panel("Your week", `<div class="yw"><div class="yw-bg"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}></div><div class="yw-in">
-        <div class="yw-col"><div class="yw-who">${avatar((mineP && mineP.avatar) || u.avatar, 42)}<div><b>${nm(u)}</b> <small>@${esc(u.handle)}</small></div></div>
-          <div class="yw-st"><span class="status"><span class="dot ${pres && pres.status !== "offline" ? esc(pres.status) : ""}"></span>${stLine}</span></div>
+        <div class="yw-col"><div class="yw-who">${avatar((mineP && mineP.avatar) || u.avatar, 42)}<div class="wm-tx"><div><b>${nm(u)}</b> <small>@${esc(u.handle)}</small></div>
+          <div class="yw-st"><span class="status"><span class="dot ${pres && pres.status !== "offline" ? esc(pres.status) : ""}"></span>${stLine}</span></div></div></div>
           <div class="yw-hrs">${(Math.max(0, wk.tenths || 0) / 10).toFixed(1)}<span>hrs this week</span></div>
           ${cmp ? `<div class="yw-cmp">${cmp}</div>` : ""}
           ${wk.label ? `<div class="yw-range">This week · ${esc(wk.label)}</div>` : ""}</div>
@@ -1187,26 +1223,56 @@ pages.home = async () => {
     // Recent games: this week's games, most recent first; the rows add up to "Hours this week".
     let rg = "";
     if (wk && wk.games.length) {
-      const g = wk.games, show = g.length > 4 ? g.slice(0, 3) : g, rest = g.slice(show.length);
+      const g = wk.games, show = g.slice(0, 4), rest = g.slice(4);
       const art = (id, n) => `<span class="a" style="background:${artBg(id, n)}"></span>`;
+      const collage = games => {
+        const tiles = games.slice(0, 4);
+        if (tiles.length <= 1) return tiles[0] ? art(tiles[0].game_id, tiles[0].name) : `<span class="a" style="background:${artGrad("other")}"></span>`;
+        const n = tiles.length === 2 ? 2 : 4;
+        const cells = [];
+        for (let i = 0; i < n; i++) {
+          const x = tiles[i];
+          cells.push(x ? `<i style="background:${artBg(x.game_id, x.name)}"></i>` : `<i class="ph" style="background:${artGrad("other")}"></i>`);
+        }
+        return `<span class="a collage n${n}">${cells.join("")}</span>`;
+      };
       rg = show.map(x => `<div class="rg">${gameHref(x.game_id, x.name) ? `<a class="glink-art" href="${gameHref(x.game_id, x.name)}">${art(x.game_id, x.name)}</a>` : art(x.game_id, x.name)}<div class="w"><b>${gname(x.game_id, x.name)}</b><small>Last played ${ago42(x.last_played_at)}</small></div><div class="h">${h1(x.tenths)}<small>this week</small></div></div>`).join("");
-      if (rest.length) rg += `<div class="rg more"><span class="a" style="background:${artGrad("other")}"></span><div class="w"><b>${rest.length} other games</b><small>Last played ${ago42(rest[0].last_played_at)}</small></div><div class="h">${h1(rest.reduce((a, x) => a + x.tenths, 0))}<small>this week</small></div></div>`;
+      if (rest.length) rg += `<div class="rg more">${collage(rest)}<div class="w"><b>${rest.length} other games</b><small>Last played ${ago42(rest[0].last_played_at)}</small></div><div class="h">${h1(rest.reduce((a, x) => a + x.tenths, 0))}<small>this week</small></div></div>`;
     }
     const rgP = rg ? panel("Your recent games", rg, ` <a class="more" href="${prof(u)}">All my games »</a>`, "o2") : "";
-    // Friends' activity: one row per session (live ones first), grouped by day. Latest 5; on
-    // two columns up to 10, as many as fit beside Friends online + leaderboard (fitAct42).
+    // Friends' activity: live rows first, then completed sessions grouped by friend + game + day.
     let feed = "";
-    if (act && act.items.length) { let last = "";
-      act.items.slice(0, 10).forEach(i => { const live = i.kind === "playing", d = live ? "Today" : dayLabel(i.day || i.at);
+    if (act && act.items.length) {
+      const { live, groups } = groupHomeFeed(act.items);
+      let last = "", n = 0;
+      const cap = 10;
+      live.forEach(i => {
+        if (n >= cap) return;
+        if (last !== "Today") { feed += `<div class="day">Today</div>`; last = "Today"; }
+        feed += `<div class="act live">${iconLink(i.game_id, i.game_name, "g")}<span class="who42"><a href="${prof(i)}">${nm(i)}</a> is playing <b>${gname(i.game_id, i.game_name)}</b>${i.started_at ? ` <span class="done">· started ${tFmt.format(new Date(i.started_at))}</span>` : ""}</span><span class="pnow"><i class="sd playing"></i> playing now</span></div>`;
+        n++;
+      });
+      groups.forEach(g => {
+        if (n >= cap) return;
+        const d = dayLabel(g.day || g.at);
         if (d !== last) { feed += `<div class="day">${d}</div>`; last = d; }
-        feed += `<div class="act">${iconLink(i.game_id, i.game_name, "g")}<span class="who42"><a href="${prof(i)}">${nm(i)}</a> ${live
-          ? `is playing <b>${gname(i.game_id, i.game_name)}</b>${i.started_at ? ` <span class="done">· started ${tFmt.format(new Date(i.started_at))}</span>` : ""}</span><span class="pnow">● playing now</span>`
-          : `<span class="done">played</span> <b>${gname(i.game_id, i.game_name)}</b> <span class="done">for ${hm(i.duration_s)}</span></span><span class="w">${tFmt.format(new Date(i.at))}</span>`}</div>`; }); }
-    const actP = feed ? panel("Friends' activity", `<div class="feed">${feed}</div>`, ` <a class="more" href="/friends">View all »</a>`, "o3") : "";
+        if (g.parts.length > 1) {
+          const id = `grp${n}`;
+          feed += `<div class="act grp" role="button" tabindex="0" aria-expanded="false" aria-controls="${id}">${iconLink(g.game_id, g.game_name, "g")}<span class="who42"><a href="${prof(g)}">${nm(g)}</a> played <b>${gname(g.game_id, g.game_name)}</b> for ${hm(g.duration_s)} across ${g.parts.length} sessions</span><span class="cnt">+ ${g.parts.length} sessions</span></div>`;
+          feed += `<div class="kids" id="${id}" hidden>${g.parts.map(s => `<div class="act kid">${iconLink(s.game_id, s.game_name, "g")}<span class="who42"><span class="done">for ${hm(s.duration_s)}</span></span><span class="w">${tFmt.format(new Date(s.at))}</span></div>`).join("")}</div>`;
+        } else {
+          feed += `<div class="act">${iconLink(g.game_id, g.game_name, "g")}<span class="who42"><a href="${prof(g)}">${nm(g)}</a> played <b>${gname(g.game_id, g.game_name)}</b> for ${hm(g.duration_s)}</span><span class="w">${tFmt.format(new Date(g.at))}</span></div>`;
+        }
+        n++;
+      });
+    }
+    const actP = feed ? panel("Friends' activity", `<div class="feed gfeed">${feed}</div>`, ` <a class="more" href="/friends">View all »</a>`, "o3") : "";
     // Friends online: status as a corner dot on the avatar; game + session time on one line.
+    // Offline friends sit under an OFFLINE heading so the legend's Offline tab is real.
     let frP = "";
     if (fl) { const rk = p => p.game_name ? 0 : p.status === "online" ? 1 : 2;
       const on = fl.friends.filter(f => f.presence && f.presence.status !== "offline").sort((a, b) => rk(a.presence) - rk(b.presence) || String(a.display_name || a.handle).localeCompare(String(b.display_name || b.handle)));
+      const off = fl.friends.filter(f => !f.presence || f.presence.status === "offline").sort((a, b) => String(a.display_name || a.handle).localeCompare(String(b.display_name || b.handle)));
       const bd = fl.breakdown || {}, n = (bd.playing || 0) + (bd.online || 0) + (bd.away || 0) || fl.online || 0;
       const tm = p => { if (!p.game_name || !p.session_started_at) return ""; const sec = (Date.now() - new Date(p.session_started_at)) / 1000; return sec >= 0 && sec <= 86400 ? `<span class="tm" title="Started ${tFmt.format(new Date(p.session_started_at))}">${hm(sec)}</span>` : ""; };
       const rows = on.map(f => { const p = f.presence, st = p.game_name ? "playing" : p.status;
@@ -1223,10 +1289,14 @@ pages.home = async () => {
           sub = `<div class="gm idle${st === "away" ? " away" : ""}">${st === "away" ? "Away" : "Online"}</div>`;
         }
         return `<div class="fr"><div class="fa ${tint(f.handle)}"><span class="av">${initial(name)}</span><span class="dot ${st}" title="${stLabel}"></span></div><div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div>${sub}</div></div>`; }).join("");
+      const offShow = off.slice(0, 6);
+      const offRows = offShow.map(f => { const name = f.display_name || f.handle, seen = lastSeen42(f.presence && f.presence.last_seen);
+        return `<div class="fr off"><div class="fa ${tint(f.handle)}"><span class="av">${initial(name)}</span><span class="dot offline" title="Offline"></span></div><div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div><div class="gm idle">${esc(seen)}</div></div></div>`; }).join("");
       const extra = n - on.length;
       const legend = `<div class="fr-leg"><span><i class="dot playing"></i>In game</span><span><i class="dot online"></i>Online</span><span><i class="dot away"></i>Away</span><span><i class="dot offline"></i>Offline</span></div>`;
-      frP = panel(`Friends online (${n})`, `${legend}${on.length ? `${rows}${extra > 0 ? `<div class="fr"><a href="/friends">+${extra} more »</a></div>` : ""}`
-        : `<div class="in empty">${fl.all ? "None of your friends are online." : `No friends yet. <a href="/friends">Add someone</a>.`}</div>`}`, ` <a class="more" href="/friends">All friends »</a>`, "o1 fr42"); }
+      const offBlock = off.length ? `<div class="fr-offh">OFFLINE</div>${offRows}${off.length > offShow.length ? `<div class="fr"><a href="/friends">All friends »</a></div>` : ""}` : "";
+      const empty = !on.length && !off.length ? `<div class="in empty">${fl.all ? "None of your friends are online." : `No friends yet. <a href="/friends">Add someone</a>.`}</div>` : (!on.length ? `<div class="in empty">None of your friends are online.</div>` : "");
+      frP = panel(`Friends online (${n})`, `${legend}${on.length ? `${rows}${extra > 0 ? `<div class="fr"><a href="/friends">+${extra} more »</a></div>` : ""}` : empty}${offBlock}`, ` <a class="more" href="/friends">All friends »</a>`, "o1 fr42"); }
     // Friends leaderboard: same week as above; your row is your "Hours this week".
     let lbP = "";
     const ba = (wk && wk.board_all) || [];
@@ -1255,6 +1325,13 @@ pages.home = async () => {
     if (!fitAct42.on) { fitAct42.on = 1; let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(fitAct42, 120); });
       if (document.fonts) document.fonts.ready.then(fitAct42); }
     const wkEl = $("#wk42"); if (wkEl) wkTips(wkEl);
+    $$("#h42-in .feed .grp").forEach(btn => {
+      const toggle = e => { if (e.target.closest("a")) return; const open = !btn.classList.contains("open");
+        btn.classList.toggle("open", open); btn.setAttribute("aria-expanded", open ? "true" : "false");
+        const kids = document.getElementById(btn.getAttribute("aria-controls")); if (kids) kids.hidden = !open; };
+      btn.addEventListener("click", toggle);
+      btn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(e); } });
+    });
     const lb = $("#h42-in .lb42");
     if (lb) $$(".tabs a", lb).forEach(a => { const go = e => { e.preventDefault(); const t = a.dataset.t;
       $$(".tabs a", lb).forEach(x => { x.classList.toggle("on", x === a); x.setAttribute("aria-selected", x === a ? "true" : "false"); });
@@ -1991,6 +2068,30 @@ pages.verify = async () => {
 
 /* ----- profile ----- */
 const GPAGE = 15;
+function crestSvg(kind, emblem, i) {
+  const id = "cg" + i;
+  const pal = { gold: ["#f6d98a", "#c9962f", "#7a5410"], silver: ["#eef2f6", "#9aa7b5", "#4d5866"], bronze: ["#e0b07a", "#b87333", "#6a3e14"], orange: ["#f7c27a", "#d9822b", "#7a4310"] };
+  const [a, b, c] = pal[kind] || pal.gold;
+  const marks = {
+    B: `<text x="24" y="33" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1a06" font-family="Georgia,serif">B</text>`,
+    clock: `<circle cx="24" cy="28" r="8" fill="none" stroke="#2a1a06" stroke-width="1.8"/><path d="M24 23.5v5l3.2 2" fill="none" stroke="#2a1a06" stroke-width="1.8" stroke-linecap="round"/>`,
+    grid: `<rect x="17" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="17" y="29" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="29" width="6" height="6" rx="1" fill="#2a1a06"/>`,
+    cal: `<rect x="16.5" y="20" width="15" height="14" rx="1.5" fill="none" stroke="#2a1a06" stroke-width="1.6"/><path d="M16.5 24.5h15M20 18.5v3.5M28 18.5v3.5" stroke="#2a1a06" stroke-width="1.6" stroke-linecap="round"/><path d="M20.2 29.2l2.2 2.2 5-5" fill="none" stroke="#2a1a06" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
+    game: `<rect x="16" y="23" width="16" height="10" rx="3" fill="none" stroke="#2a1a06" stroke-width="1.6"/><path d="M20 28h4M22 26v4" stroke="#2a1a06" stroke-width="1.5" stroke-linecap="round"/><circle cx="28.5" cy="27" r="1" fill="#2a1a06"/><circle cx="30.5" cy="29.2" r="1" fill="#2a1a06"/>`,
+  };
+  return `<svg class="crest" viewBox="0 0 48 56" width="48" height="56" aria-hidden="true"><defs><linearGradient id="${id}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${a}"/><stop offset=".55" stop-color="${b}"/><stop offset="1" stop-color="${c}"/></linearGradient></defs><path d="M4 3h40v28c0 11-9 19-20 23C13 50 4 42 4 31z" fill="#05080c"/><path d="M6 5h36v26c0 10-8 17.5-18 21C14 48.5 6 41 6 31z" fill="url(#${id})"/><path d="M9 8h30v22c0 8.5-6.5 15-15 18.5C15.5 45 9 38.5 9 30z" fill="none" stroke="#ffffff70" stroke-width="1.2"/>${marks[emblem] || ""}</svg>`;
+}
+function msCrest(it, i) {
+  if (it.key === "joined") return crestSvg("gold", "B", i);
+  if (it.key === "hours") return crestSvg("silver", "clock", i);
+  if (it.key === "library") return crestSvg("orange", "grid", i);
+  if (it.key === "streak") return crestSvg("gold", "cal", i);
+  if (it.key === "top_game" || it.game_id) {
+    const ic = it.game_id && iconCache[it.game_id];
+    return `<span class="tic wow">${crestSvg("bronze", ic ? "" : "game", i)}${ic ? icon(it.game_id, it.game_name || "") : ""}</span>`;
+  }
+  return crestSvg("gold", "B", i);
+}
 const WOWLINK = {
   path: (handle, c) => `/u/${encodeURIComponent(handle)}/wow/${c.game_id === "wow_forever" ? "forever" : "retail"}/${encodeURIComponent(c.id)}`,
   parse: path => { const m = /^\/u\/([^/]+)\/wow\/(retail|forever)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\/?$/i.exec(path);
@@ -2201,22 +2302,21 @@ pages.profile = async () => {
   const st = pres ? pres.status : null;
   let sub = pres ? `<span class="status"><span class="dot ${esc(st)}"></span>${statusText(pres)}</span>` : "";
   if (p.friend_count != null) sub += (sub ? " · " : "") + `${p.friend_count} friend${p.friend_count === 1 ? "" : "s"}`;
-  if (live) sub += ` · Playing ${isUnlisted(pres.game_id) ? "a game" : esc(pres.game_name)}`;
   const badges = (p.linked || []).filter(l => BRAND[l.provider]).length ? `<div class="lbadges">${p.linked.filter(l => BRAND[l.provider]).map(l => {
     const [nm, col, path] = BRAND[l.provider], tip = esc(nm + (l.display ? ": " + l.display : " (verified)"));
     const inner = `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg><i class="vt" aria-hidden="true">✓</i>`;
     return l.url ? `<a class="lb" href="${esc(l.url)}" target="_blank" rel="noopener" style="--bc:${col}" data-tip="${tip}" aria-label="${tip}">${inner}</a>` : `<span class="lb" tabindex="0" style="--bc:${col}" data-tip="${tip}" aria-label="${tip}">${inner}</span>`;
   }).join("")}</div>` : "";
-  const np = live ? `<div class="np">${gameHref(pres.game_id, pres.game_name) ? `<a class="glink-art" href="${gameHref(pres.game_id, pres.game_name)}">${gameArt(pres.game_id, pres.game_name, "npa")}</a>` : gameArt(pres.game_id, pres.game_name, "npa")}<div><div style="font-size:10px;letter-spacing:1px;text-transform:uppercase;opacity:.8">Now playing</div>
-      <b>${isUnlisted(pres.game_id) ? "A game" : gameLink(pres.game_id, pres.game_name)}</b>${pres.game_detail ? ` <span style="opacity:.8">· ${esc(pres.game_detail)}</span>` : ""}</div>${pres.session_started_at ? `<span style="opacity:.8">for ${since(pres.session_started_at)}</span>` : ""}</div>` : "";
+  const playName = live ? (isUnlisted(pres.game_id) ? "a game" : esc(pres.game_name)) : "";
+  const np = live ? `<div class="playing-badge"><i class="sd playing"></i>${icon(pres.game_id, pres.game_name)}<span>Playing <b>${playName}</b></span>${pres.session_started_at ? `<span class="tm">· ${playMins(pres.session_started_at)}</span>` : ""}</div>` : "";
   const sec = (title, body, right, cls, id) => `<section class="panel sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><h2>${htab(title, right ? `<span class="more">${right}</span>` : "")}</h2>${body}</section>`;
   const report = !self && token() ? `<div class="avlinks">${p.avatar && p.avatar.kind === "upload" ? `<a href="#" class="report" data-report>Report picture</a>` : ""}<a href="#" class="report flagit" data-report-profile>&#9873; Report this profile</a></div>` : "";
   const kpi = `<div class="kpi">${p.history_visible ? `<div><b>${total > 0 && total < 60 ? "&lt;1" : nf.format(Math.round(total / 60))}</b><span>Total hours</span></div><div${p.overall.week_label ? ` title="Tracked hours, ${esc(p.overall.week_label)}"` : ""}><b>${p.overall.tenths_7d != null ? (p.overall.tenths_7d / 10).toFixed(1) : hrsShort(p.overall.minutes_7d)}</b><span>Past 7 days</span></div>` : ""}${self || Array.isArray(p.friends) ? `<a href="${self ? "/friends" : "#friends"}" class="kf"><b>${p.friend_count}</b><span>Friends</span></a>` : `<div><b>${p.friend_count}</b><span>Friends</span></div>`}</div>`;
   const nick = p.display_name || p.handle, prevs = (p.previous_names || []).filter(n => n.toLowerCase() !== nick.toLowerCase() && n.toLowerCase() !== p.handle.toLowerCase());
   const head = `<section class="ph${bannerG ? "" : " noart"}"${bannerG ? ` style="background:${artBg(bannerG.game_id, bannerG.name)}"` : ""}><div class="inr">
       <div>${avatar(p.avatar, 184)}${report}</div>
-      <div class="who"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span>${p.display_name && p.display_name !== p.handle ? ` <small style="font-size:15px;color:#c8d4e0">@${esc(p.handle)}</small>` : ""}</h1>
-      <div class="sub">${sub}</div>${badges}${np}<div class="acts">${actions}</div></div>${kpi}</div></section>`;
+      <div class="who"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
+      <div class="sub">${sub}</div>${np}${badges}<div class="acts">${actions}</div></div>${kpi}</div></section>`;
 
   const welcome = qs("welcome") && self ? `<div class="alert ok" style="margin-bottom:12px">Welcome to Fraglink. <a href="/download">Download the app</a> and sign in with the same account to start tracking. You can pick a picture in <a href="/settings">Settings</a>.${qs("sent") ? " We sent a link to confirm your email. Can't find it? Check your junk or spam folder." : ""}</div>` : "";
   const pendingDelete = self && p.delete_after ? `<div class="alert err" style="margin-bottom:12px">This account will be deleted on ${fullDate.format(new Date(p.delete_after))}. Sign in again to keep it.</div>` : "";
@@ -2279,8 +2379,7 @@ pages.profile = async () => {
   let ach = "";
   const M = p.milestones;
   if (M && Array.isArray(M.items) && M.items.length) {
-    const mark = it => it.game_id ? icon(it.game_id, it.game_name || "") : it.key === "hours" ? `<span>${esc((it.title || "").split(" ")[0])}</span>` : it.key === "streak" ? `<span>${esc(String(it.days || ""))}d</span>` : it.key === "library" ? `<span>${esc(String(it.count || ""))}</span>` : `<img src="/assets/mark.svg" alt="">`;
-    ach = sec("Milestones", `<div class="ms-grid">${M.items.map(it => `<div class="ms-tile"><div class="msi">${mark(it)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div>`, `${M.earned} earned`);
+    ach = sec("Milestones", `<div class="ms-grid">${M.items.map((it, i) => `<div class="ms-tile"><div class="msi">${msCrest(it, i)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div>`, `${M.earned} earned`);
   }
 
   // Mini activity: last 3 days, events + per-game daily totals
@@ -2299,14 +2398,20 @@ pages.profile = async () => {
   });
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played ${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)} for ${dur(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
+  const ACT_CAP = 8;
   let act = live ? `<div class="ma-day">Now</div><div class="ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing a game now" : `Playing ${gameLink(pres.game_id, pres.game_name)} now`}${pres.session_started_at ? ` <span class="ma-tm">for ${since(pres.session_started_at)}</span>` : ""}</span></div>` : "";
-  let lastDay = "";
+  let lastDay = "", shown = live ? 1 : 0, extraAct = 0;
   items.forEach(it => {
     const lbl = dayLabel(it.at);
-    act += (lbl !== lastDay ? `<div class="ma-day">${lbl}</div>` : "") + `<div class="ma-row">${it.html}</div>`;
+    const hide = shown >= ACT_CAP;
+    if (hide) extraAct++;
+    const extra = hide ? ` data-extra="1" hidden` : "";
+    act += (lbl !== lastDay ? `<div class="ma-day"${extra}>${lbl}</div>` : "") + `<div class="ma-row"${extra}>${it.html}</div>`;
     lastDay = lbl;
+    shown++;
   });
-  const mini = sec("Recent activity", `<div class="body mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}</div>`);
+  const moreAct = extraAct ? `<div class="seemore"><a href="#" data-actmore>See more</a></div>` : "";
+  const mini = sec("Recent activity", `<div class="body mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`);
 
   const friendStatus = f => {
     if (f.game_name) {
@@ -2334,6 +2439,15 @@ pages.profile = async () => {
   WOWAV.fill(root, p.handle);
   if (wowc) pullFreshWowCards();
   $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
+  const actMore = $("[data-actmore]", root);
+  if (actMore) actMore.addEventListener("click", e => {
+    e.preventDefault();
+    const box = actMore.closest(".mact"); if (!box) return;
+    const open = actMore.dataset.open === "1";
+    $$("[data-extra]", box).forEach(el => { el.hidden = open; });
+    actMore.dataset.open = open ? "0" : "1";
+    actMore.textContent = open ? "See more" : "Show less";
+  });
   const rp = $("[data-report-profile]", root);
   if (rp) rp.addEventListener("click", async e => {
     e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;

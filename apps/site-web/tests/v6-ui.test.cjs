@@ -76,7 +76,7 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(css, /\.nu \.card b\{[^}]*font-size:13px/);
   assert.match(css, /\.nu \.card \.btn\{flex-shrink:0\}/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.doesNotMatch(app, /See more/);
+  assert.match(app, /data-actmore>See more/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);
   assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);

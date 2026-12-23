@@ -12,6 +12,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Slogan is now "Time well played." on the app banner, About box, splash, installer, README and site copy.
 - Homepage tray-app screenshot now shows the current banner slogan, "Time well played."
 - Landing, homepage and profile layouts now follow the approved v6/v7 mockups more closely.
+- Signed-in homepage: Online · Playing sits under the username, recent games shows four titles with a collage for the rest, Friends online lists offline friends, and Friends' activity groups repeat sessions.
+- Profile: compact Playing badge, linked Steam / Battle.net / Discord icons under it, capped Recent activity with See more, and metallic shield milestone crests.
 
 ## [0.3.0-beta.11.3] - 2026-12-08
 
