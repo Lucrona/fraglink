@@ -3,11 +3,28 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
+const vm = require('node:vm');
 
 const root = path.join(__dirname, '..', 'static', 'assets');
 const css = fs.readFileSync(path.join(root, 'site.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const changelog = fs.readFileSync(path.join(__dirname, '..', 'pages', 'changelog.html'), 'utf8');
+
+function avatarHelpers() {
+  const start = app.indexOf('const esc =');
+  const glyphs = app.indexOf('const PRESET_GLYPHS');
+  const avatarFn = app.indexOf('function avatar(');
+  const homeFn = app.indexOf('function homeFriendAvatar(');
+  const afterHome = app.indexOf('\nconst artUrl', homeFn);
+  assert.ok(start >= 0 && glyphs > start && avatarFn > glyphs && homeFn > avatarFn && afterHome > homeFn);
+  const src = [
+    app.slice(start, app.indexOf('\n', start)),
+    app.slice(app.indexOf('const initial ='), app.indexOf('\n', app.indexOf('const tint ='))),
+    app.slice(glyphs, app.indexOf('\n', glyphs)),
+    app.slice(avatarFn, afterHome),
+  ].join('\n');
+  return vm.runInNewContext(src + '; ({ avatar, friendListAvatar, homeFriendAvatar, PRESET_GLYPHS })');
+}
 
 function homeFriendsBlock() {
   const start = app.indexOf('// Friends online: one continuous list');
@@ -19,7 +36,10 @@ function homeFriendsBlock() {
 
 test('home Friends online uses a tight status-dot row, not the old pills and summary', () => {
   const block = homeFriendsBlock();
-  assert.match(block, /class="dot \$\{st\}" title="\$\{stLabel\}"/);
+  assert.match(block, /homeFriendAvatar\(f, name, st, stLabel\)/);
+  assert.match(block, /homeFriendAvatar\(f, name, "offline", "Offline"\)/);
+  assert.doesNotMatch(block, /<span class="av">\$\{initial\(name\)\}<\/span>/);
+  assert.match(app, /class="dot \$\{st\}" title="\$\{esc\(stLabel\)\}"/);
   assert.match(block, /stLabel = st === "playing" \? "Playing" : st === "away" \? "Away" : "Online"/);
   assert.match(block, /\$\{st === "away" \? "Away" : "Online"\}/);
   assert.match(block, /listenText\(p\)/);
@@ -44,10 +64,44 @@ test('home Friends online uses a tight status-dot row, not the old pills and sum
   assert.match(block, /time \? `<span class="sep"/);
 });
 
+test('home Friends online renders preset and uploaded avatars, not only a tinted initial', () => {
+  const { homeFriendAvatar, PRESET_GLYPHS } = avatarHelpers();
+  const preset = homeFriendAvatar({ handle: 'cara', avatar: { kind: 'preset', preset: 3 } }, 'Cara', 'online', 'Online');
+  assert.match(preset, /class="fa has-av"/);
+  assert.match(preset, /class="av p c3/);
+  assert.ok(preset.includes(PRESET_GLYPHS[3]));
+  assert.match(preset, /class="dot online" title="Online"/);
+  assert.doesNotMatch(preset, /<span class="av">C<\/span>/);
+
+  const uploaded = homeFriendAvatar({
+    handle: 'drew',
+    avatar: { kind: 'upload', url_32: '/api/v1/avatars/u/hash-32.webp', url_64: '/api/v1/avatars/u/hash-64.webp', url_184: '/api/v1/avatars/u/hash-184.webp' },
+  }, 'Drew', 'playing', 'Playing');
+  assert.match(uploaded, /class="fa has-av"/);
+  assert.match(uploaded, /<img src="\/api\/v1\/avatars\/u\/hash-32\.webp"/);
+  assert.match(uploaded, /class="dot playing" title="Playing"/);
+  assert.doesNotMatch(uploaded, /<span class="av">D<\/span>/);
+
+  const missing = homeFriendAvatar({ handle: 'erin' }, 'Erin', 'away', 'Away');
+  assert.match(missing, /<span class="av">E<\/span>/);
+  assert.match(missing, /class="dot away" title="Away"/);
+  assert.doesNotMatch(missing, /has-av/);
+
+  const offline = homeFriendAvatar({
+    handle: 'finn',
+    avatar: { kind: 'upload', url_32: '/api/v1/avatars/u/off-32.webp', url_64: '/api/v1/avatars/u/off-64.webp', url_184: '/api/v1/avatars/u/off-184.webp' },
+  }, 'Finn', 'offline', 'Offline');
+  assert.match(offline, /<img src="\/api\/v1\/avatars\/u\/off-32\.webp"/);
+  assert.match(offline, /class="dot offline" title="Offline"/);
+});
+
 test('home Friends online CSS matches the approved tight layout and stays scoped', () => {
   assert.match(css, /\.home42 \.fr42 \.fa \.dot\.playing\{background:#4cc94c/);
   assert.match(css, /\.home42 \.fr42 \.fa \.dot\.online\{background:#6ea0cc\}/);
   assert.match(css, /\.home42 \.fr42 \.fa \.dot\.away\{background:#e6a93a\}/);
+  assert.match(css, /\.home42 \.fr42 \.fa\{[^}]*overflow:visible/);
+  assert.match(css, /\.home42 \.fr42 \.fa\.has-av\{background:none;border:0;padding:0\}/);
+  assert.match(css, /\.home42 \.fr42 \.fa \.dot\{[^}]*z-index:1/);
   assert.match(css, /\.home42 \.fr42 \.gm \.line\{display:flex;align-items:baseline;gap:5px;min-width:0;flex:0 1 auto\}/);
   assert.match(css, /\.home42 \.fr42 \.gm \.tm\{flex:none;margin-left:0;[^}]*border-bottom:0\}/);
   assert.doesNotMatch(css, /\.home42 \.fhd\{/);
@@ -64,6 +118,23 @@ test('the /friends page renderer is unchanged', () => {
   assert.doesNotMatch(block, /class="dot /);
   assert.doesNotMatch(block, /stLabel/);
   assert.match(block, /class="fr" data-h="/);
+  assert.match(block, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
+  assert.match(block, /friendListAvatar\(r\.avatar, 32, r\.handle, r\.display_name \|\| r\.handle\)/);
+});
+
+test('/friends and profile Friends cards render uploaded and preset avatars', () => {
+  const { friendListAvatar, PRESET_GLYPHS } = avatarHelpers();
+  const preset = friendListAvatar({ kind: 'preset', preset: 0 }, 32, 'cara', 'Cara');
+  assert.match(preset, /class="av p c0/);
+  assert.ok(preset.includes(PRESET_GLYPHS[0]));
+  const uploaded = friendListAvatar({ kind: 'upload', url_32: '/a-32.webp', url_64: '/a-64.webp', url_184: '/a-184.webp' }, 32, 'drew', 'Drew');
+  assert.match(uploaded, /<img src="\/a-32\.webp"/);
+  const missing = friendListAvatar(null, 32, 'erin', 'Erin');
+  assert.match(missing, /class="fa /);
+  assert.match(missing, />E</);
+  assert.match(app, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
+  assert.match(css, /\.fr \.av,\.fr \.fa\{width:32px;height:32px;flex:none\}/);
+  assert.match(css, /\.flist \.fi \.av,\.flist \.fi \.fa\{width:32px;height:32px;flex:none;box-sizing:border-box\}/);
 });
 
 test('changelog mentions the tighter Friends online list', () => {

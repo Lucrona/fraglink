@@ -328,6 +328,18 @@ function avatar(a, size, extra) {
   if (a.kind === "preset") return `<span class="av p c${a.preset % 6} ${x}" style="${st};font-size:${Math.round(size * 0.46)}px" aria-hidden="true">${PRESET_GLYPHS[a.preset % 12]}</span>`;
   return `<span class="av c${(a.color || 0) % 6} ${x}" style="${st}"><img class="mk" src="/assets/mark.svg" alt=""></span>`;
 }
+/** Friends-list picture: uploaded photo, preset glyph, or default mark. Tinted initial only if the API omitted avatar. */
+function friendListAvatar(a, size, handle, name) {
+  if (a) return avatar(a, size);
+  return `<div class="fa ${tint(handle || "")}">${initial(name || handle)}</div>`;
+}
+/** Homepage Friends online tile: real avatar plus a corner presence dot. */
+function homeFriendAvatar(f, name, st, stLabel) {
+  const size = 28;
+  const pic = f && f.avatar ? avatar(f.avatar, size) : `<span class="av">${initial(name)}</span>`;
+  const cls = f && f.avatar ? "has-av" : tint((f && f.handle) || "");
+  return `<div class="fa ${cls}">${pic}<span class="dot ${st}" title="${esc(stLabel)}"></span></div>`;
+}
 const artUrl = appid => appid ? `/api/v1/art/${encodeURIComponent(appid)}.jpg` : null;
 /* Banner art by game id (server picks Steam / Discord directory / admin upload). */
 const gartUrl = id => id && !isUnlisted(id) ? `/api/v1/game-art/${encodeURIComponent(id)}.jpg` : null;
@@ -1296,7 +1308,7 @@ pages.home = async () => {
         const p = f.presence || { status: "offline" }, name = f.display_name || f.handle;
         if (!p || p.status === "offline") {
           const seen = lastSeen42(p && p.last_seen);
-          return `<div class="fr off"><div class="fa ${tint(f.handle)}"><span class="av">${initial(name)}</span><span class="dot offline" title="Offline"></span></div><div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div><div class="gm idle">${esc(seen)}</div></div></div>`;
+          return `<div class="fr off">${homeFriendAvatar(f, name, "offline", "Offline")}<div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div><div class="gm idle">${esc(seen)}</div></div></div>`;
         }
         const st = p.game_name ? "playing" : p.status;
         const stLabel = st === "playing" ? "Playing" : st === "away" ? "Away" : "Online";
@@ -1312,7 +1324,7 @@ pages.home = async () => {
         } else {
           sub = `<div class="gm idle${st === "away" ? " away" : ""}">${st === "away" ? "Away" : "Online"}</div>`;
         }
-        return `<div class="fr"><div class="fa ${tint(f.handle)}"><span class="av">${initial(name)}</span><span class="dot ${st}" title="${stLabel}"></span></div><div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div>${sub}</div></div>`;
+        return `<div class="fr">${homeFriendAvatar(f, name, st, stLabel)}<div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div>${sub}</div></div>`;
       };
       const shown = on.concat(off.slice(0, 6));
       const rows = shown.map(rowOf).join("");
@@ -2500,7 +2512,7 @@ pages.profile = async () => {
     const cls = f.status === "online" ? "on" : f.status === "away" ? "away" : "off";
     return `<div class="fstate ${cls}">${label}</div>`;
   };
-  const fr = Array.isArray(p.friends) ? sec("Friends", `<div class="body">${p.friends.length ? `<div class="flist">${p.friends.map(f => `<div class="fi"><a href="/u/${encodeURIComponent(f.handle)}">${avatar(f.avatar, 32)}</a><div class="who"><a class="nm" href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${friendStatus(f)}</div></div>`).join("")}</div>` : `<span class="empty">No friends yet.</span>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
+  const fr = Array.isArray(p.friends) ? sec("Friends", `<div class="body">${p.friends.length ? `<div class="flist">${p.friends.map(f => `<div class="fi"><a href="/u/${encodeURIComponent(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}</a><div class="who"><a class="nm" href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${friendStatus(f)}</div></div>`).join("")}</div>` : `<span class="empty">No friends yet.</span>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
   const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
   const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
@@ -2590,7 +2602,7 @@ function friendRow(f, opts) {
   const st = p.status === "online" ? (p.game_name ? "● playing" : "● online") : p.status === "away" ? "away" : "offline";
   const game = p.status !== "offline" && p.game_name ? `<div class="gm">${iconLink(p.game_id, p.game_name)}${isUnlisted(p.game_id) ? "Playing a game" : gameLink(p.game_id, p.game_name)}</div>` : "";
   const custom = p.status !== "offline" && p.custom_status ? `<div class="gm">${esc(p.custom_status)}</div>` : "";
-  return `<div class="fr" data-h="${esc(f.handle)}">${f.avatar ? avatar(f.avatar, 32) : `<div class="fa ${tint(f.handle)}">${initial(f.display_name || f.handle)}</div>`}<div class="who">
+  return `<div class="fr" data-h="${esc(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}<div class="who">
     <div class="nm"><span><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${f.display_name && f.display_name !== f.handle ? ` <small>${esc(f.handle)}</small>` : ""}</span><span class="st ${esc(p.status || "")}">${st}</span></div>${game}${custom}</div>
     ${opts && opts.actions ? `<div class="acts">${opts.actions}</div>` : ""}</div>`;
 }
@@ -2607,9 +2619,9 @@ pages.friends = async () => {
     catch (e) { if (!token()) return requireLogin(); showErr(msg, e); return; }
     await loadIcons([].concat(fl.friends.map(f => f.presence && f.presence.game_id), act.items.map(i => i.game_id)));
     const btns = `<button class="btn sm" data-act="remove">Remove</button>`;
-    const reqIn = fl.incoming.map(r => `<div class="fr" data-h="${esc(r.handle)}"><div class="fa ${tint(r.handle)}">${initial(r.display_name || r.handle)}</div><div class="who"><div class="nm"><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a></div><div class="gm">wants to be friends${r.message ? ` — “${esc(r.message)}”` : ""}</div></div>
+    const reqIn = fl.incoming.map(r => `<div class="fr" data-h="${esc(r.handle)}">${friendListAvatar(r.avatar, 32, r.handle, r.display_name || r.handle)}<div class="who"><div class="nm"><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a></div><div class="gm">wants to be friends${r.message ? ` — “${esc(r.message)}”` : ""}</div></div>
       <div class="acts"><button class="btn sm dl" data-act="accept">Accept</button><button class="btn sm" data-act="decline">Decline</button><button class="btn sm" data-act="block">Block</button></div></div>`).join("");
-    const reqOut = fl.outgoing.map(r => `<div class="fr" data-h="${esc(r.handle)}"><div class="fa ${tint(r.handle)}">${initial(r.handle)}</div><div class="who"><div class="nm"><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a></div><div class="gm">request sent ${dateFmt.format(new Date(r.created_at))}</div></div>
+    const reqOut = fl.outgoing.map(r => `<div class="fr" data-h="${esc(r.handle)}">${friendListAvatar(r.avatar, 32, r.handle, r.display_name || r.handle)}<div class="who"><div class="nm"><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a></div><div class="gm">request sent ${dateFmt.format(new Date(r.created_at))}</div></div>
       <div class="acts"><button class="btn sm" data-act="cancel">Cancel</button></div></div>`).join("");
     let feed = "", last = "";
     act.items.slice(0, 20).forEach(i => {
