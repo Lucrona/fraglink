@@ -264,10 +264,13 @@
   // list): friends just see "Playing a game" (the server sends game_id "unlisted").
   const UNLISTED = 'unlisted';
   const customOf = f => ((f.presence && f.presence.custom_status) || f.custom || '').trim();
+  // Same Spotify mark as the website. Fill is official green so the 16–18 px slot stays crisp.
+  const SPOTIFY_PATH = 'M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z';
+  const spotifyIco = () => `<svg class="sp-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#1DB954" d="${SPOTIFY_PATH}"/></svg>`;
   function listenText(f) {
     const p = f.presence || {}, L = p.listening_to || f.listening_to;
     if (!L || !L.track || f.kind === 'playing' || f.kind === 'fof' || f.kind === 'off') return '';
-    return L.artist && L.artist !== 'Unknown artist' ? `${L.track} — ${L.artist}` : L.track;
+    return L.artist && L.artist !== 'Unknown artist' ? `${L.track} - ${L.artist}` : L.track;
   }
   function statusText(f) {
     if ((f.kind === 'playing' || f.kind === 'fof') && f.game === UNLISTED) return 'Playing a game' + (f.away ? ' (Away)' : '');
@@ -281,19 +284,23 @@
   const friendRank = f => (f.kind === 'playing' || f.kind === 'fof') ? 0 : f.kind === 'off' ? 3 : (f.status === 'Away' || f.away) ? 2 : 1;
   function row(f, cls = '') {
     // Options > Appearance "Icon next to name": game icon (default; the game they're playing,
-    // an empty slot / just the status dot otherwise) or their avatar
+    // a Spotify icon while listening, an empty slot / just the status dot otherwise) or their avatar
     const mode = nameIcon(), inGame = !!(f.game && f.kind !== 'off');
-    const icon = mode === 'game' && inGame ? `<i class="gi">${friendGameIcon(f.game)}</i>` : '<i class="noicon"></i>';
+    const listen = listenText(f);
+    const showGameIco = mode === 'game' && inGame;
+    const showSpotIco = mode === 'game' && !inGame && !!listen;
+    const icon = showGameIco ? `<i class="gi">${friendGameIcon(f.game)}</i>` : showSpotIco ? `<i class="gi sp">${spotifyIco()}</i>` : '<i class="noicon"></i>';
     const info = f.kind === 'playing' || f.kind === 'fof' ? f.server : f.kind === 'off' ? (f.last ? 'Last online ' + f.last : '') : (f.info || '');
     // data-dot / data-ini: the Flat themes draw a letter avatar with a status dot (themes-flat.css)
     const dot = f.kind === 'off' ? 'off' : f.away || /away/i.test(f.status || '') ? 'away' : /busy|disturb/i.test(f.status || '') ? 'busy' : 'on';
-    // data-ico: which icon sits by the name; data-gm: a game icon is shown in the slot;
+    // data-ico: which icon sits by the name; data-gm: a game or Spotify icon is shown in the slot;
     // data-noav: no picture box (flat themes draw just the status dot)
-    // Game icon mode: only the game icon (or status dot). Avatar mode: only the friend's picture.
+    // Game icon mode: game icon, Spotify icon, or status dot. Avatar mode: only the friend's picture.
     const av = mode === 'avatar' ? rowAvatar(f) : '';
-    const listen = listenText(f);
-    const st = statusText(f);
-    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${mode === 'game' && inGame ? ' data-gm' : ''}${av || (mode === 'game' && inGame) ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status${listen ? ' listen' : ''}" data-tip="${esc(st)}">${esc(st)}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
+    // Status column: Song - Artist (narrow). Hover keeps the full Listening to line.
+    const st = listen ? listen : statusText(f);
+    const stTip = listen ? ('Listening to ' + listen) : st;
+    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${showGameIco || showSpotIco ? ' data-gm' : ''}${av || showGameIco || showSpotIco ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status${listen ? ' listen' : ''}" data-tip="${esc(stTip)}">${esc(st)}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
   }
   function sec(key, label, cls, n) {
     const c = state.collapsed[key];
@@ -1579,8 +1586,8 @@
     // hover: the game with its detail (WoW realm), e.g. "Playing World of Warcraft: Forever · Frostmourne"
     const detail = SHOW_REALM && game && np.detail ? ' · ' + np.detail : '';
     const tipTxt = detail && txt.includes(game) ? txt.replace(game, game + detail) : txt;
-    // the game's 16 px icon and its name (no "Playing"; the hover says it), nothing when not in a game
-    const stIcon = game && txt.startsWith(game) ? `<i class="st-gi">${gameIcon(ensureGame(np.game_id, np.name))}</i>` : '';
+    // the game's 16 px icon and its name (no "Playing"; the hover says it), or the Spotify icon next to Listening to
+    const stIcon = game && txt.startsWith(game) ? `<i class="st-gi">${gameIcon(ensureGame(np.game_id, np.name))}</i>` : myListen && txt.startsWith('Listening to ') ? `<i class="st-gi sp">${spotifyIco()}</i>` : '';
     btn.querySelector('span').innerHTML = stIcon + `<b class="st-txt">${esc(txt)}</b>`; btn.dataset.tip = (detail ? '' : game && txt.startsWith(game) ? 'Playing ' : myListen && txt.startsWith('Listening to ') ? '' : 'Status: ') + tipTxt + (auto ? ' (no keyboard or mouse input for 10 minutes)' : '');
     btn.dataset.st = shownStatus();
     const me = realMode() && LIVE.friends.me ? LIVE.friends.me : ME.name;

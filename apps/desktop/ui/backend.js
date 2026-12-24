@@ -157,7 +157,7 @@
     syncCancel: () => { sync.pairing = null; return ok(); },
     syncNow: () => ok(),
     syncSignOut: () => { sync.signed_in = false; sync.user = null; return ok(); },
-    friends: () => ok(sync.signed_in ? { signed_in: true, connected: true, me: sync.user, list: mockFriends, muted } : { signed_in: false, connected: false, me: null, list: null, muted: [] }),
+    friends: () => ok(sync.signed_in ? { signed_in: true, connected: true, me: sync.user, list: mockFriends, muted, listening_to: { track: 'Midnight City', artist: 'M83', source: 'spotify' } } : { signed_in: false, connected: false, me: null, list: null, muted: [] }),
     friendsRefresh: () => ok(),
     syncLogin: () => ok(),
     syncSignup: () => ok(),

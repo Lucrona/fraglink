@@ -16,6 +16,7 @@ pub fn friend_rank(status: &str, in_game: bool) -> u8 {
 }
 
 /// Status column text. Playing a game never also says "Online".
+/// Listening friends show "Song - Artist" so the narrow column is readable.
 pub fn friend_status_text(
     status: &str,
     game_name: Option<&str>,
@@ -33,7 +34,7 @@ pub fn friend_status_text(
         };
     }
     if let Some(listen) = listening.map(str::trim).filter(|s| !s.is_empty()) {
-        return format!("Listening to {listen}");
+        return listen.to_string();
     }
     if let Some(c) = custom.map(str::trim).filter(|s| !s.is_empty()) {
         return c.to_string();
@@ -43,6 +44,11 @@ pub fn friend_status_text(
     } else {
         "Online".into()
     }
+}
+
+/// Hover tooltip for a listening friend row.
+pub fn friend_listen_tip(listening: &str) -> String {
+    format!("Listening to {}", listening.trim())
 }
 
 #[cfg(test)]
@@ -72,12 +78,16 @@ mod tests {
     #[test]
     fn playing_does_not_also_say_online() {
         assert_eq!(
-            friend_status_text("online", Some("Dota 2"), Some("Song — Artist"), None),
+            friend_status_text("online", Some("Dota 2"), Some("Song - Artist"), None),
             "Dota 2"
         );
         assert_eq!(
-            friend_status_text("online", None, Some("Song — Artist"), None),
-            "Listening to Song — Artist"
+            friend_status_text("online", None, Some("Song - Artist"), None),
+            "Song - Artist"
+        );
+        assert_eq!(
+            friend_listen_tip("Song - Artist"),
+            "Listening to Song - Artist"
         );
         assert_eq!(
             friend_status_text("online", None, None, Some("Looking to Play")),

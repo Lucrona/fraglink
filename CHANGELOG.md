@@ -23,7 +23,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### New
 - Listening to: while Spotify is playing on this PC, friends can see the track. A game always shows as Playing first; when the game closes, Listening to comes back if Spotify is still on. Pause, Invisible, or turning Show Spotify status off clears it. No Spotify login.
-- Friends list shows Listening to for friends who are listening and not in a game, in Cobalt, Flat Navy and Flat Grey, with the full line on hover.
+- Friends list Status column shows Song - Artist in Spotify green for friends who are listening and not in a game, in Cobalt, Flat Navy and Flat Grey. Hover shows Listening to Song - Artist. In Game icon mode a small Spotify icon sits in the game-icon slot; Avatar mode still shows their picture. Your own header still says Listening to, with the same small Spotify icon.
 - Friends list order matches the website: in a game, then Online (including Listening to), then Away, then Offline.
 - Toast when you unlock a Milestone. Options › General has "When I unlock a Milestone", on by default. Already-earned Milestones are not toasted on startup.
 - Tray menu: Show Spotify status, Invisible, Open Profile, and Open Milestones.

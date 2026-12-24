@@ -78,6 +78,8 @@ body.skin-dark .xf-head span + span { border-left: 1px solid #3a3e46; box-shadow
 body.skin-dark .xf-grid .c-name { width: 36%; } body.skin-dark .xf-grid .c-status { width: 30%; } body.skin-dark .xf-grid .c-info { display: block; width: 34%; color: #9fb4d6; }
 body.skin-dark .xf-row .c-name, body.skin-dark .xf-row .c-status, body.skin-dark .xf-row .c-info { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 body.skin-dark .xf-row .c-status.listen { color: #1ed760; }
+body.skin-dark .xf-row .gi.sp, body.skin-dark .xf-row .gi.sp svg { width: 16px; height: 15px; display: block; }
+body.skin-dark .st-btn .st-gi.sp, body.skin-dark .st-btn .st-gi.sp svg { width: 16px; height: 16px; display: block; }
 body.skin-dark .xf-row:hover { background: #13254a; }
 body.skin-dark .xf-row.sel { background: var(--dk-blue2, #1f4f9e); }
 body.skin-dark .xf-list .gs-h, body.skin-dark .xf-list .gs-c { display: none; }
