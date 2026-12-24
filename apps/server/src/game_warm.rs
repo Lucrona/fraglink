@@ -202,9 +202,11 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
         Option<bool>,
         Option<DateTime<Utc>>,
         i32,
+        Option<String>,
+        Option<serde_json::Value>,
     )> = sqlx::query_as(
         "SELECT game_id, details_ok, details_fetched_at, details_fail_count,
-                news_ok, news_fetched_at, news_fail_count
+                news_ok, news_fetched_at, news_fail_count, details_kind, details_json
          FROM game_feed_cache",
     )
     .fetch_all(&st.db)
@@ -218,10 +220,12 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
             Option<bool>,
             Option<DateTime<Utc>>,
             i32,
+            Option<String>,
+            Option<serde_json::Value>,
         ),
     > = cache
         .into_iter()
-        .map(|(id, a, b, c, d, e, f)| (id, (a, b, c, d, e, f)))
+        .map(|(id, a, b, c, d, e, f, g, h)| (id, (a, b, c, d, e, f, g, h)))
         .collect();
 
     let meta: Vec<(String, Option<String>)> =
@@ -246,8 +250,26 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
 
     for (rank, g) in order.into_iter().enumerate() {
         let admin = meta.get(&g.id).and_then(|s| s.as_deref());
-        let row = cache.get(&g.id).cloned().map(CacheTimes::from_row);
-        let due = compute_warm_due_at(&g.id, g.appid, admin, row, &ttl);
+        let cached = cache.get(&g.id).cloned();
+        let wiki_stale = cached.as_ref().is_some_and(|c| {
+            let wiki = c.6.as_deref() == Some("wiki")
+                || c.7
+                    .as_ref()
+                    .and_then(|v| v.get("kind"))
+                    .and_then(|k| k.as_str())
+                    == Some("wiki");
+            wiki && c.0 == Some(true)
+                && !c
+                    .7
+                    .as_ref()
+                    .is_some_and(crate::game_wiki::wiki_payload_current)
+        });
+        let row = cached.map(|c| CacheTimes::from_row((c.0, c.1, c.2, c.3, c.4, c.5)));
+        let due = if wiki_stale {
+            DueAt::Now
+        } else {
+            compute_warm_due_at(&g.id, g.appid, admin, row, &ttl)
+        };
         ids.push(g.id);
         names.push(g.name);
         appids.push(g.appid.map(|n| n as i32));

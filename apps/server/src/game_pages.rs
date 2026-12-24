@@ -850,7 +850,17 @@ async fn game_info(
     let details = cached
         .as_ref()
         .and_then(|(j, ok)| if *ok == Some(true) { j.clone() } else { None });
-    let parsed = details.as_ref().map(info_from_details).unwrap_or_default();
+    let parsed = details
+        .as_ref()
+        .map(|v| {
+            let info = info_from_details(v);
+            if v.get("kind").and_then(|k| k.as_str()) == Some("wiki") {
+                crate::game_wiki::tidy_info(info)
+            } else {
+                info
+            }
+        })
+        .unwrap_or_default();
     let wiki = details
         .as_ref()
         .and_then(crate::game_wiki::bits_from_cached);
@@ -1395,6 +1405,12 @@ pub(crate) async fn game_needs_refresh(
             st.cfg.game_store_ttl_secs,
         )
         .await?
+    {
+        return Ok(true);
+    }
+    if need_details
+        && appid.is_none()
+        && crate::game_wiki::cached_wiki_outdated(st, game_id).await?
     {
         return Ok(true);
     }
