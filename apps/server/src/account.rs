@@ -51,6 +51,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/forgot", post(forgot))
         .route("/api/v1/auth/reset", post(reset_password))
         .route("/api/v1/me/profile", post(save_profile))
+        .route("/api/v1/me/spotify", post(save_spotify))
         .route("/api/v1/me/sessions", get(sessions))
         .route("/api/v1/me/sessions/{id}", delete(revoke_session))
         .route("/api/v1/me/sessions/revoke_all", post(revoke_all))
@@ -113,11 +114,17 @@ pub async fn me_extra(st: &AppState, uid: Uuid) -> ApiResult<Value> {
     .bind(uid)
     .fetch_one(&st.db)
     .await?;
+    let (spotify_url, show_spotify_status): (Option<String>, bool) =
+        sqlx::query_as("SELECT spotify_url, show_spotify_status FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&st.db)
+            .await?;
     Ok(json!({
         "avatar": avatars::avatar_json(uid, kind.as_deref(), hash.as_deref(), preset),
         "about": about, "location": location, "gaming_style": style, "rig": rig,
         "favorite_genres": favorite_genres, "usually_on": usually_on,
         "voice_chat": voice_chat, "gaming_region": gaming_region,
+        "spotify_url": spotify_url, "show_spotify_status": show_spotify_status,
         "public_profile": public, "show_friends": show_friends,
         "is_minor": is_minor(st, uid).await?,
         "privacy": privacy_view(&privacy),
@@ -558,6 +565,71 @@ async fn save_profile(
         if age < 18 {
             set_minor(&st, a.user.id, true).await?;
         }
+    }
+    me_extra(&st, a.user.id).await.map(Json)
+}
+
+#[derive(Deserialize)]
+struct SpotifyReq {
+    url: Option<String>,
+    show_spotify_status: Option<bool>,
+}
+
+/// Accept a Spotify username or an `open.spotify.com/user/...` profile link.
+pub fn normalize_spotify(raw: &str) -> Result<Option<String>, AppError> {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    let user = if let Some(rest) = s
+        .strip_prefix("https://open.spotify.com/user/")
+        .or_else(|| s.strip_prefix("http://open.spotify.com/user/"))
+        .or_else(|| s.strip_prefix("open.spotify.com/user/"))
+    {
+        rest.split(['?', '/', '#']).next().unwrap_or("").to_string()
+    } else if s.contains("://") || s.contains('/') {
+        return Err(AppError::bad_request(
+            "invalid_spotify",
+            "Use a Spotify username or an open.spotify.com/user/… link.",
+        ));
+    } else {
+        s.to_string()
+    };
+    let ok = !user.is_empty()
+        && user.len() <= 64
+        && user
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'));
+    if !ok {
+        return Err(AppError::bad_request(
+            "invalid_spotify",
+            "Use a Spotify username or an open.spotify.com/user/… link.",
+        ));
+    }
+    Ok(Some(format!("https://open.spotify.com/user/{user}")))
+}
+
+async fn save_spotify(
+    State(st): State<AppState>,
+    a: AuthUser,
+    headers: HeaderMap,
+    Json(r): Json<SpotifyReq>,
+) -> ApiResult<Json<Value>> {
+    api::check_origin(&a, &headers, &st)?;
+    if let Some(url) = r.url {
+        let stored = normalize_spotify(&url)?;
+        sqlx::query("UPDATE users SET spotify_url = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(stored)
+            .execute(&st.db)
+            .await?;
+    }
+    if let Some(show) = r.show_spotify_status {
+        sqlx::query("UPDATE users SET show_spotify_status = $2 WHERE id = $1")
+            .bind(a.user.id)
+            .bind(show)
+            .execute(&st.db)
+            .await?;
     }
     me_extra(&st, a.user.id).await.map(Json)
 }

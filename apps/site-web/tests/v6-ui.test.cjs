@@ -11,9 +11,9 @@ const layout = fs.readFileSync(path.join(root, 'layout.html'), 'utf8');
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
 const build = fs.readFileSync(path.join(root, 'build.py'), 'utf8');
 
-test('navbar logo is 28px and the BETA badge sits inline beside the wordmark', () => {
-  assert.match(layout, /width="132" height="28"/);
-  assert.match(css, /\.logo img\{height:28px;width:auto\}/);
+test('navbar logo is 34px and the BETA badge sits inline beside the wordmark', () => {
+  assert.match(layout, /width="160" height="34"/);
+  assert.match(css, /\.logo img\{height:34px;width:auto\}/);
   assert.match(css, /\.logo \.beta\{position:static;transform:none;/);
   assert.doesNotMatch(css, /\.logo \.beta\{position:absolute/);
   const nav = layout.match(/<nav class="nav">[\s\S]*?<\/nav>/)[0];
@@ -62,8 +62,8 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /"MMO", "FPS", "Hero shooter"/);
   assert.match(app, /"Weeknights", "Weekends", "Evenings & weekends"/);
   assert.match(app, /"Discord", "In-game voice", "TeamSpeak"/);
-  assert.match(app, /"OCE \(GMT\+10\/\+11\)", "NA West \(GMT-8\)", "NA Central \(GMT-6\)"/);
-  assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)"/);
+  assert.match(app, /"OCE \(GMT\+10\/\+11\)", "NZ \(GMT\+12\/\+13\)", "NA West \(GMT-8\)", "NA Mountain \(GMT-7\)", "NA Central \(GMT-6\)"/);
+  assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)", "South Asia \(GMT\+5:30\)", "SEA \(GMT\+8\)"/);
   assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
   assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
   assert.match(app, /<h3>About me<\/h3>/);
@@ -76,7 +76,7 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(css, /\.nu \.card b\{[^}]*font-size:13px/);
   assert.match(css, /\.nu \.card \.btn\{flex-shrink:0\}/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.doesNotMatch(app, /See more/);
+  assert.match(app, /data-actmore>See more »/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);
   assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);
