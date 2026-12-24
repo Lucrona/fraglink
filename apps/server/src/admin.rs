@@ -2863,56 +2863,6 @@ async fn audit_list(
     })))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn roles_rank() {
-        assert!(Role::Owner > Role::Admin && Role::Admin > Role::Moderator);
-        assert_eq!(Role::parse("admin"), Some(Role::Admin));
-        assert_eq!(Role::parse("root"), None);
-        assert_eq!(rank(None), 0);
-        let p = permissions(Role::Moderator);
-        assert_eq!(p["games"], false);
-        assert_eq!(p["ban"], true);
-        assert_eq!(permissions(Role::Admin)["manage_admins"], false);
-        assert_eq!(permissions(Role::Owner)["manage_admins"], true);
-    }
-
-    #[test]
-    fn folder_hints() {
-        assert_eq!(
-            norm_hint("World of Warcraft\\_retail_").as_deref(),
-            Some("/world of warcraft/_retail_/")
-        );
-        assert_eq!(norm_hint("/wow/").as_deref(), Some("/wow/"));
-        assert_eq!(norm_hint("C:/x"), None);
-        assert_eq!(norm_hint("../x"), None);
-        assert_eq!(norm_hint(" / "), None);
-    }
-
-    #[test]
-    fn temp_passwords() {
-        let p = temp_password();
-        assert_eq!(p.len(), 17);
-        assert!(p.chars().count() >= 10);
-        assert_ne!(p, temp_password());
-        assert_eq!(strip_ansi("\u{1b}[2mx\u{1b}[0m WARN y"), "x WARN y");
-    }
-
-    #[test]
-    fn release_shas_match_on_prefix() {
-        assert!(sha_eq(
-            "ad20dddbedbb0a3b1b17a672b5c610116b761104",
-            "ad20ddd"
-        ));
-        assert!(sha_eq("AD20DDD", "ad20ddd"));
-        assert!(!sha_eq("unknown", "ad20ddd"));
-        assert!(!sha_eq("aaaaaaa", "bbbbbbb"));
-    }
-}
-
 #[derive(Deserialize)]
 struct StatusBody {
     lifecycle: String,
@@ -3205,6 +3155,10 @@ async fn steam_find(name: &str) -> Option<(u32, String)> {
     let v: Value = reqwest::Client::new()
         .get(format!("{base}/api/storesearch/"))
         .query(&[("term", name), ("cc", "US"), ("l", "english")])
+        .header(
+            reqwest::header::ACCEPT_LANGUAGE,
+            crate::game_pages::FEED_ACCEPT_LANGUAGE,
+        )
         .timeout(std::time::Duration::from_secs(8))
         .send()
         .await
@@ -4277,7 +4231,12 @@ async fn steam_check(
                 ("appids", a.to_string()),
                 ("filters", "basic".into()),
                 ("cc", "US".into()),
+                ("l", "english".into()),
             ])
+            .header(
+                reqwest::header::ACCEPT_LANGUAGE,
+                crate::game_pages::FEED_ACCEPT_LANGUAGE,
+            )
             .timeout(std::time::Duration::from_secs(8))
             .send()
             .await;
@@ -4453,4 +4412,54 @@ async fn reset_link(
     )
     .await?;
     Ok(Json(json!({ "sent": true })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn roles_rank() {
+        assert!(Role::Owner > Role::Admin && Role::Admin > Role::Moderator);
+        assert_eq!(Role::parse("admin"), Some(Role::Admin));
+        assert_eq!(Role::parse("root"), None);
+        assert_eq!(rank(None), 0);
+        let p = permissions(Role::Moderator);
+        assert_eq!(p["games"], false);
+        assert_eq!(p["ban"], true);
+        assert_eq!(permissions(Role::Admin)["manage_admins"], false);
+        assert_eq!(permissions(Role::Owner)["manage_admins"], true);
+    }
+
+    #[test]
+    fn folder_hints() {
+        assert_eq!(
+            norm_hint("World of Warcraft\\_retail_").as_deref(),
+            Some("/world of warcraft/_retail_/")
+        );
+        assert_eq!(norm_hint("/wow/").as_deref(), Some("/wow/"));
+        assert_eq!(norm_hint("C:/x"), None);
+        assert_eq!(norm_hint("../x"), None);
+        assert_eq!(norm_hint(" / "), None);
+    }
+
+    #[test]
+    fn temp_passwords() {
+        let p = temp_password();
+        assert_eq!(p.len(), 17);
+        assert!(p.chars().count() >= 10);
+        assert_ne!(p, temp_password());
+        assert_eq!(strip_ansi("\u{1b}[2mx\u{1b}[0m WARN y"), "x WARN y");
+    }
+
+    #[test]
+    fn release_shas_match_on_prefix() {
+        assert!(sha_eq(
+            "ad20dddbedbb0a3b1b17a672b5c610116b761104",
+            "ad20ddd"
+        ));
+        assert!(sha_eq("AD20DDD", "ad20ddd"));
+        assert!(!sha_eq("unknown", "ad20ddd"));
+        assert!(!sha_eq("aaaaaaa", "bbbbbbb"));
+    }
 }

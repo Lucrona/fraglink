@@ -37,6 +37,9 @@ pub(crate) const MAX_FEED_ITEMS: usize = 80;
 pub(crate) const STEAM_NEWS_FETCH: usize = 100;
 pub(crate) const MAX_FEED_BYTES: usize = 512_000;
 pub(crate) const FEED_UA: &str = "Fraglink/1.0 (https://playfraglink.com; hello@playfraglink.com)";
+/// Ask Steam, Wikipedia, and news hosts for English copy. Steam's store CDN
+/// otherwise keys cache entries on the last locale it saw.
+pub(crate) const FEED_ACCEPT_LANGUAGE: &str = "en-US,en;q=0.9";
 const VIEW_WAIT: Duration = Duration::from_secs(2);
 const BACKOFF_CAP_SECS: u64 = 7 * 86_400;
 const MOST_PLAYED: i64 = 8;
@@ -1455,7 +1458,7 @@ async fn refresh_store(st: &AppState, game_id: &str, appid: u32) -> anyhow::Resu
     if !acquire(st) {
         return Ok(());
     }
-    let url = format!("{base}/api/appdetails?appids={appid}");
+    let url = steam_appdetails_url(&base, appid);
     let body = fetch_text(&url).await;
     match body.and_then(|t| parse_appdetails(&t, appid)) {
         Ok(data) => {
@@ -1475,6 +1478,17 @@ async fn refresh_store(st: &AppState, game_id: &str, appid: u32) -> anyhow::Resu
         }
     }
     Ok(())
+}
+
+/// Steam store `appdetails` URL. `l=english` and `cc=us` pin the CDN cache key
+/// so a prior Russian (or other localized) hit cannot leak onto game pages.
+pub(crate) fn steam_appdetails_url(base: &str, appid: u32) -> String {
+    format!("{base}/api/appdetails?appids={appid}&l=english&cc=us")
+}
+
+/// Same store lookup with `filters=basic`, used when resolving a Steam app name.
+pub(crate) fn steam_appdetails_basic_url(base: &str, appid: u32) -> String {
+    format!("{base}/api/appdetails?appids={appid}&filters=basic&l=english&cc=us")
 }
 
 pub fn parse_appdetails(text: &str, appid: u32) -> anyhow::Result<Value> {
@@ -1503,10 +1517,7 @@ async fn refresh_steam_news(st: &AppState, game_id: &str, appid: u32) -> anyhow:
     if !acquire(st) {
         return Ok(());
     }
-    let url = format!(
-        "{}/ISteamNews/GetNewsForApp/v2/?appid={appid}&count={STEAM_NEWS_FETCH}&maxlength=400&format=json",
-        st.cfg.steam_api_base.trim_end_matches('/')
-    );
+    let url = steam_news_url(&st.cfg.steam_api_base, appid);
     match fetch_text(&url)
         .await
         .and_then(|t| parse_steam_news(&t, appid))
@@ -1520,6 +1531,15 @@ async fn refresh_steam_news(st: &AppState, game_id: &str, appid: u32) -> anyhow:
         }
     }
     Ok(())
+}
+
+/// Steam news for one app. `l=english` asks for English headlines; parse still
+/// drops leftover foreign titles and feeds.
+pub(crate) fn steam_news_url(api_base: &str, appid: u32) -> String {
+    format!(
+        "{}/ISteamNews/GetNewsForApp/v2/?appid={appid}&count={STEAM_NEWS_FETCH}&maxlength=400&format=json&l=english",
+        api_base.trim_end_matches('/')
+    )
 }
 
 pub fn parse_steam_news(text: &str, appid: u32) -> anyhow::Result<Vec<Value>> {
@@ -1941,6 +1961,14 @@ fn feed_client(follow: bool) -> anyhow::Result<reqwest::Client> {
         .timeout(Duration::from_secs(15))
         .redirect(redirect)
         .user_agent(FEED_UA)
+        .default_headers({
+            let mut headers = reqwest::header::HeaderMap::new();
+            headers.insert(
+                reqwest::header::ACCEPT_LANGUAGE,
+                reqwest::header::HeaderValue::from_static(FEED_ACCEPT_LANGUAGE),
+            );
+            headers
+        })
         .build()?)
 }
 
@@ -2659,6 +2687,77 @@ mod tests {
         let a = parse_feed(atom).unwrap();
         assert_eq!(a[0]["title"], "Ping");
         assert_eq!(a[0]["url"], "https://ex.com/p");
+    }
+
+    #[test]
+    fn steam_store_urls_request_english_us() {
+        let details = steam_appdetails_url("https://store.steampowered.com", 1172470);
+        assert_eq!(
+            details,
+            "https://store.steampowered.com/api/appdetails?appids=1172470&l=english&cc=us"
+        );
+        let basic = steam_appdetails_basic_url("https://store.steampowered.com", 209000);
+        assert_eq!(
+            basic,
+            "https://store.steampowered.com/api/appdetails?appids=209000&filters=basic&l=english&cc=us"
+        );
+        let news = steam_news_url("https://api.steampowered.com/", 730);
+        assert!(news.contains("l=english"), "{news}");
+        assert!(
+            news.starts_with("https://api.steampowered.com/ISteamNews/GetNewsForApp/v2/?"),
+            "{news}"
+        );
+    }
+
+    #[tokio::test]
+    async fn appdetails_mock_sees_english_query_and_accept_language() {
+        use axum::extract::Query;
+        use axum::http::HeaderMap;
+        use axum::routing::get;
+        use std::collections::HashMap;
+        use std::sync::{Arc, Mutex};
+
+        let seen = Arc::new(Mutex::new(
+            None::<(HashMap<String, String>, Option<String>)>,
+        ));
+        let seen_q = seen.clone();
+        let app = axum::Router::new().route(
+            "/api/appdetails",
+            get(
+                move |Query(q): Query<HashMap<String, String>>, headers: HeaderMap| {
+                    let seen_q = seen_q.clone();
+                    async move {
+                        let lang = headers
+                            .get(axum::http::header::ACCEPT_LANGUAGE)
+                            .and_then(|v| v.to_str().ok())
+                            .map(str::to_string);
+                        *seen_q.lock().unwrap_or_else(|e| e.into_inner()) = Some((q, lang));
+                        r#"{"1172470":{"success":true,"data":{"name":"Apex Legends","release_date":{"date":"4 Nov, 2020"},"genres":[{"description":"Action"},{"description":"Adventure"},{"description":"Free to Play"}]}}}"#
+                    }
+                },
+            ),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let url = steam_appdetails_url(&base, 1172470);
+        let body = fetch_text(&url).await.unwrap();
+        let data = parse_appdetails(&body, 1172470).unwrap();
+        assert_eq!(data["name"], "Apex Legends");
+        assert_eq!(data["release_date"]["date"], "4 Nov, 2020");
+
+        let (q, lang) = seen
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .unwrap();
+        assert_eq!(q.get("appids").map(String::as_str), Some("1172470"));
+        assert_eq!(q.get("l").map(String::as_str), Some("english"));
+        assert_eq!(q.get("cc").map(String::as_str), Some("us"));
+        assert_eq!(lang.as_deref(), Some(FEED_ACCEPT_LANGUAGE));
     }
 
     #[test]

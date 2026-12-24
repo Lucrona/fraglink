@@ -224,6 +224,10 @@ async fn steam_icon_hash(st: &AppState, appid: u32) -> Option<String> {
         .ok()?
         .get(url)
         .query(&[("input_json", input.to_string())])
+        .header(
+            reqwest::header::ACCEPT_LANGUAGE,
+            crate::game_pages::FEED_ACCEPT_LANGUAGE,
+        )
         .send()
         .await
         .ok()?
