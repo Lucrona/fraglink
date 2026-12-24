@@ -12,12 +12,7 @@ fn main() {
 
     let manifest = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap_or_else(|_| ".".into()));
     let repo = manifest.join("../..");
-    let git_dir = repo.join(".git");
-    println!("cargo:rerun-if-changed={}", git_dir.join("HEAD").display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        git_dir.join("refs/heads/main").display()
-    );
+    watch_git_head(&repo);
 
     let sha = env::var("FRAGLINK_GIT_SHA")
         .ok()
@@ -39,6 +34,39 @@ fn main() {
     println!("cargo:rustc-env=FRAGLINK_GIT_SHA={sha}");
     println!("cargo:rustc-env=FRAGLINK_GIT_SHA_SHORT={short}");
     println!("cargo:rustc-env=FRAGLINK_BUILT_AT={built_at}");
+}
+
+/// Rebuild when the checked-out commit moves, including on a non-main branch.
+fn watch_git_head(repo: &PathBuf) {
+    let git_dir = git_path(repo, &["rev-parse", "--git-dir"]);
+    let common_dir = git_path(repo, &["rev-parse", "--git-common-dir"]);
+    if let Some(dir) = git_dir.as_ref() {
+        println!("cargo:rerun-if-changed={}", dir.join("HEAD").display());
+    }
+    if let Some(dir) = common_dir.as_ref() {
+        println!(
+            "cargo:rerun-if-changed={}",
+            dir.join("packed-refs").display()
+        );
+    }
+    if let Some(head_ref) = git_stdout(repo, &["symbolic-ref", "-q", "HEAD"]) {
+        if let Some(dir) = common_dir.as_ref().or(git_dir.as_ref()) {
+            println!("cargo:rerun-if-changed={}", dir.join(&head_ref).display());
+        }
+        if let Some(dir) = git_dir.as_ref() {
+            println!("cargo:rerun-if-changed={}", dir.join(&head_ref).display());
+        }
+    }
+}
+
+fn git_path(repo: &PathBuf, args: &[&str]) -> Option<PathBuf> {
+    let raw = git_stdout(repo, args)?;
+    let path = PathBuf::from(&raw);
+    Some(if path.is_absolute() {
+        path
+    } else {
+        repo.join(path)
+    })
 }
 
 fn git_stdout(repo: &PathBuf, args: &[&str]) -> Option<String> {
