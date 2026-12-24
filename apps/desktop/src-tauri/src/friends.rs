@@ -9,7 +9,9 @@
 use crate::LockOk;
 use crate::{now, sync, AppState, ToastPayload};
 use fraglink_core::engine::keys as core_keys;
-use fraglink_sync::presence::{Event, FriendPresence, GameRef, MyPresence, PresenceSocket};
+use fraglink_sync::presence::{
+    Event, FriendPresence, GameRef, ListeningTo, MyPresence, PresenceSocket,
+};
 use fraglink_sync::{Client, SyncError};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -49,6 +51,8 @@ pub struct FriendsShared {
     refresh: AtomicBool,
     /// Set when status changes so the thread republishes right away.
     dirty: AtomicBool,
+    /// Last Spotify track read from SMTC (before game / Invisible / toggle rules).
+    detected_listen: Mutex<Option<ListeningTo>>,
 }
 
 pub(crate) fn setting(app: &AppHandle, k: &str) -> Option<String> {
@@ -110,10 +114,37 @@ pub fn my_presence(app: &AppHandle) -> MyPresence {
     let custom_on = e.tracker.store.get_setting("custom_on").ok().flatten();
     let custom_text = e.tracker.store.get_setting("custom_status").ok().flatten();
     let custom_status = published_custom_status(custom_on.as_deref(), custom_text.as_deref());
+    let show_spotify = e
+        .tracker
+        .store
+        .get_setting("show_spotify_status")
+        .ok()
+        .flatten()
+        .as_deref()
+        != Some("0");
+    let in_game = game.is_some();
+    drop(e);
+    let detected = st.friends.detected_listen.lock_ok().clone();
+    let listening_to =
+        crate::spotify::published_listening(detected, in_game, &status, show_spotify);
     MyPresence {
         status,
         game,
         custom_status,
+        listening_to,
+    }
+}
+
+/// Poll SMTC and remember the current Spotify track. Called from the presence thread.
+pub fn refresh_spotify(app: &AppHandle) {
+    let next = crate::spotify::current_spotify();
+    let st = app.state::<AppState>();
+    let mut cur = st.friends.detected_listen.lock_ok();
+    if *cur != next {
+        *cur = next;
+        drop(cur);
+        nudge(app);
+        emit(app);
     }
 }
 
@@ -268,6 +299,8 @@ pub fn view(app: &AppHandle) -> Value {
         "me": setting(app, sync::keys::USER),
         "list": if signed_in { st.friends.list.lock_ok().clone() } else { None },
         "muted": muted(app),
+        "listening_to": my_presence(app).listening_to,
+        "show_spotify_status": setting(app, "show_spotify_status").as_deref() != Some("0"),
     })
 }
 
@@ -474,6 +507,7 @@ fn session(app: &AppHandle, client: &Client, sock: &mut PresenceSocket) -> Resul
             || last_check.elapsed() >= Duration::from_secs(3)
         {
             last_check = Instant::now();
+            refresh_spotify(app);
             let cur = my_presence(app);
             if cur != sent {
                 sock.send_presence(&cur)?;
@@ -509,6 +543,7 @@ pub fn apply_presence(list: &mut Value, p: &FriendPresence) {
                     "game_detail": p.game_detail,
                     "session_started_at": p.session_started_at,
                     "custom_status": p.custom_status,
+                    "listening_to": p.listening_to,
                 });
             }
         }
@@ -665,6 +700,7 @@ mod tests {
             game_detail: None,
             session_started_at: None,
             custom_status: None,
+            listening_to: None,
         }
     }
     fn prefs() -> ToastPrefs {
@@ -790,6 +826,16 @@ pub fn ",
         apply_presence(&mut l, &fp(true));
         assert_eq!(l["friends"][0]["presence"]["game_name"], "Dota 2");
         assert_eq!(l["friends"][0]["presence"]["status"], "online");
-        assert_eq!(display_name(&Some(l), "Bob"), "B");
+        assert_eq!(display_name(&Some(l.clone()), "Bob"), "B");
+        let mut listen = fp(false);
+        listen.game_id = None;
+        listen.game_name = None;
+        listen.listening_to = Some(fraglink_sync::presence::ListeningTo {
+            track: "Song".into(),
+            artist: "Artist".into(),
+            source: "spotify".into(),
+        });
+        apply_presence(&mut l, &listen);
+        assert_eq!(l["friends"][0]["presence"]["listening_to"]["track"], "Song");
     }
 }

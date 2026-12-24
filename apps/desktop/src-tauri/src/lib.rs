@@ -7,11 +7,15 @@
 mod avatars;
 mod commands;
 mod exe_migrate;
+#[cfg_attr(not(test), allow(dead_code))]
+mod friend_sort;
 mod friends;
 mod gamelist;
 mod health;
 mod icons;
+mod milestones;
 mod sounds;
+mod spotify;
 mod sync;
 mod updater;
 mod whatsnew;
@@ -425,13 +429,43 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let exit = MenuItem::with_id(app, "exit", "Exit", true, None::<&str>)?;
     let open = MenuItem::with_id(app, "open", "Open Fraglink", true, None::<&str>)?;
     let sep0 = PredefinedMenuItem::separator(app)?;
+    let signed = sync::signed_in(app);
+    let show_spotify = get_setting(app, "show_spotify_status").as_deref() != Some("0");
+    let invisible = get_setting(app, keys::STATUS).as_deref() == Some("invisible");
+    let spotify_item = CheckMenuItem::with_id(
+        app,
+        "spotify",
+        "Show Spotify status",
+        signed,
+        show_spotify,
+        None::<&str>,
+    )?;
+    let invis_item =
+        CheckMenuItem::with_id(app, "invisible", "Invisible", true, invisible, None::<&str>)?;
+    let profile = MenuItem::with_id(app, "profile", "Open Profile", signed, None::<&str>)?;
+    let miles = MenuItem::with_id(app, "milestones", "Open Milestones", signed, None::<&str>)?;
+    let sep_q = PredefinedMenuItem::separator(app)?;
     // "Check for Updates" (dev.10); once an update is downloaded it becomes
     // "Restart to Update" at the top instead.
     if updater::ready_version(app).is_some() {
         let upd = MenuItem::with_id(app, "update", "Restart to Update", true, None::<&str>)?;
         return Menu::with_items(
             app,
-            &[&open, &upd, &sep0, &launch, &status, &sep, &logoff, &exit],
+            &[
+                &open,
+                &upd,
+                &sep0,
+                &launch,
+                &status,
+                &spotify_item,
+                &invis_item,
+                &profile,
+                &miles,
+                &sep_q,
+                &sep,
+                &logoff,
+                &exit,
+            ],
         );
     }
     let chk = MenuItem::with_id(
@@ -443,7 +477,21 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     )?;
     Menu::with_items(
         app,
-        &[&open, &sep0, &launch, &status, &sep, &chk, &logoff, &exit],
+        &[
+            &open,
+            &sep0,
+            &launch,
+            &status,
+            &spotify_item,
+            &invis_item,
+            &profile,
+            &miles,
+            &sep_q,
+            &sep,
+            &chk,
+            &logoff,
+            &exit,
+        ],
     )
 }
 
@@ -873,6 +921,20 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         "st:away" => set_status(app, "away"),
         "st:invisible" => set_status(app, "invisible"),
+        "invisible" => {
+            let now = get_setting(app, keys::STATUS).unwrap_or_else(|| "online".into());
+            set_status(
+                app,
+                if now == "invisible" {
+                    "online"
+                } else {
+                    "invisible"
+                },
+            );
+        }
+        "spotify" => commands::toggle_spotify_from_tray(app),
+        "profile" => commands::open_own_page(app, ""),
+        "milestones" => commands::open_own_page(app, "/milestones"),
         s if s.starts_with("st:h:") => {
             let hist: Vec<String> = get_setting(app, "status_history")
                 .and_then(|v| serde_json::from_str(&v).ok())
@@ -1199,6 +1261,8 @@ pub fn run() {
             commands::friend_remove,
             commands::friend_block,
             commands::account_info,
+            commands::set_spotify_status,
+            commands::save_gaming_region,
             commands::account_change_password,
             commands::account_change_email,
             commands::account_set_nickname,

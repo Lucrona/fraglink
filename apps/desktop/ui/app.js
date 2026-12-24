@@ -264,25 +264,43 @@
   // list): friends just see "Playing a game" (the server sends game_id "unlisted").
   const UNLISTED = 'unlisted';
   const customOf = f => ((f.presence && f.presence.custom_status) || f.custom || '').trim();
+  // Same Spotify mark as the website. Fill is official green so the 16–18 px slot stays crisp.
+  const SPOTIFY_PATH = 'M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z';
+  const spotifyIco = () => `<svg class="sp-ico" viewBox="0 0 24 24" aria-hidden="true"><path fill="#1DB954" d="${SPOTIFY_PATH}"/></svg>`;
+  function listenText(f) {
+    const p = f.presence || {}, L = p.listening_to || f.listening_to;
+    if (!L || !L.track || f.kind === 'playing' || f.kind === 'fof' || f.kind === 'off') return '';
+    return L.artist && L.artist !== 'Unknown artist' ? `${L.track} - ${L.artist}` : L.track;
+  }
   function statusText(f) {
     if ((f.kind === 'playing' || f.kind === 'fof') && f.game === UNLISTED) return 'Playing a game' + (f.away ? ' (Away)' : '');
     if (f.kind === 'playing' || f.kind === 'fof') return GAMES[f.game].name + (f.away ? ' (Away)' : '');
+    const listen = listenText(f);
+    if (listen) return 'Listening to ' + listen;
     if (f.kind === 'online') return customOf(f) || f.status;
     if (f.kind === 'req' || f.kind === 'out') return f.status;
     return 'Offline';
   }
+  const friendRank = f => (f.kind === 'playing' || f.kind === 'fof') ? 0 : f.kind === 'off' ? 3 : (f.status === 'Away' || f.away) ? 2 : 1;
   function row(f, cls = '') {
     // Options > Appearance "Icon next to name": game icon (default; the game they're playing,
-    // an empty slot / just the status dot otherwise) or their avatar
+    // a Spotify icon while listening, an empty slot / just the status dot otherwise) or their avatar
     const mode = nameIcon(), inGame = !!(f.game && f.kind !== 'off');
-    const icon = mode === 'game' && inGame ? `<i class="gi">${friendGameIcon(f.game)}</i>` : '<i class="noicon"></i>';
+    const listen = listenText(f);
+    const showGameIco = mode === 'game' && inGame;
+    const showSpotIco = mode === 'game' && !inGame && !!listen;
+    const icon = showGameIco ? `<i class="gi">${friendGameIcon(f.game)}</i>` : showSpotIco ? `<i class="gi sp">${spotifyIco()}</i>` : '<i class="noicon"></i>';
     const info = f.kind === 'playing' || f.kind === 'fof' ? f.server : f.kind === 'off' ? (f.last ? 'Last online ' + f.last : '') : (f.info || '');
     // data-dot / data-ini: the Flat themes draw a letter avatar with a status dot (themes-flat.css)
     const dot = f.kind === 'off' ? 'off' : f.away || /away/i.test(f.status || '') ? 'away' : /busy|disturb/i.test(f.status || '') ? 'busy' : 'on';
-    // data-ico: which icon sits by the name; data-gm: a game icon is shown in the slot;
+    // data-ico: which icon sits by the name; data-gm: a game or Spotify icon is shown in the slot;
     // data-noav: no picture box (flat themes draw just the status dot)
+    // Game icon mode: game icon, Spotify icon, or status dot. Avatar mode: only the friend's picture.
     const av = mode === 'avatar' ? rowAvatar(f) : '';
-    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${mode === 'game' && inGame ? ' data-gm' : ''}${av || (mode === 'game' && inGame) ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status" data-tip="${esc(statusText(f))}">${esc(statusText(f))}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
+    // Status column: Song - Artist (narrow). Hover keeps the full Listening to line.
+    const st = listen ? listen : statusText(f);
+    const stTip = listen ? ('Listening to ' + listen) : st;
+    return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${showGameIco || showSpotIco ? ' data-gm' : ''}${av || showGameIco || showSpotIco ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status${listen ? ' listen' : ''}" data-tip="${esc(stTip)}">${esc(st)}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;
   }
   function sec(key, label, cls, n) {
     const c = state.collapsed[key];
@@ -316,7 +334,7 @@
     // Friends Offline, so the online list always shows everyone who's on.
     const custom = Object.fromEntries(groups.map(g => [g, sortedOnlineFirst(F.filter(f => moved[f.handle || f.id] === g))]));
     void inGroup;
-    const on = sorted(F.filter(f => f.kind === 'playing')).concat(sorted(F.filter(f => f.kind === 'online')));
+    const on = sortedByPresence(F.filter(f => f.kind === 'playing' || f.kind === 'online'));
     const fof = sorted(F.filter(f => f.kind === 'fof')), reqs = F.filter(f => f.kind === 'req' || f.kind === 'out'), off = sorted(F.filter(f => f.kind === 'off'));
     const block = (key, label, cls, rows, rowCls = '', count) => {
       if (hidden.includes(key)) return '';
@@ -332,10 +350,18 @@
     if (setOn('show_offline')) h += block('off', GROUP_NAMES.off, 's-off', off, 'off');
     return h;
   }
-  const sortedOnlineFirst = arr => sorted(arr.filter(f => f.kind === 'playing')).concat(sorted(arr.filter(f => f.kind === 'online')), sorted(arr.filter(f => f.kind !== 'playing' && f.kind !== 'online')));
+  const sortedOnlineFirst = arr => sortedByPresence(arr.filter(f => f.kind === 'playing' || f.kind === 'online')).concat(sorted(arr.filter(f => f.kind !== 'playing' && f.kind !== 'online')));
   function sorted(arr) {
     const { key, dir } = state.sort;
     return [...arr].sort((a, b) => (key === 'name' ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : statusText(a).localeCompare(statusText(b))) * dir);
+  }
+  function sortedByPresence(arr) {
+    const { key, dir } = state.sort;
+    return [...arr].sort((a, b) => {
+      const r = friendRank(a) - friendRank(b);
+      if (r) return r;
+      return (key === 'name' ? a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }) : statusText(a).localeCompare(statusText(b))) * dir;
+    });
   }
   /* Real friends (signed in to sync) mapped onto the same row shape as the samples. */
   const realMode = () => !!(LIVE.friends && LIVE.friends.signed_in);
@@ -350,7 +376,7 @@
     for (const f of l.friends || []) {
       const p = f.presence || {}, name = f.display_name || f.handle, base = { id: 'u:' + f.handle, handle: f.handle, name, avatar: f.avatar, real: true, since: f.since, presence: p, week: 0, total: 0 };
       if (p.status !== 'offline' && p.game_id) out.push({ ...base, kind: 'playing', game: ensureGame(p.game_id, p.game_name), detail: p.game_detail || '', server: sinceText(p.session_started_at), info: '', away: p.status === 'away' });
-      else if (p.status === 'online' || p.status === 'away') out.push({ ...base, kind: 'online', status: p.status === 'away' ? 'Away' : 'Online', custom: p.custom_status || '' });
+      else if (p.status === 'online' || p.status === 'away') out.push({ ...base, kind: 'online', status: p.status === 'away' ? 'Away' : 'Online', custom: p.custom_status || '', listening_to: p.listening_to || null });
       else out.push({ ...base, kind: 'off', last: '' });
     }
     for (const q of l.incoming || []) out.push({ id: 'u:' + q.handle, handle: q.handle, avatar: q.avatar, name: q.display_name || q.handle, kind: 'req', status: 'Wants to add you', info: q.message || '', message: q.message || '', real: true, incoming: true });
@@ -705,8 +731,9 @@
   const nameIcon = () => (SET().name_icon === 'avatar' ? 'avatar' : 'game');
   function avatarHtml(f, size = 48, cls = 'sf-av') {
     const a = f.avatar || {}, c = avColor(f), st = `width:${size}px;height:${size}px`;
-    if (a.kind === 'upload') { const src = avImg(size > 32 ? a.url_64 : a.url_32); if (src) return `<i class="fav-av up ${cls}" style="${st}"><img src="${src}" alt=""></i>`; }
-    if (a.kind === 'preset') return `<i class="fav-av ${cls} p c${a.preset % 6}" style="${st};font-size:${Math.round(size * .46)}px">${AV_GLYPHS[a.preset % 12]}</i>`;
+    const uploadUrl = a.url_64 || a.url_32 || a.url_184;
+    if (a.kind === 'upload' || uploadUrl) { const src = avImg(size > 32 ? (a.url_64 || uploadUrl) : (a.url_32 || uploadUrl)); if (src) return `<i class="fav-av up ${cls}" style="${st}"><img src="${src}" alt=""></i>`; }
+    if (a.kind === 'preset' || a.preset != null) return `<i class="fav-av ${cls} p c${(a.preset || 0) % 6}" style="${st};font-size:${Math.round(size * .46)}px">${AV_GLYPHS[(a.preset || 0) % 12]}</i>`;
     // no picture (or an upload still loading): the website's default, its Fraglink mark on the account's colour
     return `<i class="fav-av ${cls} c${c}" style="${st}"><img class="mk" src="brand/av-mark.svg" alt=""></i>`;
   }
@@ -719,7 +746,8 @@
     const playing = f.kind === 'playing' || f.kind === 'fof';
     if (playing) return f.away ? ['away', 'In game · Away'] : ['game', 'In game'];
     if (f.kind === 'online') {
-      const c = customOf(f);
+      const listen = listenText(f), c = customOf(f);
+      if (listen) return f.status === 'Away' ? ['away', 'Listening to ' + listen] : ['on', 'Listening to ' + listen];
       return f.status === 'Away' ? ['away', c ? 'Away · ' + c : 'Away'] : ['on', c || 'Online'];
     }
     if (f.kind === 'req') return ['off', 'Friend request'];
@@ -746,6 +774,8 @@
     if (playing) {
       h += sfSec('Playing Game') + `<div class="sf-game"><i class="gi sf-gi">${friendGameIcon(f.game)}</i><div class="sf-gn"><b data-tip="${esc(gameLabel(f))}">${esc(gameLabel(f))}</b></div></div>`;
       if (realmOf(f)) h += kv('Realm', esc(realmOf(f)));
+    } else if (listenText(f)) {
+      h += kv('Listening to', esc(listenText(f)));
     }
     if (customOf(f) && f.kind !== 'req' && f.kind !== 'out') h += kv('Status', esc(customOf(f)));
     if (f.kind === 'off' && f.last) h += kv('Last online', esc(f.last));
@@ -1402,6 +1432,7 @@
       if (f.ping) h += L('Ping:', f.ping + ' ms');
       if (f.kind === 'fof') h += L('Common Friends:', mutualOf(f).join(', ') || 'none known');
     } else if (f.kind === 'off') h += f.last ? `<div>Last online ${esc(f.last)}</div>` : L('Status:', 'Offline');
+    else if (listenText(f)) h += L('Listening to:', listenText(f));
     else h += L('Status:', statusText(f));
     return h;
   }
@@ -1550,13 +1581,14 @@
     btn.disabled = signedOut();
     if (btn.disabled) { btn.querySelector('span').innerHTML = '<b class="st-txt">Offline</b>'; btn.dataset.user = '(Offline)'; $('#username').textContent = '(Offline)'; if ($('#px-user')) $('#px-user').textContent = '(Offline)'; return; }
     const auto = myStatus === 'online' && autoAway, game = np && setOn('share_game') ? np.name : '';
-    const txt = auto ? (game ? game + ' (Away)' : 'Away') : myStatus === 'away' ? 'Away' : myStatus === 'invisible' ? 'Invisible' : customOn ? custom : game ? game : 'Online';
+    const myListen = (() => { const L = LIVE.friends && LIVE.friends.listening_to; if (!L || !L.track || game || myStatus === 'invisible' || SET().show_spotify_status === '0') return ''; return L.artist && L.artist !== 'Unknown artist' ? `${L.track} — ${L.artist}` : L.track; })();
+    const txt = auto ? (game ? game + ' (Away)' : 'Away') : myStatus === 'away' ? 'Away' : myStatus === 'invisible' ? 'Invisible' : customOn ? custom : game ? game : myListen ? ('Listening to ' + myListen) : 'Online';
     // hover: the game with its detail (WoW realm), e.g. "Playing World of Warcraft: Forever · Frostmourne"
     const detail = SHOW_REALM && game && np.detail ? ' · ' + np.detail : '';
     const tipTxt = detail && txt.includes(game) ? txt.replace(game, game + detail) : txt;
-    // the game's 16 px icon and its name (no "Playing"; the hover says it), nothing when not in a game
-    const stIcon = game && txt.startsWith(game) ? `<i class="st-gi">${gameIcon(ensureGame(np.game_id, np.name))}</i>` : '';
-    btn.querySelector('span').innerHTML = stIcon + `<b class="st-txt">${esc(txt)}</b>`; btn.dataset.tip = (detail ? '' : game && txt.startsWith(game) ? 'Playing ' : 'Status: ') + tipTxt + (auto ? ' (no keyboard or mouse input for 10 minutes)' : '');
+    // the game's 16 px icon and its name (no "Playing"; the hover says it), or the Spotify icon next to Listening to
+    const stIcon = game && txt.startsWith(game) ? `<i class="st-gi">${gameIcon(ensureGame(np.game_id, np.name))}</i>` : myListen && txt.startsWith('Listening to ') ? `<i class="st-gi sp">${spotifyIco()}</i>` : '';
+    btn.querySelector('span').innerHTML = stIcon + `<b class="st-txt">${esc(txt)}</b>`; btn.dataset.tip = (detail ? '' : game && txt.startsWith(game) ? 'Playing ' : myListen && txt.startsWith('Listening to ') ? '' : 'Status: ') + tipTxt + (auto ? ' (no keyboard or mouse input for 10 minutes)' : '');
     btn.dataset.st = shownStatus();
     const me = realMode() && LIVE.friends.me ? LIVE.friends.me : ME.name;
     // nickname shown, username (permanent) in the hover; click either to change the nickname

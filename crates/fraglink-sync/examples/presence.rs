@@ -27,6 +27,7 @@ fn main() {
         status: a[2].clone(),
         game,
         custom_status: None,
+        listening_to: None,
     })
     .expect("send");
     let mut last_ping = Instant::now();

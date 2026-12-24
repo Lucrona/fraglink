@@ -19,6 +19,22 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Profile: flush Playing or Listening to line, linked Steam / Battle.net / Discord / Spotify icons, Recent activity up to 12 rows, and a 46-milestone trophy case.
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
+## [0.3.0-beta.11.4] - 2026-12-24
+
+### New
+- Listening to: while Spotify is playing on this PC, friends can see the track. A game always shows as Playing first; when the game closes, Listening to comes back if Spotify is still on. Pause, Invisible, or turning Show Spotify status off clears it. No Spotify login.
+- Friends list Status column shows Song - Artist in Spotify green for friends who are listening and not in a game, in Cobalt, Flat Navy and Flat Grey. Hover shows Listening to Song - Artist. In Game icon mode a small Spotify icon sits in the game-icon slot; Avatar mode still shows their picture. Your own header still says Listening to, with the same small Spotify icon.
+- Friends list order matches the website: in a game, then Online (including Listening to), then Away, then Offline.
+- Toast when you unlock a Milestone. Options › General has "When I unlock a Milestone", on by default. Already-earned Milestones are not toasted on startup.
+- Tray menu: Show Spotify status, Invisible, Open Profile, and Open Milestones.
+- Options: Show Spotify status, Gaming Preferences privacy, and Region with NZ (GMT+12/+13), NA Mountain (GMT-7) and South Asia (GMT+5:30).
+
+### Fixes
+- Uploaded and preset friend pictures show in the friends list when Icon next to name is Avatar, and in your own header, matching the website, instead of falling back to initials.
+
+### Changed
+- Playing a game no longer also shows a redundant Online label.
+
 ## [0.3.0-beta.11.3] - 2026-12-08
 
 ### New

@@ -35,6 +35,7 @@
         <label><input type="checkbox" data-key="connection_alerts" /> When connection state changes</label>
         <label><input type="checkbox" data-key="friend_request_toasts" /> When someone sends me a friend request</label>
         <label><input type="checkbox" data-key="toasts" /> When I start or stop playing a game</label>
+        <label><input type="checkbox" data-key="milestone_toasts" /> When I unlock a Milestone</label>
       </fieldset>
       <div class="line"><label class="row">Language <select data-key="language"><option value="en-AU">English (Australia)</option><option value="en-US">English (US)</option><option value="en-GB">English (UK)</option></select></label>
         <button type="button" data-do="advanced" class="right">Advanced…</button></div>
@@ -45,6 +46,7 @@
       <fieldset><legend>Game status</legend>
         <label><input type="checkbox" data-key="share_game" /> Show the game I'm playing to my friends</label>
         <label><input type="checkbox" data-key="share_fof" /> Show my game to friends of my friends</label>
+        <label><input type="checkbox" data-sp="show" /> Show Spotify status</label>
       </fieldset>
       <fieldset id="pv-box"><legend>Your profile (same switches as the website)</legend>
         <label><input type="checkbox" data-pv-top="private" /> Private profile: only my friends can see it</label>
@@ -137,8 +139,7 @@
     <section data-page="connections" hidden>
       <fieldset><legend>Connections</legend>
         <div id="conn-list"></div>
-        <!-- Spotify: hidden for beta.9, re-enable by removing the hidden attribute below. -->
-        <div class="conn" hidden><i class="conn-ic" style="--c:#1db954">&#9835;</i><div class="conn-tx"><b>Spotify</b><small>Show what you are listening to</small></div><button type="button" disabled>Connect</button><span class="soon">coming soon</span></div>
+        <div class="conn"><i class="conn-ic" style="--c:#1db954">&#9835;</i><div class="conn-tx"><b>Spotify</b><small>Listening status comes from the Spotify app on this PC. No Spotify login needed.</small></div><label class="sub"><input type="checkbox" data-sp="show" /> Show Spotify status</label></div>
         <div id="conn-msg" class="hint">Connect opens your browser to the service's own sign-in page; Fraglink never sees your password there.</div>
       </fieldset>
       <fieldset><legend>World of Warcraft</legend>
@@ -173,6 +174,11 @@
         <label class="row"><span>Current password</span><input type="password" id="em-pw" autocomplete="current-password" maxlength="128" /></label>
         <div class="acct-foot"><span id="em-msg" class="msg"></span><button type="button" data-do="em-change">Change Email</button></div>
         <p class="hint">Not verified yet: Fraglink can't send email until a mail service is set up.</p>
+      </fieldset>
+      <fieldset id="acct-gp" class="acct" hidden><legend>Gaming Preferences</legend>
+        <label class="row">Region <select id="gp-region"><option value="">Not set</option></select></label>
+        <div class="acct-foot"><span id="gp-msg" class="msg"></span><button type="button" data-do="gp-save">Save Region</button></div>
+        <p class="hint">Same Region list as the website, including NZ (GMT+12/+13), NA Mountain (GMT-7) and South Asia (GMT+5:30).</p>
       </fieldset>
       <fieldset id="acct-web" class="acct" hidden><legend>More on the website</legend>
         <div class="line web-links"><button type="button" data-web="settings#account">Profile picture &amp; details…</button><button type="button" data-web="settings#security">Two-step sign-in &amp; devices…</button><button type="button" data-web="settings#notifications">Email notifications…</button></div>

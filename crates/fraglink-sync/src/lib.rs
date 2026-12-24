@@ -387,6 +387,21 @@ impl Client {
         self.call("POST", "/api/v1/me/notifications", Some(patch))
     }
 
+    /// Show / hide Spotify listening status (`POST /api/v1/me/spotify`).
+    pub fn set_spotify_status(&self, show: bool) -> Result<serde_json::Value, SyncError> {
+        self.call(
+            "POST",
+            "/api/v1/me/spotify",
+            Some(serde_json::json!({ "show_spotify_status": show })),
+        )
+    }
+
+    /// Save Gaming Preferences (`POST /api/v1/me/profile`). Callers must send the
+    /// current about / location / style / rig so those fields are not cleared.
+    pub fn save_profile(&self, body: serde_json::Value) -> Result<serde_json::Value, SyncError> {
+        self.call("POST", "/api/v1/me/profile", Some(body))
+    }
+
     /// Linked accounts (Steam, Discord, Battle.net): `{provider: {available, linked}}`.
     pub fn connections(&self) -> Result<serde_json::Value, SyncError> {
         self.call("GET", "/api/v1/connect", None)

@@ -632,6 +632,7 @@ html[class*=theme-flat] body.skin-dark .xf-status { top: 99px; left: 60px; right
 html[class*=theme-flat] body.skin-dark .xf-status-field { position: absolute; inset: 0; background: none; border: 0; border-radius: 3px; box-shadow: none; }
 html[class*=theme-flat] body.skin-dark .st-btn { font: 12px/18px var(--flat-font); color: var(--fmut); height: 18px; width: 100%; padding: 0; text-align: left; background: none; }
 html[class*=theme-flat] body.skin-dark .st-btn .st-gi, html[class*=theme-flat] body.skin-dark .st-btn .st-gi img { width: 16px; height: 16px; border-radius: 4px; }
+html[class*=theme-flat] body.skin-dark .st-btn .st-gi.sp, html[class*=theme-flat] body.skin-dark .st-btn .st-gi.sp svg { width: 16px; height: 16px; border-radius: 0; display: block; }
 html[class*=theme-flat] body.skin-dark .xf-status-arrow { top: 3px; left: auto; right: 0; width: 12px; height: 13px; background: none; border: 0; box-shadow: none; }
 html[class*=theme-flat] body.skin-dark .xf-status-arrow::after { border-top-color: var(--ftx); }
 html[class*=theme-flat] body.skin-dark .fl-news { left: 10px; right: 10px; top: 72px; border: 0; border-radius: 4px; background: var(--facc); color: #fff; }
@@ -789,6 +790,9 @@ html[class*=theme-flat] body.skin-dark .xf-status .xf-status-arrow { display: no
 html[class*=theme-flat] body.skin-dark .xf-status .st-btn:hover:not(:disabled) { text-decoration: none; }
 html[class*=theme-flat] body.skin-dark .xf-status .st-btn:hover:not(:disabled) span { color: var(--ftx); }
 html[class*=theme-flat] body.skin-dark .xf-row .c-status { font-weight: 400; }
+html[class*=theme-flat] body.skin-dark .xf-row .c-status.listen { color: #1ed760; }
+/* Spotify icon uses the same 18 px game-icon slot and the same presence-dot overlay. */
+html[class*=theme-flat] body.skin-dark .xf-row .c-name[data-gm] > .gi.sp { border-radius: 0; overflow: visible; background: none; }
 /* ---- Options window (body.dark) ---- */
 html[class*=theme-flat] body.dark { background: var(--f2); color: var(--ftx); font-family: var(--flat-font); }
 html[class*=theme-flat] body.dark .op-title { background: var(--f0); border: 0; box-shadow: none; font: 700 12px/28px var(--flat-font); color: var(--ftx); }
