@@ -2891,7 +2891,7 @@ pages.settings = async () => {
       ${card("bnet", `<img src="/assets/brand-battlenet.svg" alt="" width="22" height="22">`, "Show your BattleTag on your profile.")}
       ${c.bnet && c.bnet.needs_reconnect ? `<div class="conn-sub"><span class="sub warn">Reconnect Battle.net to verify characters.</span> ${u.has_wow ? `<a href="/settings#wow">Manage WoW</a>` : ""}</div>` : ""}
       <div class="conn"><span class="cl cl-spotify"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path fill="#1db954" d="${SPOTIFY_PATH}"/></svg></span><div style="flex:1"><b style="display:block">Spotify</b>
-        <span class="sub">Link your Spotify profile. Listening status comes from the desktop app, with no Spotify login and no 25-user cap.</span>
+        <span class="sub">Link your Spotify profile. Listening status comes automatically from the desktop app, no Spotify login needed.</span>
         <form data-spotify style="margin-top:8px;display:flex;flex-wrap:wrap;gap:8px;align-items:center">
           <input class="t" name="url" maxlength="120" placeholder="Username or open.spotify.com/user/…" value="${esc((me() && me().spotify_url) || u.spotify_url || "")}" style="min-width:220px;flex:1">
           <label class="sub"><input type="checkbox" name="show" ${u.show_spotify_status === false ? "" : "checked"}> Show listening status</label>
