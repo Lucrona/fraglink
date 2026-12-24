@@ -65,6 +65,15 @@ async fn forty_six_milestones_and_spotify_presence(pool: PgPool) {
     assert!(!titles
         .iter()
         .any(|t| t.contains("Warcraft") || t.contains("WoW")));
+    let featured = profile["milestones"]["items"].as_array().expect("featured");
+    let featured_titles: Vec<&str> = featured
+        .iter()
+        .filter_map(|m| m["title"].as_str())
+        .collect();
+    assert!(featured_titles.contains(&"Marathon session"), "{profile}");
+    assert!(featured_titles.contains(&"Beta Pioneer"), "{profile}");
+    assert!(featured_titles.contains(&"10h"), "{profile}");
+    assert_eq!(featured.len(), 6, "{profile}");
 
     let saved = api(
         &app,

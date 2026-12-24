@@ -107,6 +107,55 @@ impl Draft {
     }
 }
 
+fn showcase_rank(item: &Draft) -> i64 {
+    match item.category {
+        "hours" | "depth" => item.target,
+        "library" => item.target.saturating_mul(4),
+        "streaks" => item.target.saturating_mul(8),
+        "pace" => item.target.saturating_mul(20),
+        "community" => item.target.saturating_mul(2),
+        _ => item.target,
+    }
+}
+
+/// Profile card: highest earned milestone in each category, with Beta Pioneer for community.
+fn featured_showcase(items: &[Draft]) -> Vec<&Draft> {
+    let mut picked: Vec<&Draft> = Vec::new();
+    for cat in ["hours", "depth", "library", "streaks", "pace"] {
+        if let Some(best) = items
+            .iter()
+            .filter(|i| i.earned() && i.category == cat)
+            .max_by_key(|i| (i.target, i.current))
+        {
+            picked.push(best);
+        }
+    }
+    if let Some(beta) = items.iter().find(|i| i.earned() && i.key == "joined") {
+        picked.push(beta);
+    } else if let Some(best) = items
+        .iter()
+        .filter(|i| i.earned() && i.category == "community")
+        .max_by_key(|i| (i.target, i.current))
+    {
+        picked.push(best);
+    }
+    if picked.len() < 6 {
+        let mut rest: Vec<&Draft> = items
+            .iter()
+            .filter(|i| i.earned() && !picked.iter().any(|p| p.key == i.key))
+            .collect();
+        rest.sort_by_key(|i| std::cmp::Reverse((showcase_rank(i), i.current)));
+        for item in rest {
+            if picked.len() >= 6 {
+                break;
+            }
+            picked.push(item);
+        }
+    }
+    picked.truncate(6);
+    picked
+}
+
 #[allow(clippy::too_many_arguments)]
 fn push_tier(
     out: &mut Vec<Draft>,
@@ -130,7 +179,7 @@ fn push_tier(
         },
         detail: if earned {
             at.map(|t| format!("Earned {}", t.format("%-d %b %Y")))
-                .unwrap_or_else(|| "Earned".into())
+                .unwrap_or_default()
         } else {
             format!("{} to go", (target - current).max(0))
         },
@@ -411,9 +460,10 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
         .max_by_key(|i| (i.pct(), i.current))
         .map(|i| i.key.clone());
     let earned_n = items.iter().filter(|i| i.earned()).count();
-    let mut earned_items: Vec<&Draft> = items.iter().filter(|i| i.earned()).collect();
-    earned_items.sort_by_key(|i| std::cmp::Reverse(i.at.unwrap_or(created)));
-    let featured: Vec<Value> = earned_items.iter().take(6).map(|i| i.json(false)).collect();
+    let featured: Vec<Value> = featured_showcase(&items)
+        .into_iter()
+        .map(|i| i.json(false))
+        .collect();
     let catalog: Vec<Value> = items
         .iter()
         .map(|i| i.json(closest_key.as_deref() == Some(i.key.as_str())))

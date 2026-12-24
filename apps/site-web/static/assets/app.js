@@ -2301,11 +2301,25 @@ pages.profile = async () => {
     const listed = (p.games || []).filter(g => g.listed !== false)[0];
     const bg = listed && !isUnlisted(listed.game_id) ? gartUrl(listed.game_id) : "";
     const cats = [["all", "All", total], ["hours", "Hours", 11], ["depth", "Game depth", 9], ["library", "Library", 7], ["streaks", "Streaks", 6], ["pace", "Sessions & pace", 7], ["community", "Community", 6]];
-    const card = (it, i) => `<article class="ms-card ${it.earned ? "earned" : "locked"}${it.closest ? " closest" : ""}">${it.closest ? `<span class="tag">CLOSEST</span>` : ""}<div class="msi">${msCrest(it, i)}</div><div><span class="ms-tier">${esc(it.tier || "")}</span><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${it.earned ? "✓ EARNED" : "Locked"} · ${esc(it.detail || "")}</em>${it.earned ? "" : `<div class="pbar"><i style="width:${it.progress || 0}%"></i></div>`}</div></article>`;
+    const earnedLine = it => {
+      const d = String(it.detail || "").trim();
+      if (!d || d === "Earned") return "✓ EARNED";
+      if (d.startsWith("Earned ")) return `✓ EARNED · ${esc(d.slice(7))}`;
+      return `✓ EARNED · ${esc(d)}`;
+    };
+    const card = (it, i) => `<article class="ms-card ${it.earned ? "earned" : "locked"}${it.closest ? " closest" : ""}">${it.closest ? `<span class="tag">CLOSEST</span>` : ""}<div class="msi">${msCrest(it, i)}</div><div><span class="ms-tier">${esc(it.tier || "")}</span><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${it.earned ? earnedLine(it) : `Locked · ${esc(it.detail || "")}`}</em>${it.earned ? "" : `<div class="pbar"><i style="width:${it.progress || 0}%"></i></div>`}</div></article>`;
     const paint = () => {
       const cat = root.dataset.cat || "all", st = root.dataset.st || "all";
       const rows = catalog.filter(it => (cat === "all" || it.category === cat) && (st === "all" || (st === "earned" ? it.earned : !it.earned)));
-      const box = $("[data-mscat]", root); if (box) box.innerHTML = rows.map(card).join("") || `<p class="empty">No milestones match this filter.</p>`;
+      const box = $("[data-mscat]", root);
+      if (box) {
+        if (!rows.length) box.innerHTML = `<p class="empty">No milestones match this filter.</p>`;
+        else if (st === "all") {
+          const earnedRows = rows.filter(it => it.earned);
+          const lockedRows = rows.filter(it => !it.earned).sort((a, b) => (b.closest ? 1 : 0) - (a.closest ? 1 : 0));
+          box.innerHTML = `${earnedRows.length ? `<h2 class="ms-sec">EARNED</h2><div class="ms-cat">${earnedRows.map(card).join("")}</div>` : ""}${lockedRows.length ? `<h2 class="ms-sec">LOCKED · NEXT UP</h2><div class="ms-cat">${lockedRows.map(card).join("")}</div>` : ""}`;
+        } else box.innerHTML = `<div class="ms-cat">${rows.map(card).join("")}</div>`;
+      }
       $$("[data-cat]", root).forEach(b => b.classList.toggle("on", b.dataset.cat === cat));
       $$("[data-st]", root).forEach(b => b.classList.toggle("on", b.dataset.st === st));
     };
@@ -2315,7 +2329,7 @@ pages.profile = async () => {
       <div class="ms-stats"><div><b>${earned}</b><span>EARNED</span></div><div><b>${total - earned}</b><span>LOCKED</span></div><div><b>${closest ? closest.progress : 0}%</b><span>CLOSEST %</span></div></div></div></section>
       <div class="ms-filters"><div class="tabs">${cats.map(([id, label, n]) => `<button type="button" data-cat="${id}">${label} ${n}</button>`).join("")}</div>
       <div class="tabs"><button type="button" data-st="all">All</button><button type="button" data-st="earned">Earned</button><button type="button" data-st="locked">Locked</button></div></div>
-      <div class="ms-cat" data-mscat></div></div>`;
+      <div data-mscat></div></div>`;
     root.dataset.cat = "all"; root.dataset.st = "all";
     paint();
     root.addEventListener("click", e => {
@@ -2363,7 +2377,7 @@ pages.profile = async () => {
 
   const st = pres ? pres.status : null;
   const line = presenceLine(pres, true);
-  let sub = pres ? `<span class="status" title="${esc(line.title)}"><span class="dot ${line.kind === "playing" || line.kind === "listen" ? "online" : esc(st || "")}"></span>${line.html}</span>` : "";
+  let sub = pres ? `<span class="status hero-status" title="${esc(line.title)}"><span class="dot ${line.kind === "playing" || line.kind === "listen" ? "online" : esc(st || "")}"></span>${line.html}</span>` : "";
   if (p.friend_count != null) sub += (sub ? " · " : "") + `${p.friend_count} friend${p.friend_count === 1 ? "" : "s"}`;
   const badges = (p.linked || []).filter(l => BRAND[l.provider]).length ? `<div class="lbadges">${p.linked.filter(l => BRAND[l.provider]).map(l => {
     const [nm, col, path] = BRAND[l.provider], tip = esc(nm + (l.display ? ": " + l.display : " (verified)"));
@@ -2378,7 +2392,7 @@ pages.profile = async () => {
   const head = `<section class="ph${bannerG ? "" : " noart"}"${bannerG ? ` style="background:${artBg(bannerG.game_id, bannerG.name)}"` : ""}><div class="inr">
       <div>${avatar(p.avatar, 184)}${report}</div>
       <div class="who"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
-      <div class="sub">${sub}</div>${badges}<div class="acts">${actions}</div></div>${kpi}</div></section>`;
+      <div class="sub hero-status">${sub}</div>${badges}<div class="acts">${actions}</div></div>${kpi}</div></section>`;
 
   const welcome = qs("welcome") && self ? `<div class="alert ok" style="margin-bottom:12px">Welcome to Fraglink. <a href="/download">Download the app</a> and sign in with the same account to start tracking. You can pick a picture in <a href="/settings">Settings</a>.${qs("sent") ? " We sent a link to confirm your email. Can't find it? Check your junk or spam folder." : ""}</div>` : "";
   const pendingDelete = self && p.delete_after ? `<div class="alert err" style="margin-bottom:12px">This account will be deleted on ${fullDate.format(new Date(p.delete_after))}. Sign in again to keep it.</div>` : "";
@@ -2443,7 +2457,7 @@ pages.profile = async () => {
   if (M && Array.isArray(M.items) && M.items.length) {
     const total = M.total || 46, earned = M.earned || M.items.length, pct = total ? Math.round(earned * 100 / total) : 0;
     const href = `/u/${encodeURIComponent(p.handle)}/milestones`;
-    ach = sec("Milestones", `<div class="ms-grid">${M.items.slice(0, 6).map((it, i) => `<div class="ms-tile"><div class="msi">${msCrest(it, i)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div><div class="ms-sum">${earned} of ${total} milestones earned<div class="bar"><i style="width:${pct}%"></i></div></div><div class="ms-foot"><a href="${href}">See what's next »</a></div>`, `<a href="${href}">All milestones (${earned} / ${total}) »</a>`);
+    ach = sec("Milestones", `<div class="ms-grid">${M.items.slice(0, 6).map((it, i) => `<div class="ms-tile"><div class="msi">${msCrest(it, i)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div><div class="ms-sum"><div class="ms-sum-l">${earned} of ${total} milestones earned<div class="bar"><i style="width:${pct}%"></i></div></div><a href="${href}">See what's next »</a></div>`, `<a href="${href}">All milestones (${earned} / ${total}) »</a>`);
   }
 
   // Mini activity: last 3 days, events + per-game daily totals

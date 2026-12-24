@@ -72,6 +72,12 @@ test('profile recent activity is capped at 12 with See more, and milestones link
   assert.match(app, /svg class="crest" viewBox="0 0 48 56"/);
   assert.match(app, /All milestones \(\$\{earned\} \/ \$\{total\}\) »/);
   assert.match(app, /See what's next »/);
+  assert.match(app, /class="ms-sum"><div class="ms-sum-l">/);
+  assert.match(app, /LOCKED · NEXT UP/);
+  assert.match(app, /✓ EARNED/);
+  assert.match(app, /hero-status/);
+  assert.match(css, /\.ms-sum\{display:flex;align-items:flex-end;justify-content:space-between/);
+  assert.match(css, /\.ph \.sub\.hero-status/);
   assert.match(app, /\/milestones/);
   assert.match(app, /msPage/);
   assert.match(app, /« Back to profile/);

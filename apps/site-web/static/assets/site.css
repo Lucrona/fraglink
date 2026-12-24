@@ -324,7 +324,8 @@ body{background:radial-gradient(1400px 500px at 50% -100px,#1d3a5c 0%,transparen
 .ph h1{margin:0;font-size:32px;color:#fff;text-shadow:0 2px 8px #000}
 .ph h1 small{font-size:15px;color:#c8d4e0;font-weight:400}
 .ph .who,.ph h1,.ph .sub,.ph .lbadges,.ph .acts{margin-left:0;padding-left:0}
-.ph .sub .status{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph .sub .status,.ph .hero-status .status{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ph .sub.hero-status{display:flex;flex-wrap:wrap;align-items:center;gap:4px 6px;min-width:0}
 .ph .sub .status img,.ph .sub .status .gi,.ph .sub .sp-ico{width:16px;height:16px;border-radius:2px;flex:none}
 .ph .sub .sp-ico{color:#1db954}
 .ph .sub .tm{color:#b7d9b9;font-family:var(--mono);font-size:11.5px}
@@ -1636,7 +1637,8 @@ a.glink-art{width:auto;height:auto;max-width:100%}
   .ph .av{width:96px!important;height:96px!important}
   .ph .who{flex:1 1 180px;min-width:0}
   .ph h1{font-size:24px}
-  .ph .sub .status{white-space:normal}
+  .ph .sub.hero-status,.ph .hero-status .status{display:flex;flex-wrap:wrap;align-items:center;gap:3px 5px;white-space:normal;overflow:visible}
+  .ph .hero-status .tm{margin:0;white-space:nowrap}
   .kpi{flex:1 1 100%;margin-left:0}
 }
 @media(max-width:720px){
@@ -1659,10 +1661,12 @@ a.glink-art{width:auto;height:auto;max-width:100%}
 .conn form[data-spotify]{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:8px}
 .conn form[data-spotify] input.t{min-width:220px;flex:1 1 220px}
 .conn form[data-spotify] label{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:#9fb2c6}
-.ms-sum{padding:10px 12px 4px}
+.ms-sum{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;padding:10px 12px 12px}
+.ms-sum-l{flex:1;min-width:0}
 .ms-sum .bar{height:6px;background:#1b2531;border-radius:3px;overflow:hidden;margin:6px 0 0}
 .ms-sum .bar i{display:block;height:100%;background:linear-gradient(#f2b257,#c97a26)}
-.ms-foot{padding:8px 12px 10px}
+.ms-sum a{flex:none;white-space:nowrap}
+.ms-sec{margin:14px 0 8px;color:#f0b060;font-size:12px;letter-spacing:.7px}
 .ms-page{padding:8px 0 24px}
 .ms-back{display:inline-block;margin:8px 0 10px;color:#9fd0ff}
 .ms-hero{position:relative;overflow:hidden;border:1px solid #2a3a4d;border-radius:5px;min-height:150px;background:#0c121a center/cover;margin-bottom:12px}
