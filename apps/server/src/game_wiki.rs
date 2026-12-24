@@ -979,13 +979,16 @@ fn strip_refs(s: &str) -> String {
     let mut i = 0;
     while i < s.len() {
         if lower[i..].starts_with("<ref") {
-            if let Some(end) = lower[i..].find("</ref>") {
-                i += end + 6;
-                continue;
-            }
-            if let Some(end) = lower[i..].find("/>") {
-                i += end + 2;
-                continue;
+            if let Some(gt) = lower[i..].find('>') {
+                let tag = &lower[i..i + gt + 1];
+                if tag.ends_with("/>") {
+                    i += gt + 1;
+                    continue;
+                }
+                if let Some(end) = lower[i + gt + 1..].find("</ref>") {
+                    i += gt + 1 + end + 6;
+                    continue;
+                }
             }
         }
         let ch = s[i..].chars().next().unwrap_or('\0');
@@ -1048,10 +1051,69 @@ fn find_pair(chars: &[char], from: usize, a: char, b: char) -> Option<usize> {
     None
 }
 
+fn split_template_parts(inner: &str) -> Vec<String> {
+    let chars: Vec<char> = inner.chars().collect();
+    let mut parts = Vec::new();
+    let mut cur = String::new();
+    let mut depth_brace = 0i32;
+    let mut depth_link = 0i32;
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '{' && next == Some('{') {
+            depth_brace += 1;
+            cur.push(c);
+            cur.push('{');
+            i += 2;
+            continue;
+        }
+        if c == '}' && next == Some('}') {
+            depth_brace -= 1;
+            cur.push(c);
+            cur.push('}');
+            i += 2;
+            continue;
+        }
+        if c == '[' && next == Some('[') {
+            depth_link += 1;
+            cur.push(c);
+            cur.push('[');
+            i += 2;
+            continue;
+        }
+        if c == ']' && next == Some(']') {
+            depth_link -= 1;
+            cur.push(c);
+            cur.push(']');
+            i += 2;
+            continue;
+        }
+        if c == '|' && depth_brace == 0 && depth_link == 0 {
+            parts.push(cur);
+            cur = String::new();
+            i += 1;
+            continue;
+        }
+        cur.push(c);
+        i += 1;
+    }
+    parts.push(cur);
+    parts
+}
+
 fn flatten_template(inner: &str) -> String {
-    let mut parts = inner.split('|');
-    let name = parts.next().unwrap_or("").trim().to_ascii_lowercase();
-    let args: Vec<&str> = parts.map(str::trim).filter(|s| !s.is_empty()).collect();
+    let parts = split_template_parts(inner);
+    let name = parts
+        .first()
+        .map(|s| s.trim().to_ascii_lowercase())
+        .unwrap_or_default();
+    let args: Vec<&str> = parts
+        .iter()
+        .skip(1)
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
     match name.as_str() {
         "ubl" | "unbulleted list" | "plainlist" | "flatlist" | "hlist" => args
             .iter()
@@ -1388,6 +1450,27 @@ mod tests {
         assert_eq!(info.developer.as_deref(), Some("Blizzard Entertainment"));
         assert_eq!(info.platforms.as_deref(), Some("Windows, macOS"));
         assert_eq!(info.genres.as_deref(), Some("MMORPG"));
+    }
+
+    #[test]
+    fn infobox_keeps_piped_wikilink_labels() {
+        let wikitext = r#"{{Infobox video game
+| developer = Studio A
+| platforms = {{ubl|[[Microsoft Windows|Windows]]|[[macOS]]}}
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        assert_eq!(info.platforms.as_deref(), Some("Windows, macOS"));
+    }
+
+    #[test]
+    fn infobox_keeps_values_after_self_closing_refs() {
+        let wikitext = r#"{{Infobox video game
+| developer = Studio A<ref name="a"/><br>Studio B<ref>citation</ref>
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        assert_eq!(info.developer.as_deref(), Some("Studio A, Studio B"));
     }
 
     #[test]
