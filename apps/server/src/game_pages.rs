@@ -76,6 +76,18 @@ impl FeedGate {
         v.retain(|t| t.elapsed() < window);
         v.len() < max
     }
+
+    /// Time until a slot frees, or zero when a fetch is allowed now.
+    pub fn wait_hint(&self, max: usize, window: Duration) -> Duration {
+        let mut v = self.hits.lock().unwrap_or_else(|e| e.into_inner());
+        v.retain(|t| t.elapsed() < window);
+        if v.len() < max {
+            return Duration::ZERO;
+        }
+        v.first()
+            .map(|t| window.saturating_sub(t.elapsed()))
+            .unwrap_or(Duration::ZERO)
+    }
 }
 
 pub fn routes() -> Router<AppState> {
@@ -1610,6 +1622,32 @@ async fn refresh_rss(
 pub(crate) fn acquire(st: &AppState) -> bool {
     st.feed_gate
         .try_acquire(st.cfg.game_feed_per_min.max(1), Duration::from_secs(60))
+}
+
+/// Wait until the shared feed gate has a free slot, then consume it.
+/// Used by Wikipedia/Wikidata follow-up lookups so a refresh is not abandoned
+/// mid-game when the 30 req/min window is full.
+pub(crate) async fn acquire_wait(st: &AppState, timeout: Duration) -> bool {
+    let start = Instant::now();
+    loop {
+        if acquire(st) {
+            return true;
+        }
+        if start.elapsed() >= timeout {
+            return false;
+        }
+        let hint = st
+            .feed_gate
+            .wait_hint(st.cfg.game_feed_per_min.max(1), Duration::from_secs(60));
+        let slice = hint
+            .max(Duration::from_millis(50))
+            .min(Duration::from_millis(500))
+            .min(timeout.saturating_sub(start.elapsed()));
+        if slice.is_zero() {
+            return acquire(st);
+        }
+        tokio::time::sleep(slice).await;
+    }
 }
 
 /// When a store/news cache field should next be fetched.

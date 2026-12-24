@@ -1,15 +1,21 @@
 //! Wikipedia / Wikidata fallback for non-Steam game info and a short blurb.
 //! No paid key. Requests identify Fraglink and share the process-wide feed gate.
 
-use crate::game_pages::{self, acquire, fetch_follow, upsert_details, InfoBits};
+use crate::game_pages::{self, acquire_wait, fetch_follow, upsert_details, InfoBits};
 use crate::AppState;
 use chrono::NaiveDate;
 use serde_json::{json, Value};
+use std::time::Duration;
 use url::Url;
 
 const EXTRACT_MAX: usize = 600;
+/// How long a Wikipedia/Wikidata request may wait for a free feed-gate slot.
+const WIKI_GATE_WAIT: Duration = Duration::from_secs(90);
+/// Inclusive year range accepted for GAME INFO release dates.
+const YEAR_MIN: i32 = 1950;
+const YEAR_MAX: i32 = 2100;
 /// Bump when GAME INFO extraction changes so cached wiki rows refetch.
-pub const WIKI_REV: i64 = 2;
+pub const WIKI_REV: i64 = 3;
 
 #[derive(Default, Clone)]
 pub struct WikiBits {
@@ -33,14 +39,12 @@ pub async fn refresh_wiki(
     if !wiki_refresh_due(st, game_id).await? {
         return Ok(None);
     }
-    if !acquire(st) {
-        return Ok(None);
-    }
+    let cached = load_cached_wiki(st, game_id).await?;
     let mapped = crate::game_feed_defaults::wiki_title(game_id).map(|s| s.to_string());
     let resolved = if let Some(t) = mapped {
         t
     } else {
-        match search_title(&base, game_name).await {
+        match search_title(st, &base, game_name).await {
             Ok(Some(t)) => t,
             Ok(None) => {
                 upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
@@ -48,20 +52,25 @@ pub async fn refresh_wiki(
             }
             Err(e) => {
                 tracing::debug!("wiki search {game_id}: {e}");
-                upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
-                return Ok(None);
+                // Rate limits / timeouts must not clobber a populated cache row.
+                if cached.is_none() {
+                    upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
+                }
+                return Err(e);
             }
         }
     };
-    let summary = match fetch_summary(&base, &resolved).await {
+    let summary = match fetch_summary(st, &base, &resolved).await {
         Ok(s) => s,
         Err(e) => {
             tracing::debug!("wiki summary {game_id} ({resolved}): {e}");
-            upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
-            return Ok(None);
+            if cached.is_none() {
+                upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
+            }
+            return Err(e);
         }
     };
-    let mut bits = match parse_summary(&summary) {
+    let bits = match parse_summary(&summary) {
         Some(b) => b,
         None => {
             upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
@@ -69,35 +78,128 @@ pub async fn refresh_wiki(
         }
     };
     let title = bits.title.clone().unwrap_or(resolved);
-    if acquire(st) {
-        match fetch_wikitext(&base, &title).await {
-            Ok(wikitext) => {
-                bits.info = merge_info(bits.info, parse_infobox(&wikitext));
-            }
-            Err(e) => tracing::debug!("wiki infobox {game_id} ({title}): {e}"),
+    let wikitext = match fetch_wikitext(st, &base, &title).await {
+        Ok(w) => w,
+        Err(e) => {
+            tracing::debug!("wiki infobox {game_id} ({title}): {e}");
+            // Do not persist a wiki_rev bump or blank GAME INFO after a partial fetch.
+            return Err(e);
         }
-    }
-    if let (Some(wd_base), Some(qid)) = (st.cfg.wikidata_url.clone(), bits.wikidata_id.clone()) {
-        if acquire(st) {
-            match fetch_entity(&wd_base, &qid).await {
-                Ok((info, site)) => {
-                    bits.info = merge_info(bits.info, info);
-                    if bits.official_url.is_none() {
-                        bits.official_url = site;
-                    }
-                }
-                Err(e) => tracing::debug!("wikidata {qid}: {e}"),
+    };
+    let wikidata = if let (Some(wd_base), Some(qid)) =
+        (st.cfg.wikidata_url.clone(), bits.wikidata_id.clone())
+    {
+        match fetch_entity(st, &wd_base, &qid).await {
+            Ok(pair) => Some(pair),
+            Err(e) => {
+                tracing::debug!("wikidata {qid}: {e}");
+                return Err(e);
             }
+        }
+    } else {
+        None
+    };
+    let Some(bits) = finish_wiki_bits(bits, Some(wikitext), Some(wikidata), cached.as_ref()) else {
+        anyhow::bail!("wiki follow-up lookup incomplete");
+    };
+    if bits.extract.is_none() && info_empty(&bits.info) {
+        if cached.is_none() {
+            upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
+        }
+        return Ok(None);
+    }
+    let Some(payload) = wiki_cache_write(cached.as_ref().map(wiki_payload).as_ref(), Some(&bits))
+    else {
+        anyhow::bail!("wiki refresh produced no cache write");
+    };
+    upsert_details(st, game_id, None, Some(&payload), true, Some("wiki")).await?;
+    Ok(Some(bits))
+}
+
+async fn load_cached_wiki(st: &AppState, game_id: &str) -> anyhow::Result<Option<WikiBits>> {
+    let json: Option<Value> =
+        sqlx::query_scalar("SELECT details_json FROM game_feed_cache WHERE game_id = $1")
+            .bind(game_id)
+            .fetch_optional(&st.db)
+            .await?
+            .flatten();
+    Ok(json.as_ref().and_then(bits_from_cached))
+}
+
+async fn gated_fetch(st: &AppState, url: &str) -> anyhow::Result<String> {
+    if !acquire_wait(st, WIKI_GATE_WAIT).await {
+        anyhow::bail!("wiki rate limited");
+    }
+    fetch_follow(url).await
+}
+
+/// Apply Wikipedia wikitext and optional Wikidata enrichment.
+/// `None` for `wikitext` or `wikidata` means the follow-up failed or was rate-limited.
+pub fn finish_wiki_bits(
+    mut bits: WikiBits,
+    wikitext: Option<String>,
+    wikidata: Option<Option<(InfoBits, Option<String>)>>,
+    cached: Option<&WikiBits>,
+) -> Option<WikiBits> {
+    let wikitext = wikitext?;
+    let wikidata = wikidata?;
+    bits.info = merge_info(bits.info, parse_infobox(&wikitext));
+    if let Some((info, site)) = wikidata {
+        bits.info = merge_info(bits.info, info);
+        if bits.official_url.is_none() {
+            bits.official_url = site;
         }
     }
     bits.info = tidy_info(bits.info);
-    if bits.extract.is_none() && info_empty(&bits.info) {
-        upsert_details(st, game_id, None, None, false, Some("wiki")).await?;
-        return Ok(None);
+    if let Some(prev) = cached {
+        bits = keep_cached_wiki(bits, prev);
     }
-    let payload = wiki_payload(&bits);
-    upsert_details(st, game_id, None, Some(&payload), true, Some("wiki")).await?;
-    Ok(Some(bits))
+    Some(bits)
+}
+
+fn keep_cached_wiki(mut fresh: WikiBits, cached: &WikiBits) -> WikiBits {
+    fresh.info = keep_cached_info(fresh.info, &cached.info);
+    if fresh.extract.as_deref().unwrap_or("").is_empty() {
+        fresh.extract = cached.extract.clone();
+    }
+    if fresh.title.as_deref().unwrap_or("").is_empty() {
+        fresh.title = cached.title.clone();
+    }
+    if fresh.url.as_deref().unwrap_or("").is_empty() {
+        fresh.url = cached.url.clone();
+    }
+    if fresh.wikidata_id.as_deref().unwrap_or("").is_empty() {
+        fresh.wikidata_id = cached.wikidata_id.clone();
+    }
+    if fresh.official_url.as_deref().unwrap_or("").is_empty() {
+        fresh.official_url = cached.official_url.clone();
+    }
+    fresh
+}
+
+fn keep_cached_info(fresh: InfoBits, cached: &InfoBits) -> InfoBits {
+    InfoBits {
+        developer: nonempty(fresh.developer).or_else(|| cached.developer.clone()),
+        publisher: nonempty(fresh.publisher).or_else(|| cached.publisher.clone()),
+        release_date: nonempty(fresh.release_date).or_else(|| cached.release_date.clone()),
+        genres: nonempty(fresh.genres).or_else(|| cached.genres.clone()),
+        platforms: nonempty(fresh.platforms).or_else(|| cached.platforms.clone()),
+    }
+}
+
+fn nonempty(v: Option<String>) -> Option<String> {
+    v.map(|s| s.trim().to_string()).filter(|s| !s.is_empty())
+}
+
+/// Decide whether a wiki refresh may replace the cached payload.
+/// `None` means leave the existing row untouched (no `wiki_rev` bump).
+pub fn wiki_cache_write(existing: Option<&Value>, refreshed: Option<&WikiBits>) -> Option<Value> {
+    let bits = refreshed?;
+    let mut bits = bits.clone();
+    if let Some(prev) = existing.and_then(bits_from_cached) {
+        bits = keep_cached_wiki(bits, &prev);
+    }
+    Some(wiki_payload(&bits))
 }
 
 async fn wiki_refresh_due(st: &AppState, game_id: &str) -> anyhow::Result<bool> {
@@ -199,7 +301,7 @@ fn api_url(base: &str, path: &str, pairs: &[(&str, &str)]) -> anyhow::Result<Url
     Ok(u)
 }
 
-async fn search_title(base: &str, name: &str) -> anyhow::Result<Option<String>> {
+async fn search_title(st: &AppState, base: &str, name: &str) -> anyhow::Result<Option<String>> {
     let q = format!("{name} video game");
     let url = api_url(
         base,
@@ -213,7 +315,7 @@ async fn search_title(base: &str, name: &str) -> anyhow::Result<Option<String>> 
             ("format", "json"),
         ],
     )?;
-    let text = fetch_follow(url.as_str()).await?;
+    let text = gated_fetch(st, url.as_str()).await?;
     let v: Value = serde_json::from_str(&text)?;
     let hits = v
         .pointer("/query/search")
@@ -254,7 +356,7 @@ async fn search_title(base: &str, name: &str) -> anyhow::Result<Option<String>> 
     Ok(None)
 }
 
-async fn fetch_summary(base: &str, title: &str) -> anyhow::Result<Value> {
+async fn fetch_summary(st: &AppState, base: &str, title: &str) -> anyhow::Result<Value> {
     let mut u = Url::parse(&format!(
         "{}/api/rest_v1/page/summary/",
         base.trim_end_matches('/')
@@ -263,11 +365,11 @@ async fn fetch_summary(base: &str, title: &str) -> anyhow::Result<Value> {
         .map_err(|_| anyhow::anyhow!("bad wiki base"))?
         .pop_if_empty()
         .push(&title.replace(' ', "_"));
-    let text = fetch_follow(u.as_str()).await?;
+    let text = gated_fetch(st, u.as_str()).await?;
     Ok(serde_json::from_str(&text)?)
 }
 
-async fn fetch_wikitext(base: &str, title: &str) -> anyhow::Result<String> {
+async fn fetch_wikitext(st: &AppState, base: &str, title: &str) -> anyhow::Result<String> {
     let url = api_url(
         base,
         "/w/api.php",
@@ -280,7 +382,7 @@ async fn fetch_wikitext(base: &str, title: &str) -> anyhow::Result<String> {
             ("formatversion", "2"),
         ],
     )?;
-    let text = fetch_follow(url.as_str()).await?;
+    let text = gated_fetch(st, url.as_str()).await?;
     let v: Value = serde_json::from_str(&text)?;
     v.pointer("/parse/wikitext")
         .and_then(|x| x.as_str())
@@ -327,7 +429,11 @@ pub fn parse_summary(v: &Value) -> Option<WikiBits> {
     })
 }
 
-async fn fetch_entity(base: &str, qid: &str) -> anyhow::Result<(InfoBits, Option<String>)> {
+async fn fetch_entity(
+    st: &AppState,
+    base: &str,
+    qid: &str,
+) -> anyhow::Result<(InfoBits, Option<String>)> {
     if !qid.starts_with('Q') || !qid[1..].chars().all(|c| c.is_ascii_digit()) {
         anyhow::bail!("bad wikidata id");
     }
@@ -341,7 +447,7 @@ async fn fetch_entity(base: &str, qid: &str) -> anyhow::Result<(InfoBits, Option
             ("format", "json"),
         ],
     )?;
-    let text = fetch_follow(url.as_str()).await?;
+    let text = gated_fetch(st, url.as_str()).await?;
     let v: Value = serde_json::from_str(&text)?;
     let claims = v
         .pointer(&format!("/entities/{qid}/claims"))
@@ -380,20 +486,19 @@ async fn fetch_entity(base: &str, qid: &str) -> anyhow::Result<(InfoBits, Option
                 ("format", "json"),
             ],
         )?;
-        // Second request is not separately gated so a page can finish in one pass.
-        if let Ok(text) = fetch_follow(url.as_str()).await {
-            if let Ok(v) = serde_json::from_str::<Value>(&text) {
-                if let Some(ents) = v.get("entities").and_then(|e| e.as_object()) {
-                    for (id, ent) in ents {
-                        if let Some(lab) = ent.pointer("/labels/en/value").and_then(|x| x.as_str())
-                        {
-                            if !lab.is_empty() {
-                                labels.insert(id.clone(), lab.to_string());
-                            }
-                        }
+        let text = gated_fetch(st, url.as_str()).await?;
+        let v: Value = serde_json::from_str(&text)?;
+        if let Some(ents) = v.get("entities").and_then(|e| e.as_object()) {
+            for (id, ent) in ents {
+                if let Some(lab) = ent.pointer("/labels/en/value").and_then(|x| x.as_str()) {
+                    if !lab.is_empty() {
+                        labels.insert(id.clone(), lab.to_string());
                     }
                 }
             }
+        }
+        if labels.is_empty() {
+            anyhow::bail!("wikidata labels missing");
         }
     }
     Ok((
@@ -593,8 +698,7 @@ pub fn tidy_info(info: InfoBits) -> InfoBits {
         release_date: info
             .release_date
             .as_deref()
-            .and_then(normalize_release_display)
-            .or(info.release_date),
+            .and_then(normalize_release_display),
         genres: info
             .genres
             .and_then(|s| tidy_genres(game_pages::split_list(&s))),
@@ -647,7 +751,7 @@ fn parse_wd_time(raw: &str, precision: Option<u64>) -> Option<(i32, u32, u32, u8
     let year: i32 = parts.next()?.parse().ok()?;
     let month: u32 = parts.next().unwrap_or("0").parse().ok()?;
     let day: u32 = parts.next().unwrap_or("0").parse().ok()?;
-    if year <= 0 {
+    if !valid_year(year) {
         return None;
     }
     let prec = precision.unwrap_or(if day > 0 {
@@ -679,14 +783,29 @@ fn normalize_release_display(s: &str) -> Option<String> {
     if let Some(formatted) = format_wd_date(t).or_else(|| parse_human_date(t)) {
         return Some(formatted);
     }
+    if looks_like_date(t) {
+        return None;
+    }
     Some(t.to_string())
+}
+
+fn looks_like_date(s: &str) -> bool {
+    let low = s.to_ascii_lowercase();
+    month_number(&low).is_some()
+        || low.chars().filter(|c| c.is_ascii_digit()).count() >= 3
+        || low.contains("0023")
+        || low.contains("0009")
+}
+
+fn valid_year(year: i32) -> bool {
+    (YEAR_MIN..=YEAR_MAX).contains(&year)
 }
 
 fn tidy_names(parts: Vec<String>) -> Option<String> {
     let mut out = Vec::new();
     for p in parts {
         let t = p.trim();
-        if t.is_empty() || is_qid(t) {
+        if t.is_empty() || is_qid(t) || t.contains("{{") || t.contains("}}") || t.ends_with(':') {
             continue;
         }
         if !out.iter().any(|x: &String| x.eq_ignore_ascii_case(t)) {
@@ -707,7 +826,7 @@ pub fn tidy_genres(parts: Vec<String>) -> Option<String> {
     let mut out = Vec::new();
     for p in parts {
         let t = p.trim();
-        if t.is_empty() || is_qid(t) {
+        if t.is_empty() || is_qid(t) || t.contains("{{") || t.contains("}}") {
             continue;
         }
         let nice = title_case_genre(t);
@@ -963,14 +1082,70 @@ fn push_infobox_field(fields: &mut Vec<(String, String)>, raw: &str) {
 fn clean_wiki_markup(s: &str) -> String {
     let mut t = s.to_string();
     t = strip_refs(&t);
+    t = strip_drop_templates(&t);
     t = replace_templates(&t);
     t = replace_links(&t);
     t = t.replace("<br />", ", ");
     t = t.replace("<br/>", ", ");
     t = t.replace("<br>", ", ");
+    t = t.replace("<br />", ", ");
     t = t.replace("'''", "");
     t = t.replace("''", "");
+    t = strip_leftover_markup(&t);
     t.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn strip_leftover_markup(s: &str) -> String {
+    s.replace("{{", "")
+        .replace("}}", "")
+        .replace("[[", "")
+        .replace("]]", "")
+}
+
+fn template_name(inner: &str) -> String {
+    inner
+        .split('|')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase()
+}
+
+fn drop_template(name: &str) -> bool {
+    matches!(
+        name,
+        "efn"
+            | "efn-ua"
+            | "efn-lr"
+            | "sfn"
+            | "refn"
+            | "cn"
+            | "citation needed"
+            | "note"
+            | "notetag"
+            | "rp"
+            | "citation"
+    ) || name.starts_with("cite")
+}
+
+fn strip_drop_templates(s: &str) -> String {
+    let mut out = String::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        if chars[i] == '{' && chars.get(i + 1) == Some(&'{') {
+            if let Some(end) = find_balanced_braces(&chars, i + 2) {
+                let inner: String = chars[i + 2..end].iter().collect();
+                if drop_template(&template_name(&inner)) {
+                    i = end + 2;
+                    continue;
+                }
+            }
+        }
+        out.push(chars[i]);
+        i += 1;
+    }
+    out
 }
 
 fn strip_refs(s: &str) -> String {
@@ -1007,7 +1182,7 @@ fn replace_links(s: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '[' && chars.get(i + 1) == Some(&'[') {
-            if let Some(end) = find_pair(&chars, i + 2, ']', ']') {
+            if let Some(end) = find_balanced_pair(&chars, i + 2, '[', ']') {
                 let inner: String = chars[i + 2..end].iter().collect();
                 let label = inner.rsplit_once('|').map(|(_, b)| b).unwrap_or(&inner);
                 out.push_str(label);
@@ -1027,7 +1202,7 @@ fn replace_templates(s: &str) -> String {
     let mut i = 0;
     while i < chars.len() {
         if chars[i] == '{' && chars.get(i + 1) == Some(&'{') {
-            if let Some(end) = find_pair(&chars, i + 2, '}', '}') {
+            if let Some(end) = find_balanced_braces(&chars, i + 2) {
                 let inner: String = chars[i + 2..end].iter().collect();
                 out.push_str(&flatten_template(&inner));
                 i = end + 2;
@@ -1040,11 +1215,26 @@ fn replace_templates(s: &str) -> String {
     out
 }
 
-fn find_pair(chars: &[char], from: usize, a: char, b: char) -> Option<usize> {
+fn find_balanced_braces(chars: &[char], from: usize) -> Option<usize> {
+    find_balanced_pair(chars, from, '{', '}')
+}
+
+fn find_balanced_pair(chars: &[char], from: usize, open: char, close: char) -> Option<usize> {
+    let mut depth = 1i32;
     let mut i = from;
     while i + 1 < chars.len() {
-        if chars[i] == a && chars[i + 1] == b {
-            return Some(i);
+        if chars[i] == open && chars[i + 1] == open {
+            depth += 1;
+            i += 2;
+            continue;
+        }
+        if chars[i] == close && chars[i + 1] == close {
+            depth -= 1;
+            if depth == 0 {
+                return Some(i);
+            }
+            i += 2;
+            continue;
         }
         i += 1;
     }
@@ -1115,96 +1305,359 @@ fn flatten_template(inner: &str) -> String {
         .filter(|s| !s.is_empty())
         .collect();
     match name.as_str() {
-        "ubl" | "unbulleted list" | "plainlist" | "flatlist" | "hlist" => args
-            .iter()
-            .map(|a| clean_wiki_markup(a))
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>()
-            .join(", "),
+        "ubl" | "unbulleted list" | "plainlist" | "flatlist" | "hlist" | "cslist" => {
+            flatten_list_args(&args)
+        }
         "start date" | "start date and age" => format_template_date(&args),
         "vgrelease" | "video game release" => args
             .iter()
-            .filter_map(|a| {
-                parse_human_date(&clean_wiki_markup(a)).or_else(|| {
-                    let cleaned = clean_wiki_markup(a);
-                    if cleaned.chars().any(|c| c.is_ascii_digit()) {
-                        Some(cleaned)
-                    } else {
-                        None
-                    }
-                })
-            })
-            .next()
+            .find_map(|a| parse_human_date(&clean_wiki_markup(a)))
             .unwrap_or_default(),
         _ => args
-            .last()
+            .iter()
+            .rev()
+            .find(|s| !s.contains('='))
             .map(|s| clean_wiki_markup(s))
             .unwrap_or_default(),
     }
 }
 
+fn flatten_list_args(args: &[&str]) -> String {
+    let mut items = Vec::new();
+    for arg in args {
+        if arg.contains('=') && !arg.contains("{{") && !arg.contains("[[") {
+            continue;
+        }
+        let cleaned = clean_wiki_markup(arg);
+        for piece in split_list_bullets(&cleaned) {
+            if piece.ends_with(':') || piece.is_empty() {
+                continue;
+            }
+            if !items
+                .iter()
+                .any(|x: &String| x.eq_ignore_ascii_case(&piece))
+            {
+                items.push(piece);
+            }
+        }
+    }
+    items.join(", ")
+}
+
+fn split_list_bullets(s: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for chunk in s.split(['\n', '*']) {
+        let t = chunk
+            .trim()
+            .trim_start_matches('*')
+            .trim()
+            .trim_matches(',')
+            .trim();
+        if !t.is_empty() {
+            out.push(t.to_string());
+        }
+    }
+    if out.is_empty() && !s.trim().is_empty() {
+        out.push(s.trim().to_string());
+    }
+    out
+}
+
 fn format_template_date(args: &[&str]) -> String {
-    let nums: Vec<u32> = args.iter().filter_map(|a| a.parse().ok()).collect();
+    let nums: Vec<u32> = args
+        .iter()
+        .filter(|a| !a.contains('='))
+        .filter_map(|a| a.parse().ok())
+        .collect();
     match nums.as_slice() {
-        [y, m, d] => NaiveDate::from_ymd_opt(*y as i32, *m, *d)
+        [y, m, d] if valid_year(*y as i32) => NaiveDate::from_ymd_opt(*y as i32, *m, *d)
             .map(|d| d.format("%-d %b %Y").to_string())
             .unwrap_or_default(),
-        [y, m] => NaiveDate::from_ymd_opt(*y as i32, *m, 1)
+        [y, m] if valid_year(*y as i32) => NaiveDate::from_ymd_opt(*y as i32, *m, 1)
             .map(|d| d.format("%b %Y").to_string())
             .unwrap_or_default(),
-        [y] => y.to_string(),
+        [y] if valid_year(*y as i32) && *y >= 1000 => y.to_string(),
         _ => String::new(),
     }
 }
 
 fn parse_infobox_date(s: &str) -> Option<String> {
-    parse_human_date(s).or_else(|| {
-        s.split([',', ';', '/', '|'])
-            .find_map(|p| parse_human_date(p.trim()))
-    })
+    parse_human_date(s)
 }
 
 fn parse_human_date(s: &str) -> Option<String> {
     let t = clean_wiki_markup(s);
-    let t = t
-        .trim()
-        .trim_start_matches("WW")
-        .trim_start_matches("NA")
-        .trim_start_matches("EU")
-        .trim_start_matches("JP")
-        .trim();
+    let t = strip_region_prefix(t.trim());
     if t.is_empty() {
         return None;
     }
     if let Some(d) = format_wd_date(t) {
         return Some(d);
     }
-    const DAY_FMTS: &[&str] = &[
-        "%B %-d, %Y",
-        "%B %d, %Y",
-        "%-d %B %Y",
-        "%d %B %Y",
-        "%b %-d, %Y",
-        "%b %d, %Y",
-        "%-d %b %Y",
-        "%d %b %Y",
-        "%Y-%m-%d",
-    ];
-    for fmt in DAY_FMTS {
-        if let Ok(d) = NaiveDate::parse_from_str(t, fmt) {
-            return Some(d.format("%-d %b %Y").to_string());
+    parse_human_date_exact(t).or_else(|| scan_human_date(t))
+}
+
+fn strip_region_prefix(s: &str) -> &str {
+    let t = s.trim();
+    for prefix in ["WW", "NA", "EU", "JP", "AU", "UK"] {
+        if let Some(rest) = t.strip_prefix(prefix) {
+            if rest.starts_with(|c: char| c.is_whitespace() || c == ':' || c == '-') {
+                return rest
+                    .trim_start_matches(|c: char| c.is_whitespace() || c == ':' || c == '-');
+            }
         }
     }
-    const MONTH_FMTS: &[&str] = &["%B %Y", "%b %Y"];
-    for fmt in MONTH_FMTS {
-        if let Ok(d) = NaiveDate::parse_from_str(&format!("1 {t}"), &format!("%d {fmt}")) {
-            return Some(d.format("%b %Y").to_string());
-        }
+    t
+}
+
+fn parse_human_date_exact(t: &str) -> Option<String> {
+    if let Some(d) = parse_iso_date(t) {
+        return Some(d);
+    }
+    if let Some(d) = parse_month_day_year(t) {
+        return Some(d);
+    }
+    if let Some(d) = parse_day_month_year(t) {
+        return Some(d);
+    }
+    if let Some(d) = parse_month_year(t) {
+        return Some(d);
     }
     if t.len() == 4 && t.chars().all(|c| c.is_ascii_digit()) {
-        return Some(t.to_string());
+        let year: i32 = t.parse().ok()?;
+        if valid_year(year) {
+            return Some(t.to_string());
+        }
     }
     None
+}
+
+fn scan_human_date(t: &str) -> Option<String> {
+    let lower = t.to_ascii_lowercase();
+    let mut i = 0;
+    while i < t.len() {
+        let prev_alnum = t[..i]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_ascii_alphanumeric());
+        if !prev_alnum {
+            let rest = &t[i..];
+            let rest_low = &lower[i..];
+            if let Some(d) = parse_iso_date_prefix(rest) {
+                return Some(d);
+            }
+            if let Some(d) = parse_day_month_year_prefix(rest, rest_low) {
+                return Some(d);
+            }
+            if let Some(d) = parse_month_day_year_prefix(rest, rest_low) {
+                return Some(d);
+            }
+            if let Some(d) = parse_month_year_prefix(rest, rest_low) {
+                return Some(d);
+            }
+        }
+        i += t[i..].chars().next().map(|c| c.len_utf8()).unwrap_or(1);
+    }
+    None
+}
+
+fn parse_iso_date(t: &str) -> Option<String> {
+    if t.len() == 10 {
+        parse_iso_date_prefix(t)
+    } else {
+        None
+    }
+}
+
+fn parse_iso_date_prefix(t: &str) -> Option<String> {
+    if t.len() < 10 {
+        return None;
+    }
+    let y: i32 = t.get(..4)?.parse().ok()?;
+    if t.as_bytes().get(4) != Some(&b'-') || t.as_bytes().get(7) != Some(&b'-') {
+        return None;
+    }
+    if !valid_year(y) {
+        return None;
+    }
+    let m: u32 = t.get(5..7)?.parse().ok()?;
+    let d: u32 = t.get(8..10)?.parse().ok()?;
+    let date = NaiveDate::from_ymd_opt(y, m, d)?;
+    Some(date.format("%-d %b %Y").to_string())
+}
+
+fn parse_month_day_year(t: &str) -> Option<String> {
+    let low = t.to_ascii_lowercase();
+    parse_month_day_year_consumed(t, &low).and_then(|(out, n)| {
+        if t[n..].trim().is_empty() {
+            Some(out)
+        } else {
+            None
+        }
+    })
+}
+
+fn parse_month_day_year_prefix(t: &str, low: &str) -> Option<String> {
+    parse_month_day_year_consumed(t, low).map(|(s, _)| s)
+}
+
+fn parse_month_day_year_consumed(t: &str, low: &str) -> Option<(String, usize)> {
+    let (month, mlen) = match_month(low)?;
+    let mut i = mlen;
+    i = skip_ws(t, i);
+    let (day, n) = parse_day_num(&t[i..])?;
+    i += n;
+    i = skip_optional_comma_ws(t, i);
+    let (year, yn) = parse_year_num(&t[i..])?;
+    i += yn;
+    let date = NaiveDate::from_ymd_opt(year, month, day)?;
+    Some((date.format("%-d %b %Y").to_string(), i))
+}
+
+fn parse_day_month_year(t: &str) -> Option<String> {
+    let low = t.to_ascii_lowercase();
+    parse_day_month_year_consumed(t, &low).and_then(|(out, n)| {
+        if t[n..].trim().is_empty() {
+            Some(out)
+        } else {
+            None
+        }
+    })
+}
+
+fn parse_day_month_year_prefix(t: &str, low: &str) -> Option<String> {
+    parse_day_month_year_consumed(t, low).map(|(s, _)| s)
+}
+
+fn parse_day_month_year_consumed(t: &str, low: &str) -> Option<(String, usize)> {
+    let (day, n) = parse_day_num(t)?;
+    let mut i = n;
+    i = skip_ws(t, i);
+    let (month, mlen) = match_month(&low[i..])?;
+    i += mlen;
+    i = skip_optional_comma_ws(t, i);
+    let (year, yn) = parse_year_num(&t[i..])?;
+    i += yn;
+    let date = NaiveDate::from_ymd_opt(year, month, day)?;
+    Some((date.format("%-d %b %Y").to_string(), i))
+}
+
+fn parse_month_year(t: &str) -> Option<String> {
+    let low = t.to_ascii_lowercase();
+    parse_month_year_consumed(t, &low).and_then(|(out, n)| {
+        if t[n..].trim().is_empty() {
+            Some(out)
+        } else {
+            None
+        }
+    })
+}
+
+fn parse_month_year_prefix(t: &str, low: &str) -> Option<String> {
+    parse_month_year_consumed(t, low).map(|(s, _)| s)
+}
+
+fn parse_month_year_consumed(t: &str, low: &str) -> Option<(String, usize)> {
+    let (month, mlen) = match_month(low)?;
+    let mut i = mlen;
+    i = skip_ws(t, i);
+    let (year, yn) = parse_year_num(&t[i..])?;
+    i += yn;
+    let date = NaiveDate::from_ymd_opt(year, month, 1)?;
+    Some((date.format("%b %Y").to_string(), i))
+}
+
+fn match_month(low: &str) -> Option<(u32, usize)> {
+    const MONTHS: &[(&str, u32)] = &[
+        ("january", 1),
+        ("february", 2),
+        ("september", 9),
+        ("october", 10),
+        ("november", 11),
+        ("december", 12),
+        ("august", 8),
+        ("march", 3),
+        ("april", 4),
+        ("june", 6),
+        ("july", 7),
+        ("jan", 1),
+        ("feb", 2),
+        ("mar", 3),
+        ("apr", 4),
+        ("may", 5),
+        ("jun", 6),
+        ("jul", 7),
+        ("aug", 8),
+        ("sep", 9),
+        ("sept", 9),
+        ("oct", 10),
+        ("nov", 11),
+        ("dec", 12),
+    ];
+    for (name, num) in MONTHS {
+        if let Some(rest) = low.strip_prefix(name) {
+            if rest.chars().next().is_none_or(|c| !c.is_ascii_alphabetic()) {
+                return Some((*num, name.len()));
+            }
+        }
+    }
+    None
+}
+
+fn month_number(low: &str) -> Option<u32> {
+    match_month(low).map(|(n, _)| n).or_else(|| {
+        low.split(|c: char| !c.is_ascii_alphabetic())
+            .find_map(|w| match_month(w).map(|(n, _)| n))
+    })
+}
+
+fn parse_day_num(s: &str) -> Option<(u32, usize)> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.is_empty() || digits.len() > 2 {
+        return None;
+    }
+    let day: u32 = digits.parse().ok()?;
+    if (1..=31).contains(&day) {
+        Some((day, digits.len()))
+    } else {
+        None
+    }
+}
+
+fn parse_year_num(s: &str) -> Option<(i32, usize)> {
+    let digits: String = s.chars().take_while(|c| c.is_ascii_digit()).collect();
+    if digits.len() != 4 {
+        return None;
+    }
+    if s.chars().nth(4).is_some_and(|c| c.is_ascii_digit()) {
+        return None;
+    }
+    let year: i32 = digits.parse().ok()?;
+    if valid_year(year) {
+        Some((year, 4))
+    } else {
+        None
+    }
+}
+
+fn skip_ws(s: &str, mut i: usize) -> usize {
+    while i < s.len() {
+        let c = s[i..].chars().next().unwrap();
+        if c.is_whitespace() {
+            i += c.len_utf8();
+        } else {
+            break;
+        }
+    }
+    i
+}
+
+fn skip_optional_comma_ws(s: &str, mut i: usize) -> usize {
+    i = skip_ws(s, i);
+    if s[i..].starts_with(',') {
+        i += 1;
+    }
+    skip_ws(s, i)
 }
 
 fn is_qid(s: &str) -> bool {
@@ -1499,5 +1952,272 @@ mod tests {
             back.info.genres.as_deref(),
             Some("Massively Multiplayer Online Game")
         );
+    }
+
+    fn infobox_released(released: &str) -> InfoBits {
+        parse_infobox(&format!(
+            "{{{{Infobox video game\n| developer = Studio\n| released = {released}\n}}}}\n"
+        ))
+    }
+
+    #[test]
+    fn month_day_year_strings_keep_the_four_digit_year() {
+        assert_eq!(
+            infobox_released("November 9, 2000").release_date.as_deref(),
+            Some("9 Nov 2000")
+        );
+        assert_eq!(
+            infobox_released("May 9, 2016").release_date.as_deref(),
+            Some("9 May 2016")
+        );
+        assert_eq!(
+            infobox_released("December 23, 2014")
+                .release_date
+                .as_deref(),
+            Some("23 Dec 2014")
+        );
+        assert_eq!(
+            infobox_released("{{Start date|2026|11|04}}")
+                .release_date
+                .as_deref(),
+            Some("4 Nov 2026")
+        );
+        assert_eq!(
+            infobox_released("{{vgrelease|WW|November 9, 2000}}")
+                .release_date
+                .as_deref(),
+            Some("9 Nov 2000")
+        );
+        assert_eq!(
+            infobox_released("4 Nov 2026").release_date.as_deref(),
+            Some("4 Nov 2026")
+        );
+        assert_eq!(
+            infobox_released("1996").release_date.as_deref(),
+            Some("1996")
+        );
+    }
+
+    #[test]
+    fn invalid_years_are_rejected() {
+        assert!(infobox_released("November 9, 0009").release_date.is_none());
+        assert!(infobox_released("May 9, 23").release_date.is_none());
+        assert!(infobox_released("Dec 0023").release_date.is_none());
+        assert!(infobox_released("Nov 0009").release_date.is_none());
+        assert!(infobox_released("1949").release_date.is_none());
+        assert!(infobox_released("2101").release_date.is_none());
+        assert!(infobox_released("{{Start date|23|12|2014}}")
+            .release_date
+            .is_none());
+        assert_eq!(
+            tidy_info(InfoBits {
+                release_date: Some("Dec 0023".into()),
+                ..InfoBits::default()
+            })
+            .release_date,
+            None
+        );
+    }
+
+    #[test]
+    fn counter_strike_strips_efn_footnotes_and_parses_release() {
+        let wikitext = r#"{{Infobox video game
+| title = Counter-Strike
+| developer = [[Valve Corporation|Valve]]{{efn|Additional development by [[Barking Dog Studios]]. The Xbox version of the game was developed by [[Ritual Entertainment]] and [[Turtle Rock Studios]].}}
+| publisher = {{Unbulleted list|[[Sierra Studios]]{{efn|The Xbox version of the game was published by [[Xbox Game Studios|Microsoft Game Studios]]. The OS X and Linux versions were self-published by Valve.}}}}
+| released = {{Unbulleted list
+| '''Windows'''
+| November 9, 2000
+| '''Xbox'''
+| {{Video game release|NA|November 18, 2003|EU|December 5, 2003}}
+| '''OS X, Linux'''
+| {{Video game release|WW|February 14, 2013}}
+}}
+| genre = [[Tactical shooter|Tactical]] [[first-person shooter]]
+| platforms = [[Windows]], [[Xbox (console)|Xbox]], [[OS X]], [[Linux]]
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        assert_eq!(info.developer.as_deref(), Some("Valve"));
+        assert_eq!(info.publisher.as_deref(), Some("Sierra Studios"));
+        assert_eq!(info.release_date.as_deref(), Some("9 Nov 2000"));
+        assert!(!info.developer.as_deref().unwrap_or("").contains("{{"));
+        assert!(!info.publisher.as_deref().unwrap_or("").contains("efn"));
+        assert!(!info
+            .developer
+            .as_deref()
+            .unwrap_or("")
+            .contains("Barking Dog"));
+    }
+
+    #[test]
+    fn age_of_empires_plainlist_label_and_nested_templates() {
+        let wikitext = r#"{{Infobox video game
+| developer = {{ubl|[[Ensemble Studios]]|'''Definitive Edition''': {{Plainlist|
+* [[Forgotten Empires]]
+* [[Tantalus Media]]}}}}
+| publisher = {{ubl|[[Microsoft]]|'''Definitive Edition''': [[Xbox Game Studios|Microsoft Studios]]}}
+| released = {{Video game release|NA|October 13, 1997 {{cite magazine |url=http://www.pcgamer.com/news/news-1997-10-06.html |title=Now Shipping |date=October 10, 1997 |magazine=[[PC Gamer]]}} |UK|October 23, 1997}}
+| genre = [[Real-time strategy]]
+| platforms = [[Microsoft Windows]], [[Windows Mobile]], [[Macintosh]]
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        let dev = info.developer.unwrap_or_default();
+        assert!(dev.contains("Ensemble Studios"), "{dev}");
+        assert!(dev.contains("Forgotten Empires"), "{dev}");
+        assert!(dev.contains("Tantalus Media"), "{dev}");
+        assert!(!dev.contains("{{"), "{dev}");
+        assert!(!dev.contains("Plainlist"), "{dev}");
+        assert_eq!(info.release_date.as_deref(), Some("13 Oct 1997"));
+        assert!(!info.publisher.unwrap_or_default().contains("{{"));
+    }
+
+    #[test]
+    fn stellaris_release_and_lists_have_no_markup() {
+        let wikitext = r#"{{Infobox video game
+| developer = [[Paradox Development Studio]]
+| publisher = [[Paradox Interactive]]
+| platforms = {{Unbulleted list|[[Linux]]|[[macOS]]|[[Microsoft Windows]]|[[PlayStation 4]]|[[Xbox One]]|[[PlayStation 5]]|[[Xbox Series]]}}
+| released = '''Windows, OS X, Linux''' May 9, 2016 '''PlayStation 4, Xbox One''' February 26, 2019 '''PlayStation 5, Xbox Series''' November 6, 2025
+| genre = [[4X]], [[List of grand strategy video games|Grand strategy]]
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        assert_eq!(
+            info.developer.as_deref(),
+            Some("Paradox Development Studio")
+        );
+        assert_eq!(info.publisher.as_deref(), Some("Paradox Interactive"));
+        assert_eq!(info.release_date.as_deref(), Some("9 May 2016"));
+        assert_eq!(
+            info.platforms.as_deref(),
+            Some("Linux, macOS, Windows, PlayStation 4, Xbox One, PlayStation 5, Xbox Series")
+        );
+        assert!(!info.genres.unwrap_or_default().contains("{{"));
+    }
+
+    #[test]
+    fn star_citizen_strips_citations_and_parses_early_access_date() {
+        let wikitext = r#"{{Infobox video game
+| developer = Cloud Imperium Games
+| publisher = Roberts Space Industries
+| platform = [[Windows]]
+| released = {{ubl|'''Early access''' {{Cite web|url=https://massivelyop.com/2021/10/17/star-citizen-financial-report-outlines-over-1m-in-paid-dividends-to-investors-as-of-last-year/|title=Star Citizen financial report|date=October 17, 2021|access-date=February 8, 2022}} {{Cite news |date=September 11, 2017 |title=Star Citizen 3.0 update |url=https://www.eurogamer.net/star-citizen-would-be-the-worst-scam-in-the-world}} December 23, 2017}}
+| genre = {{cslist|[[Massively multiplayer online game|MMO]]|[[Space trading and combat]]|[[First-person shooter]]|[[Immersive sim]]}}
+}}
+"#;
+        let info = parse_infobox(wikitext);
+        assert_eq!(info.developer.as_deref(), Some("Cloud Imperium Games"));
+        assert_eq!(info.publisher.as_deref(), Some("Roberts Space Industries"));
+        assert_eq!(info.release_date.as_deref(), Some("23 Dec 2017"));
+        assert_eq!(
+            info.genres.as_deref(),
+            Some("MMO, Space Trading and Combat, First-Person Shooter, Immersive Sim")
+        );
+        assert!(!info.release_date.unwrap_or_default().contains("{{"));
+    }
+
+    #[test]
+    fn wow_forever_live_infobox_has_clean_game_info() {
+        let wikitext = "{{Short description|2026 video game}}\n{{Infobox video game\n| title = World of Warcraft Forever\n| developer = [[Blizzard Entertainment]]\n| publisher = Blizzard Entertainment\n| released = November 4, 2026\n| genre = [[Massively multiplayer online role-playing game|MMORPG]]\n| platforms = {{ubl|[[Windows]]|[[macOS]]}}\n}}\n";
+        let info = parse_infobox(wikitext);
+        assert_eq!(info.developer.as_deref(), Some("Blizzard Entertainment"));
+        assert_eq!(info.publisher.as_deref(), Some("Blizzard Entertainment"));
+        assert_eq!(info.release_date.as_deref(), Some("4 Nov 2026"));
+        assert_eq!(info.genres.as_deref(), Some("MMORPG"));
+        assert_eq!(info.platforms.as_deref(), Some("Windows, macOS"));
+    }
+
+    fn cached_hearthstone() -> WikiBits {
+        WikiBits {
+            title: Some("Hearthstone".into()),
+            extract: Some("Hearthstone is a digital collectible card game.".into()),
+            url: Some("https://en.wikipedia.org/wiki/Hearthstone".into()),
+            wikidata_id: Some("Q13361286".into()),
+            official_url: Some("https://hearthstone.blizzard.com".into()),
+            info: InfoBits {
+                developer: Some("Blizzard Entertainment".into()),
+                publisher: Some("Blizzard Entertainment".into()),
+                release_date: Some("11 Mar 2014".into()),
+                genres: Some("Digital Collectible Card Game".into()),
+                platforms: Some("Windows, macOS, iOS, Android".into()),
+            },
+        }
+    }
+
+    #[test]
+    fn failed_wikitext_followup_does_not_upgrade_or_blank_cache() {
+        let cached = cached_hearthstone();
+        let existing = wiki_payload(&cached);
+        let summary = WikiBits {
+            title: Some("Hearthstone".into()),
+            extract: Some("Hearthstone is a digital collectible card game.".into()),
+            url: cached.url.clone(),
+            wikidata_id: cached.wikidata_id.clone(),
+            official_url: None,
+            info: InfoBits::default(),
+        };
+        assert!(finish_wiki_bits(summary, None, Some(None), Some(&cached)).is_none());
+        assert!(wiki_cache_write(Some(&existing), None).is_none());
+        assert_eq!(existing["wiki_rev"], WIKI_REV);
+        assert_eq!(existing["developers"], "Blizzard Entertainment");
+        assert_eq!(existing["release_date"], "11 Mar 2014");
+    }
+
+    #[test]
+    fn failed_wikidata_followup_does_not_upgrade_or_blank_cache() {
+        let cached = cached_hearthstone();
+        let existing = wiki_payload(&cached);
+        let summary = WikiBits {
+            title: Some("Hearthstone".into()),
+            extract: cached.extract.clone(),
+            url: cached.url.clone(),
+            wikidata_id: cached.wikidata_id.clone(),
+            official_url: None,
+            info: InfoBits::default(),
+        };
+        let wikitext = "{{Infobox video game\n| title = Hearthstone\n}}\n";
+        assert!(finish_wiki_bits(summary, Some(wikitext.into()), None, Some(&cached)).is_none());
+        assert!(wiki_cache_write(Some(&existing), None).is_none());
+        let kept = bits_from_cached(&existing).unwrap();
+        assert_eq!(
+            kept.info.developer.as_deref(),
+            Some("Blizzard Entertainment")
+        );
+        assert_eq!(
+            kept.info.publisher.as_deref(),
+            Some("Blizzard Entertainment")
+        );
+        assert!(!info_empty(&kept.info));
+    }
+
+    #[test]
+    fn successful_refresh_keeps_cached_fields_when_followup_is_empty() {
+        let cached = cached_hearthstone();
+        let summary = WikiBits {
+            title: Some("Hearthstone".into()),
+            extract: cached.extract.clone(),
+            url: cached.url.clone(),
+            wikidata_id: cached.wikidata_id.clone(),
+            official_url: None,
+            info: InfoBits::default(),
+        };
+        let bits = finish_wiki_bits(
+            summary,
+            Some("{{Infobox video game\n| title = Hearthstone\n}}\n".into()),
+            Some(Some((InfoBits::default(), None))),
+            Some(&cached),
+        )
+        .unwrap();
+        assert_eq!(
+            bits.info.developer.as_deref(),
+            Some("Blizzard Entertainment")
+        );
+        assert_eq!(bits.info.release_date.as_deref(), Some("11 Mar 2014"));
+        let payload = wiki_cache_write(Some(&wiki_payload(&cached)), Some(&bits)).unwrap();
+        assert_eq!(payload["wiki_rev"], WIKI_REV);
+        assert_eq!(payload["developers"], "Blizzard Entertainment");
+        assert_eq!(payload["platforms"], "Windows, macOS, iOS, Android");
     }
 }
