@@ -27,10 +27,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Friends list order matches the website: in a game, then Online (including Listening to), then Away, then Offline.
 - Toast when you unlock a Milestone. Options › General has "When I unlock a Milestone", on by default. Already-earned Milestones are not toasted on startup.
 - Tray menu: Show Spotify status, Invisible, Open Profile, and Open Milestones.
-- Options: Show Spotify status, Gaming Preferences privacy (already there), and Region with NZ (GMT+12/+13), NA Mountain (GMT-7) and South Asia (GMT+5:30).
+- Options: Show Spotify status, Gaming Preferences privacy, and Region with NZ (GMT+12/+13), NA Mountain (GMT-7) and South Asia (GMT+5:30).
 
 ### Fixes
-- Uploaded and preset friend pictures show in the friends list and your own header, matching the website, instead of falling back to initials.
+- Uploaded and preset friend pictures show in the friends list when Icon next to name is Avatar, and in your own header, matching the website, instead of falling back to initials.
 
 ### Changed
 - Playing a game no longer also shows a redundant Online label.

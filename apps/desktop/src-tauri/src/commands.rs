@@ -1306,18 +1306,11 @@ pub fn check_milestones(app: &AppHandle) {
         let e = st.engine.lock_ok();
         e.tracker
             .store
-            .get_setting(keys::TOASTS)
+            .get_setting("milestone_toasts")
             .ok()
             .flatten()
             .as_deref()
             != Some("0")
-            && e.tracker
-                .store
-                .get_setting("milestone_toasts")
-                .ok()
-                .flatten()
-                .as_deref()
-                != Some("0")
     };
     let Some(handle) = crate::sync::view(app).user.filter(|h| !h.is_empty()) else {
         return;
@@ -1325,13 +1318,24 @@ pub fn check_milestones(app: &AppHandle) {
     let Some(client) = crate::sync::client(app) else {
         return;
     };
+    let user_id = client
+        .me_raw()
+        .ok()
+        .and_then(|v| {
+            v["user"]["id"]
+                .as_str()
+                .map(str::to_string)
+                .or_else(|| v["user"]["id"].as_u64().map(|n| n.to_string()))
+        })
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| handle.clone());
     let Ok(profile) = client.user_profile(&handle) else {
         return;
     };
     let fresh = {
         let st = app.state::<AppState>();
         let e = st.engine.lock_ok();
-        crate::milestones::sync_and_diff(&e.tracker.store, &profile)
+        crate::milestones::sync_and_diff(&e.tracker.store, &user_id, &profile)
     };
     if !toasts_on {
         return;

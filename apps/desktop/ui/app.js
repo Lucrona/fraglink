@@ -283,16 +283,14 @@
     // Options > Appearance "Icon next to name": game icon (default; the game they're playing,
     // an empty slot / just the status dot otherwise) or their avatar
     const mode = nameIcon(), inGame = !!(f.game && f.kind !== 'off');
-    const hasPic = !!(f.avatar && (f.avatar.kind === 'upload' || f.avatar.kind === 'preset'));
     const icon = mode === 'game' && inGame ? `<i class="gi">${friendGameIcon(f.game)}</i>` : '<i class="noicon"></i>';
     const info = f.kind === 'playing' || f.kind === 'fof' ? f.server : f.kind === 'off' ? (f.last ? 'Last online ' + f.last : '') : (f.info || '');
     // data-dot / data-ini: the Flat themes draw a letter avatar with a status dot (themes-flat.css)
     const dot = f.kind === 'off' ? 'off' : f.away || /away/i.test(f.status || '') ? 'away' : /busy|disturb/i.test(f.status || '') ? 'busy' : 'on';
     // data-ico: which icon sits by the name; data-gm: a game icon is shown in the slot;
     // data-noav: no picture box (flat themes draw just the status dot)
-    // Uploaded / preset pictures always render (never initials) when Icon next to name is Avatar,
-    // and also whenever that picture is set so the list matches the live site.
-    const av = (mode === 'avatar' || hasPic) ? rowAvatar(f) : '';
+    // Game icon mode: only the game icon (or status dot). Avatar mode: only the friend's picture.
+    const av = mode === 'avatar' ? rowAvatar(f) : '';
     const listen = listenText(f);
     const st = statusText(f);
     return `<div class="xf-row ${cls} ${state.sel === f.id ? 'sel' : ''}" data-friend="${esc(f.id)}"><span class="c-name" data-ico="${mode}" data-dot="${dot}" data-ini="${esc((f.name || '?').charAt(0).toUpperCase())}"${av ? ' data-av' : ''}${mode === 'game' && inGame ? ' data-gm' : ''}${av || (mode === 'game' && inGame) ? '' : ' data-noav'}>${av}${icon}${f.fav ? '<i class="fav" data-tip="Favourite">★</i>' : ''}<span class="nm" data-tip="${esc(f.name)}">${esc(f.name)}</span></span><span class="c-status${listen ? ' listen' : ''}" data-tip="${esc(st)}">${esc(st)}</span><span class="c-info" data-tip="${esc(info)}">${esc(info)}</span></div>`;

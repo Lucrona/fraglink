@@ -10,6 +10,27 @@ use std::collections::BTreeSet;
 pub const SEEN_KEY: &str = "milestones_seen";
 pub const SNAPSHOT_KEY: &str = "milestones_snapshotted";
 
+fn scoped_key(base: &str, user_id: &str) -> String {
+    let id: String = user_id
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
+        .take(64)
+        .collect();
+    if id.is_empty() {
+        base.to_string()
+    } else {
+        format!("{base}:{id}")
+    }
+}
+
+pub fn seen_key(user_id: &str) -> String {
+    scoped_key(SEEN_KEY, user_id)
+}
+
+pub fn snapshot_key(user_id: &str) -> String {
+    scoped_key(SNAPSHOT_KEY, user_id)
+}
+
 /// Earned milestone keys from a profile (or dedicated) JSON payload.
 pub fn earned_keys(payload: &Value) -> BTreeSet<String> {
     let catalog = payload
@@ -64,19 +85,22 @@ pub fn title_of(payload: &Value, key: &str) -> String {
         .to_string()
 }
 
-/// Fetch, diff, persist. Returns titles to toast (empty on first snapshot).
+/// Fetch, diff, persist for one account. Returns titles to toast (empty on first snapshot).
 pub fn sync_and_diff(
     store: &fraglink_core::store::Store,
+    user_id: &str,
     payload: &Value,
 ) -> Vec<(String, String)> {
     let now = earned_keys(payload);
-    let snapshotted = store.get_setting(SNAPSHOT_KEY).ok().flatten().as_deref() == Some("1");
-    let seen = parse_seen(store.get_setting(SEEN_KEY).ok().flatten().as_deref());
+    let snap_key = snapshot_key(user_id);
+    let seen_key = seen_key(user_id);
+    let snapshotted = store.get_setting(&snap_key).ok().flatten().as_deref() == Some("1");
+    let seen = parse_seen(store.get_setting(&seen_key).ok().flatten().as_deref());
     let fresh = newly_earned(&seen, &now, snapshotted);
     let mut merged = seen;
     merged.extend(now);
-    let _ = store.set_setting(SEEN_KEY, &encode_seen(&merged));
-    let _ = store.set_setting(SNAPSHOT_KEY, "1");
+    let _ = store.set_setting(&seen_key, &encode_seen(&merged));
+    let _ = store.set_setting(&snap_key, "1");
     fresh
         .into_iter()
         .map(|k| {
@@ -84,11 +108,6 @@ pub fn sync_and_diff(
             (k, title)
         })
         .collect()
-}
-
-/// After sign-out, the next login snapshots again instead of toasting.
-pub fn reset_snapshot(store: &fraglink_core::store::Store) {
-    let _ = store.set_setting(SNAPSHOT_KEY, "0");
 }
 
 #[cfg(test)]
@@ -133,5 +152,15 @@ mod tests {
     fn locked_entries_are_ignored() {
         let keys = earned_keys(&payload(&[], &["hours_10", "joined"]));
         assert!(keys.is_empty());
+    }
+
+    #[test]
+    fn seen_history_is_scoped_per_account() {
+        assert_eq!(seen_key("aaa-111"), "milestones_seen:aaa-111");
+        assert_eq!(snapshot_key("bbb-222"), "milestones_snapshotted:bbb-222");
+        assert_ne!(seen_key("aaa-111"), seen_key("bbb-222"));
+        // First load for account B still snapshots even if A already did.
+        let earned = earned_keys(&payload(&["hours_10"], &[]));
+        assert!(newly_earned(&BTreeSet::new(), &earned, false).is_empty());
     }
 }

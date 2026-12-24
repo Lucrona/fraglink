@@ -264,11 +264,6 @@ fn clear_local(app: &AppHandle, reason: &str) {
     set(app, keys::TOKEN, "");
     set(app, keys::USER, "");
     set(app, keys::LAST_ERROR, reason);
-    {
-        let st = app.state::<AppState>();
-        let e = st.engine.lock_ok();
-        crate::milestones::reset_snapshot(&e.tracker.store);
-    }
     let st = app.state::<AppState>();
     *st.sync.server_stats.lock_ok() = None;
 }
