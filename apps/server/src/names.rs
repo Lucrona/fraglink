@@ -193,13 +193,17 @@ pub fn lookup_steam_name(st: &AppState, id: &str) {
     let st = st.clone();
     let id = id.to_string();
     tokio::spawn(async move {
-        let url = format!("{base}/api/appdetails?appids={appid}&filters=basic");
+        let url = crate::game_pages::steam_appdetails_basic_url(&base, appid);
         let name = async {
             let v: serde_json::Value = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
                 .ok()?
                 .get(url)
+                .header(
+                    reqwest::header::ACCEPT_LANGUAGE,
+                    crate::game_pages::FEED_ACCEPT_LANGUAGE,
+                )
                 .send()
                 .await
                 .ok()?

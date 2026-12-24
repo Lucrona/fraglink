@@ -636,48 +636,6 @@ async fn icon(State(st): State<AppState>, Path(file): Path<String>) -> Response<
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn icon_names() {
-        assert!(icon_name_ok("classicon_deathknight"));
-        assert!(icon_name_ok("achievement_character_human_male"));
-        assert!(!icon_name_ok("../etc/passwd"));
-        assert!(!icon_name_ok("A"));
-        assert!(!icon_name_ok(""));
-    }
-
-    #[test]
-    fn specs() {
-        assert_eq!(specs_of("druid").len(), 4);
-        assert!(specs_of("DEATHKNIGHT").contains(&"Unholy"));
-        assert!(specs_of("nope").is_empty());
-    }
-
-    #[test]
-    fn roster_toggle_only_when_both_versions_are_visible() {
-        assert_eq!(
-            public_roster("both", "wow_forever", 2, 3),
-            ("wow_forever".into(), true)
-        );
-        assert_eq!(
-            public_roster("both", "wow_forever", 2, 0),
-            ("wow".into(), false)
-        );
-        assert_eq!(
-            public_roster("both", "wow", 0, 4),
-            ("wow_forever".into(), false)
-        );
-        assert_eq!(
-            public_roster("wow", "wow_forever", 1, 1),
-            ("wow".into(), false)
-        );
-        assert_eq!(public_roster("none", "wow", 3, 3), ("none".into(), false));
-    }
-}
-
 // ------------------------------------------------------------------ featured
 
 /// The owner's featured characters (up to 3 per flavour, in order), for the picker.
@@ -767,4 +725,46 @@ async fn set_featured(
     Ok(Json(
         json!({ "ok": true, "game_id": r.game_id, "ids": r.ids }),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn icon_names() {
+        assert!(icon_name_ok("classicon_deathknight"));
+        assert!(icon_name_ok("achievement_character_human_male"));
+        assert!(!icon_name_ok("../etc/passwd"));
+        assert!(!icon_name_ok("A"));
+        assert!(!icon_name_ok(""));
+    }
+
+    #[test]
+    fn specs() {
+        assert_eq!(specs_of("druid").len(), 4);
+        assert!(specs_of("DEATHKNIGHT").contains(&"Unholy"));
+        assert!(specs_of("nope").is_empty());
+    }
+
+    #[test]
+    fn roster_toggle_only_when_both_versions_are_visible() {
+        assert_eq!(
+            public_roster("both", "wow_forever", 2, 3),
+            ("wow_forever".into(), true)
+        );
+        assert_eq!(
+            public_roster("both", "wow_forever", 2, 0),
+            ("wow".into(), false)
+        );
+        assert_eq!(
+            public_roster("both", "wow", 0, 4),
+            ("wow_forever".into(), false)
+        );
+        assert_eq!(
+            public_roster("wow", "wow_forever", 1, 1),
+            ("wow".into(), false)
+        );
+        assert_eq!(public_roster("none", "wow", 3, 3), ("none".into(), false));
+    }
 }
