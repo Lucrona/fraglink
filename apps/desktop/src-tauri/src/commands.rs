@@ -313,6 +313,9 @@ const ALLOWED: &[&str] = &[
     "show_avatars",
     // 0.3.0-beta.10.1: Options > Appearance "Icon next to name": game (default) / avatar
     "name_icon",
+    // 0.3.0-beta.11.4
+    "show_spotify_status",
+    "milestone_toasts",
 ];
 
 /// Automatic Away is on (10 minutes without keyboard/mouse input).
@@ -379,11 +382,14 @@ pub fn set_setting(
     let _ = app.emit("fraglink://settings", (&key, &value));
     if matches!(
         key.as_str(),
-        "status_history" | "custom_status" | "custom_on"
+        "status_history" | "custom_status" | "custom_on" | "show_spotify_status"
     ) || key.starts_with("exclude:")
         || key.starts_with("game_path:")
     {
         crate::refresh_tray(&app);
+    }
+    if key == "show_spotify_status" {
+        crate::friends::nudge(&app);
     }
     Ok(())
 }
@@ -883,6 +889,16 @@ pub async fn account_info(app: AppHandle) -> CmdResult<serde_json::Value> {
             "is_minor": u["is_minor"],
             "privacy": u["privacy"], "notify_prefs": u["notify_prefs"],
             "mfa": u["mfa"],
+            "spotify_url": u["spotify_url"],
+            "show_spotify_status": u["show_spotify_status"],
+            "gaming_region": u["gaming_region"],
+            "favorite_genres": u["favorite_genres"],
+            "usually_on": u["usually_on"],
+            "voice_chat": u["voice_chat"],
+            "about": u["about"],
+            "location": u["location"],
+            "gaming_style": u["gaming_style"],
+            "rig": u["rig"],
         }))
     })
     .await
@@ -1196,4 +1212,161 @@ pub async fn join_game(address: String) -> CmdResult<()> {
         return Err("not a joinable server address".into());
     }
     tauri_plugin_opener::open_url(format!("steam://connect/{address}"), None::<&str>).map_err(err)
+}
+
+/// Options / tray: Show Spotify status (same switch as the website).
+#[tauri::command]
+pub async fn set_spotify_status(app: AppHandle, on: bool) -> CmdResult<serde_json::Value> {
+    {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        let _ = e
+            .tracker
+            .store
+            .set_setting("show_spotify_status", if on { "1" } else { "0" });
+    }
+    crate::friends::nudge(&app);
+    crate::refresh_tray(&app);
+    let _ = app.emit(
+        "fraglink://settings",
+        ("show_spotify_status", if on { "1" } else { "0" }),
+    );
+    account_call(app, move |c| c.set_spotify_status(on)).await
+}
+
+pub fn toggle_spotify_from_tray(app: &AppHandle) {
+    let on = {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        e.tracker
+            .store
+            .get_setting("show_spotify_status")
+            .ok()
+            .flatten()
+            .as_deref()
+            == Some("0")
+    };
+    let app2 = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let _ = set_spotify_status(app2, on).await;
+    });
+}
+
+/// Tray: open `https://playfraglink.com/u/<handle>` or `.../milestones`.
+pub fn open_own_page(app: &AppHandle, suffix: &str) {
+    let Some(handle) = crate::sync::view(app).user.filter(|h| !h.is_empty()) else {
+        return;
+    };
+    let handle: String = handle
+        .chars()
+        .filter(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-'))
+        .take(32)
+        .collect();
+    if handle.is_empty() {
+        return;
+    }
+    let url = format!("{WEBSITE}/u/{handle}{suffix}");
+    let _ = tauri_plugin_opener::open_url(url, None::<&str>);
+}
+
+/// Pull Show Spotify status from `/api/v1/me` so the tray and Options match the site.
+pub fn sync_account_prefs(app: &AppHandle) {
+    let Some(client) = crate::sync::client(app) else {
+        return;
+    };
+    let Ok(v) = client.me_raw() else {
+        return;
+    };
+    let show = v["user"]["show_spotify_status"].as_bool().unwrap_or(true);
+    let st = app.state::<AppState>();
+    let e = st.engine.lock_ok();
+    let prev = e
+        .tracker
+        .store
+        .get_setting("show_spotify_status")
+        .ok()
+        .flatten();
+    let next = if show { "1" } else { "0" };
+    if prev.as_deref() != Some(next) {
+        let _ = e.tracker.store.set_setting("show_spotify_status", next);
+        drop(e);
+        crate::friends::nudge(app);
+        crate::refresh_tray(app);
+        let _ = app.emit("fraglink://settings", ("show_spotify_status", next));
+    }
+}
+
+/// After a session syncs, toast genuinely new Milestone unlocks.
+pub fn check_milestones(app: &AppHandle) {
+    if crate::is_sim(app) {
+        return;
+    }
+    let toasts_on = {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        e.tracker
+            .store
+            .get_setting(keys::TOASTS)
+            .ok()
+            .flatten()
+            .as_deref()
+            != Some("0")
+            && e.tracker
+                .store
+                .get_setting("milestone_toasts")
+                .ok()
+                .flatten()
+                .as_deref()
+                != Some("0")
+    };
+    let Some(handle) = crate::sync::view(app).user.filter(|h| !h.is_empty()) else {
+        return;
+    };
+    let Some(client) = crate::sync::client(app) else {
+        return;
+    };
+    let Ok(profile) = client.user_profile(&handle) else {
+        return;
+    };
+    let fresh = {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        crate::milestones::sync_and_diff(&e.tracker.store, &profile)
+    };
+    if !toasts_on {
+        return;
+    }
+    for (_key, title) in fresh {
+        crate::windows::show_toast(
+            app,
+            ToastPayload {
+                kind: "milestone".into(),
+                title: "You".into(),
+                line: "unlocked a Milestone".into(),
+                game_id: String::new(),
+                game: title,
+                icon: None,
+                detail: String::new(),
+                ..Default::default()
+            },
+        );
+    }
+}
+
+/// Options > Account: save Gaming Preferences Region (and keep the other profile fields).
+#[tauri::command]
+pub async fn save_gaming_region(app: AppHandle, region: String) -> CmdResult<serde_json::Value> {
+    let region = region.trim().to_string();
+    account_call(app, move |c| {
+        let me = c.me_raw()?;
+        let u = &me["user"];
+        c.save_profile(serde_json::json!({
+            "about": u["about"],
+            "location": u["location"],
+            "gaming_style": u["gaming_style"],
+            "rig": u["rig"].as_object().cloned().unwrap_or_default(),
+            "gaming_region": region,
+        }))
+    })
+    .await
 }

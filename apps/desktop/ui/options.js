@@ -56,8 +56,8 @@
     $$('.op-tabs button').forEach(b => b.classList.toggle('on', b.dataset.page === page));
     $$('section[data-page]').forEach(s => { s.hidden = s.dataset.page !== page; });
     if (page === 'account') renderSync();
-    if (page === 'privacy') { renderBlocked(); renderPrivacy(); }
-    if (page === 'connections') renderConnections();
+    if (page === 'privacy') { renderBlocked(); renderPrivacy(); renderSpotifyToggle(); }
+    if (page === 'connections') { renderConnections(); renderSpotifyToggle(); }
     if (page === 'games') { renderDetected(); if (!catalog && !detecting) detect(); }
   }
 
@@ -70,6 +70,7 @@
       show_offline: on(s, 'show_offline'), show_fof: on(s, 'show_fof'), name_icon: s.name_icon === 'avatar' ? 'avatar' : 'game', language: s.language || 'en-AU',
       toasts: on(s, 'toasts'), friend_toasts: on(s, 'friend_toasts'), friend_toasts_logon: on(s, 'friend_toasts_logon'), connection_alerts: on(s, 'connection_alerts', '0'), friend_toasts_dnd: on(s, 'friend_toasts_dnd'),
       share_game: on(s, 'share_game'), friend_request_toasts: on(s, 'friend_request_toasts'), share_fof: on(s, 'share_fof'),
+      milestone_toasts: on(s, 'milestone_toasts'), show_spotify_status: on(s, 'show_spotify_status'),
       sound_signin: on(s, 'sound_signin', '0'), sound_signout: on(s, 'sound_signout', '0'), sound_pack: s.sound_pack || 'default', sound_request: on(s, 'sound_request', '1'),
       zoom: ['1', '1.5', '2'].includes(s.zoom) ? s.zoom : '1.5',
       theme: THEMES.includes(s.theme) ? s.theme : 'blue', always_on_top: on(s, 'always_on_top', '0'),
@@ -95,6 +96,7 @@
     const t = e.target;
     if (t.id === 'g-sort') { sortBy = SORTS.includes(t.value) ? t.value : 'az'; localStorage.setItem('fl_games_sort', sortBy); renderTree(); return; }
     if (t.matches('[data-pv], [data-pv-top]')) { savePrivacy(t); return; }
+    if (t.matches('[data-sp=show]')) { saveSpotifyToggle(t); return; }
     const el = t.closest('[data-key]');
     $('#apply').disabled = false;
     if (el) { pending.set(el.dataset.key, value(el)); if (el.dataset.key === 'theme') applyTheme(el.value); return; }
@@ -259,6 +261,28 @@
         ? 'Saved as soon as you click. Under-18 accounts start private; you can make your profile public any time.'
         : 'Saved as soon as you click.';
     } catch (e) { m.textContent = String(e); }
+    renderSpotifyToggle();
+  }
+  async function renderSpotifyToggle() {
+    const boxes = $$('[data-sp=show]');
+    const signed = await signedIn();
+    boxes.forEach(c => { c.disabled = !signed; });
+    if (!signed) { boxes.forEach(c => { c.checked = true; }); return; }
+    try {
+      const a = await FLB.accountInfo();
+      const on = a.show_spotify_status !== false;
+      boxes.forEach(c => { c.checked = on; });
+      if (FLB.set) await FLB.set('show_spotify_status', on ? '1' : '0');
+    } catch (e) { /* keep the local setting */ }
+  }
+  async function saveSpotifyToggle(c) {
+    c.disabled = true;
+    try {
+      if (FLB.setSpotify) await FLB.setSpotify(c.checked);
+      else if (FLB.set) await FLB.set('show_spotify_status', c.checked ? '1' : '0');
+      $$('[data-sp=show]').forEach(x => { x.checked = c.checked; });
+    } catch (e) { c.checked = !c.checked; fail(e); }
+    c.disabled = false;
   }
   async function savePrivacy(c) {
     const m = $('#pv-msg'), k = c.dataset.pv, top = c.dataset.pvTop;
@@ -347,14 +371,30 @@
 
   /* ---- Account: change password / email (signed in only) ---- */
   async function renderAccount(signedIn) {
-    $('#acct-pw').hidden = $('#acct-email').hidden = $('#acct-nick').hidden = $('#acct-web').hidden = !signedIn;
+    $('#acct-pw').hidden = $('#acct-email').hidden = $('#acct-nick').hidden = $('#acct-web').hidden = $('#acct-gp').hidden = !signedIn;
     if (!signedIn || !FLB.accountInfo) return;
     try {
       const a = await FLB.accountInfo();
       $('#nk-user').value = a.handle ? '@' + a.handle : ''; $('#nk-new').value = a.display_name || a.handle || '';
       const mf = a.mfa || {}; $('#mfa-line').textContent = mf.enabled ? `Two-step sign-in is on (${mf.backup_codes_left} backup codes left).` : 'Two-step sign-in is off. Turn it on in the website settings.';
       $('#em-cur').value = a.email ? a.email + (a.email_verified ? '' : ' (not verified)') : '(none)';
+      fillRegions(a.gaming_region || '');
     } catch (e) { $('#em-cur').value = ''; say('em', String(e), true); }
+  }
+  const GP_REGIONS = ["OCE (GMT+10/+11)", "NZ (GMT+12/+13)", "NA West (GMT-8)", "NA Mountain (GMT-7)", "NA Central (GMT-6)", "NA East (GMT-5)", "UK (GMT)", "EU West (GMT+1)", "EU East (GMT+2)", "South Asia (GMT+5:30)", "SEA (GMT+8)", "East Asia (GMT+9)", "SA (GMT-3)", "MEA (GMT+3/+4)"];
+  function fillRegions(cur) {
+    const sel = $('#gp-region'); if (!sel) return;
+    sel.innerHTML = '<option value="">Not set</option>' + GP_REGIONS.map(r => `<option value="${esc(r)}">${esc(r)}</option>`).join('');
+    sel.value = GP_REGIONS.includes(cur) ? cur : '';
+  }
+  async function saveRegion() {
+    const b = $('[data-do=gp-save]'); if (b) b.disabled = true; say('gp', 'Saving…');
+    try {
+      if (!FLB.saveRegion) throw new Error('Sign in first.');
+      await FLB.saveRegion($('#gp-region').value);
+      say('gp', 'Saved. It shows on the website straight away.');
+    } catch (e) { say('gp', errText(e), true); }
+    if (b) b.disabled = false;
   }
   const say = (k, text, bad) => { const m = $(`#${k}-msg`); m.textContent = text; m.className = 'msg ' + (bad ? 'bad' : 'good'); };
   const errText = e => String(e && e.message || e);
@@ -425,6 +465,7 @@
     'pw-change': changePassword,
     'em-change': changeEmail,
     'nk-change': changeNickname,
+    'gp-save': saveRegion,
     'sync-signin': () => FLB.syncSignIn('https://playfraglink.com').then(renderSync).catch(fail),
     'sync-cancel': () => FLB.syncCancel().then(renderSync).catch(fail),
     'sync-now': () => FLB.syncNow().then(() => setTimeout(renderSync, 3000)).catch(fail),

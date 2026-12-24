@@ -31,6 +31,12 @@
     }
     if (/^track:/.test(p.kind || '')) return ask(p, icon);
     if (/^update:/.test(p.kind || '')) return update(p);
+    if (p.kind === 'milestone' && p.line === 'unlocked a Milestone') {
+      body.innerHTML = `<i class="gi"><img class="gi-img" src="favicon-32.png" alt=""></i><div class="tx"><b>Milestone unlocked</b><span class="ln">${esc(p.game || p.title)}</span></div>`;
+      el.hidden = false; el.classList.remove('out');
+      clearTimeout(timer); timer = setTimeout(() => { el.classList.add('out'); setTimeout(close, 300); }, 6000);
+      return;
+    }
     const friend = /^(friend|request):/.test(p.kind || '');
     // icon (game, or a letter avatar for a friend with no game), bold name, one line, then a dim line (realm / @username)
     // playing: the game icon with the friend's picture in its corner; otherwise the picture

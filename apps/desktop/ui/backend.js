@@ -78,6 +78,8 @@
       // 0.2.0-dev.17: the friend side panel's Stats and Recent (GET /api/v1/users/{handle}/profile)
       friendProfile: (handle) => inv('friend_profile', { handle }),
       setShareActivity: (on) => inv('set_share_activity', { on: !!on }),
+      setSpotify: (on) => inv('set_spotify_status', { on: !!on }),
+      saveRegion: (region) => inv('save_gaming_region', { region: region || '' }),
       // 0.2.0-dev.10
       checkUpdates: () => inv('check_for_updates'),
       autoAway: () => inv('get_auto_away'),
@@ -163,7 +165,9 @@
     friendAdd: (h, message) => { mockFriends.outgoing.push({ handle: h, display_name: h, created_at: new Date().toISOString(), message: message || undefined }); return ok('pending'); },
     friendRespond: (h, a) => { const r = mockFriends.incoming.find(x => x.handle === h); mockFriends.incoming = mockFriends.incoming.filter(x => x !== r); if (a && r) mockFriends.friends.push({ handle: h, display_name: r.display_name, since: new Date().toISOString(), presence: { status: 'online' } }); return ok(); },
     friendRemove: (h) => { mockFriends.friends = mockFriends.friends.filter(f => f.handle !== h); mockFriends.outgoing = mockFriends.outgoing.filter(f => f.handle !== h); return ok(); },
-    accountInfo: () => ok({ ...mockPriv, mfa: { enabled: true, backup_codes_left: 8 }, handle: 'Lucrona', display_name: 'Lucrona', email: 'lucrona@example.com', email_verified: false, share_activity: settings.share_activity_mock !== '0', avatar: { kind: 'upload', color: 0, url_64: '/api/v1/avatars/m/me-64.webp', url_32: '/api/v1/avatars/m/me-32.webp' } }),
+    accountInfo: () => ok({ ...mockPriv, mfa: { enabled: true, backup_codes_left: 8 }, handle: 'Lucrona', display_name: 'Lucrona', email: 'lucrona@example.com', email_verified: false, share_activity: settings.share_activity_mock !== '0', show_spotify_status: settings.show_spotify_status !== '0', gaming_region: settings.gaming_region_mock || 'OCE (GMT+10/+11)', avatar: { kind: 'upload', color: 0, url_64: '/api/v1/avatars/m/me-64.webp', url_32: '/api/v1/avatars/m/me-32.webp' } }),
+    setSpotify: (on) => { settings.show_spotify_status = on ? '1' : '0'; return ok({ show_spotify_status: !!on }); },
+    saveRegion: (region) => { settings.gaming_region_mock = region; return ok({ gaming_region: region }); },
     changePassword: (c, n) => c === 'wrong' ? Promise.reject("Your current password isn't right.") : ok({ ok: true, signed_out_other_sessions: 1 }),
     setNickname: (n) => /admin|staff|mod\b/i.test(n) ? Promise.reject("Nicknames can't look like a staff title or Fraglink itself.") : ok({ display_name: n.trim() || 'Lucrona', changes_left: 2 }),
     changeEmail: (c, e) => c === 'wrong' ? Promise.reject("Your current password isn't right.") : ok({ ok: true, email: e, email_verified: false }),
@@ -252,6 +256,7 @@
     friends: [
       { handle: 'diZZ_Spinner', display_name: 'Dizz', avatar: { kind: 'upload', color: 0, url_184: '/api/v1/avatars/m/dizz-184.webp', url_64: '/api/v1/avatars/m/dizz-64.webp', url_32: '/api/v1/avatars/m/dizz-32.webp' }, since: iso(400 * 86400), presence: { status: 'online', game_id: 'wow', game_name: 'World of Warcraft', game_detail: 'Frostmourne', session_started_at: iso(48 * 60 + 12) } },
       { handle: 'riftwalker', display_name: 'Riftwalker', avatar: { kind: 'preset', preset: 3, color: 2 }, since: iso(220 * 86400), presence: { status: 'online', game_id: null, game_name: null, custom_status: 'Looking to Play' } },
+      { handle: 'melody', display_name: 'Melody', avatar: { kind: 'preset', preset: 5, color: 1 }, since: iso(30 * 86400), presence: { status: 'online', game_id: null, game_name: null, listening_to: { track: 'Nightcall', artist: 'Kavinsky', source: 'spotify' } } },
       { handle: 'nova', display_name: 'Nova', avatar: { kind: 'upload', color: 3, url_184: '/api/v1/avatars/m/nova-184.webp', url_64: '/api/v1/avatars/m/nova-64.webp', url_32: '/api/v1/avatars/m/nova-32.webp' }, since: iso(90 * 86400), presence: { status: 'online', game_id: 'steam:570', game_name: 'Dota 2', session_started_at: iso(38 * 60) } },
       { handle: 'grimm', display_name: 'Grimm', avatar: { kind: 'default', color: 4 }, since: iso(40 * 86400), presence: { status: 'away', game_id: null, game_name: null, custom_status: 'back in a bit' } },
       { handle: 'kestrel', display_name: 'Kestrel', avatar: { kind: 'default', color: 1 }, since: iso(12 * 86400), presence: { status: 'online', game_id: 'unlisted', game_name: 'a game', session_started_at: iso(12 * 60) } },

@@ -31,6 +31,30 @@ pub struct GameRef {
     pub name: Option<String>,
 }
 
+/// Spotify (or other) now-playing line sent with desktop presence.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
+pub struct ListeningTo {
+    pub track: String,
+    pub artist: String,
+    #[serde(default = "spotify_source")]
+    pub source: String,
+}
+
+fn spotify_source() -> String {
+    "spotify".into()
+}
+
+impl ListeningTo {
+    /// Empty track clears a previously published line on the server.
+    pub fn clear() -> Self {
+        ListeningTo {
+            track: String::new(),
+            artist: String::new(),
+            source: "spotify".into(),
+        }
+    }
+}
+
 /// What this client publishes. `invisible` is stored but friends see offline.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct MyPresence {
@@ -39,6 +63,9 @@ pub struct MyPresence {
     /// Friends-visible custom status. Empty / None clears it on the server.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub custom_status: Option<String>,
+    /// Desktop SMTC / Spotify line. Always sent by current apps so a pause can clear it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening_to: Option<ListeningTo>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -56,6 +83,9 @@ pub struct FriendPresence {
     /// Friends-visible custom status line. Absent on older servers or when unset.
     #[serde(default)]
     pub custom_status: Option<String>,
+    /// Friend's Spotify line. Hidden by the server while a game is showing.
+    #[serde(default)]
+    pub listening_to: Option<ListeningTo>,
 }
 
 /// Server → client events.
@@ -152,6 +182,8 @@ impl PresenceSocket {
             "game": p.game,
             // Always send the key so an empty string can clear a previous line.
             "custom_status": p.custom_status.as_deref().unwrap_or(""),
+            // Always send so a pause / Invisible / toggle-off can clear the stored line.
+            "listening_to": p.listening_to.clone().unwrap_or_else(ListeningTo::clear),
         }))
     }
 
@@ -227,6 +259,14 @@ mod tests {
         .unwrap();
         let Event::Presence(p) = e else { panic!() };
         assert_eq!(p.custom_status.as_deref(), Some("Looking to Play"));
+        let e: Event = serde_json::from_str(
+            r#"{"type":"presence","handle":"bob","status":"online","listening_to":{"track":"Song","artist":"Artist","source":"spotify"}}"#,
+        )
+        .unwrap();
+        let Event::Presence(p) = e else { panic!() };
+        let listen = p.listening_to.expect("listening_to");
+        assert_eq!(listen.track, "Song");
+        assert_eq!(listen.artist, "Artist");
     }
 
     #[test]

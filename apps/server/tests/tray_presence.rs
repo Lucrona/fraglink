@@ -44,6 +44,7 @@ fn playing(status: &str, game: Option<(&str, &str)>) -> MyPresence {
             hidden: false,
         }),
         custom_status: None,
+        listening_to: None,
     }
 }
 

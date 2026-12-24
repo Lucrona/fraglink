@@ -219,6 +219,8 @@ fn start_worker(app: AppHandle) {
                         set(&app, keys::LAST_OK, &now().to_string());
                         set(&app, keys::LAST_ERROR, "");
                         *app.state::<AppState>().sync.server_stats.lock_ok() = Some((now(), v));
+                        crate::commands::sync_account_prefs(&app);
+                        crate::commands::check_milestones(&app);
                     }
                     Err(SyncError::Unauthorized) => {
                         log::warn!("sync: the server signed this device out");
@@ -262,6 +264,11 @@ fn clear_local(app: &AppHandle, reason: &str) {
     set(app, keys::TOKEN, "");
     set(app, keys::USER, "");
     set(app, keys::LAST_ERROR, reason);
+    {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        crate::milestones::reset_snapshot(&e.tracker.store);
+    }
     let st = app.state::<AppState>();
     *st.sync.server_stats.lock_ok() = None;
 }
@@ -287,6 +294,7 @@ fn finish_sign_in(app: &AppHandle, token: &str, handle: &str) {
     start_worker(app.clone());
     crate::friends::start(app);
     start_announcements(app.clone());
+    crate::refresh_tray(app);
     emit(app);
 }
 
@@ -513,6 +521,7 @@ pub fn sign_out(app: &AppHandle) {
     clear_local(app, "");
     nudge(app); // worker sees no token and exits
     emit(app);
+    crate::refresh_tray(app);
     if let Some(t) = tok {
         let _ = std::thread::Builder::new().name("fraglink-signout".into()).spawn(move || {
             if let Err(e) = Client::new(&base, Some(t)).logout() {
