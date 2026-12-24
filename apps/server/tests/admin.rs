@@ -747,3 +747,47 @@ async fn game_sources_meta_and_detection_paging(pool: PgPool) {
     .await;
     assert_eq!(f.status, StatusCode::OK, "{}", f.text);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn release_check_is_staff_only(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let owner = signup(&app, "rel@example.com", "relboss").await;
+    let user = signup(&app, "reluser@example.com", "reluser").await;
+    set_role(&pool, "relboss", Some("admin")).await;
+
+    assert_eq!(
+        api(&app, "GET", "/api/v1/admin/release-check", None, None)
+            .await
+            .status,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        api(
+            &app,
+            "GET",
+            "/api/v1/admin/release-check",
+            Some(&user),
+            None
+        )
+        .await
+        .status,
+        StatusCode::NOT_FOUND
+    );
+
+    let r = api(
+        &app,
+        "GET",
+        "/api/v1/admin/release-check",
+        Some(&owner),
+        None,
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let d = r.json();
+    assert!(d["running"]["version"].as_str().unwrap().len() > 1, "{d}");
+    assert!(d["running"]["git_sha"].as_str().is_some(), "{d}");
+    assert!(d["running"]["git_sha_short"].as_str().is_some(), "{d}");
+    assert!(d.get("up_to_date").is_some(), "{d}");
+    assert!(d.get("latest_main").is_some(), "{d}");
+    assert!(d.get("latest_release").is_some(), "{d}");
+}

@@ -413,6 +413,7 @@ async fn custom_status_is_visible_to_friends(pool: PgPool) {
         "online",
         Some(None),
         Some(Some("Looking to Play".into())),
+        None,
     )
     .await
     .unwrap();
@@ -437,9 +438,17 @@ async fn custom_status_is_visible_to_friends(pool: PgPool) {
     );
 
     // clearing
-    presence::set_from_with(&st, alice_id, "Alice", "online", Some(None), Some(None))
-        .await
-        .unwrap();
+    presence::set_from_with(
+        &st,
+        alice_id,
+        "Alice",
+        "online",
+        Some(None),
+        Some(None),
+        None,
+    )
+    .await
+    .unwrap();
     let lb = list(&app, &b).await;
     assert_eq!(lb["friends"][0]["presence"]["status"], "online");
     assert!(lb["friends"][0]["presence"]["custom_status"].is_null());

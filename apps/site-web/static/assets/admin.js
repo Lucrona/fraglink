@@ -914,6 +914,7 @@ async function siteSettings() {
   view.innerHTML = `<section class="panel"><h2><span class="tab">Site settings</span></h2><div class="body">
     <p class="note">Switches apply to the website and the desktop app within about 30 seconds, and the server enforces them (hiding a button is not the only effect). Every change is written to the audit log.${edit ? "" : " Only admins can change them."} <a href="#suggested">Suggested Merge</a> compares the catalogue with launcher ids we actually have.</p>
     <table class="settings"><tbody>${d.settings.map(s => row(s, "key")).join("")}</tbody></table></div></section>
+    ${releaseCard()}
     <section class="panel" id="hc"><h2><span class="tab">Home page user counts</span></h2><div class="body"><p class="note">How the registered and online player counts show at the top of the home page.</p>
     ${(d.home_counts_options || []).map(o => `<label style="display:block;margin:4px 0"><input type="radio" name="home_counts" value="${esc(o.key)}" ${o.key === d.home_counts ? "checked" : ""} ${edit ? "" : "disabled"}> <b>${esc(o.key.toUpperCase())}</b> · ${esc(o.label)}</label>`).join("")}</div></section>
     ${notice(an)}
@@ -957,6 +958,49 @@ async function siteSettings() {
     const r = await api("/admin/alerts/test", { method: "POST" });
     await siteSettings(); alert(r.test_sent ? "Test alert sent to " + r.recipient + "." : "Not sent: " + ((r.recent[0] && r.recent[0].error) || "unknown reason"));
   }));
+  wireRelease();
+}
+
+function releaseCard() {
+  return `<section class="panel" id="release"><h2><span class="tab">Website Release</span></h2><div class="body">
+    <p class="note">The build this server is running, compared with the latest commit on GitHub.</p>
+    <div id="rel-body"><p class="dimt">Checking the running build…</p></div>
+    <div class="row" style="margin-top:12px"><button class="btn" id="rel-check">Verify latest release</button></div>
+    <div class="alert" id="rel-msg" hidden></div>
+  </div></section>`;
+}
+function releaseHtml(d) {
+  const r = d.running || {};
+  const m = d.latest_main;
+  const rel = d.latest_release;
+  const badge = d.up_to_date === true ? `<span class="pill ok">Up to date</span>`
+    : d.up_to_date === false ? `<span class="pill warn">Update available</span>`
+    : `<span class="pill">Could not compare</span>`;
+  const commit = m && m.url ? `<a href="${esc(m.url)}" target="_blank" rel="noopener">${esc(m.sha_short || m.sha || "")}</a>` : esc((m && (m.sha_short || m.sha)) || "—");
+  return `${badge}
+    <table class="settings" style="margin-top:10px"><tbody>
+      <tr><td class="dimt" style="width:160px">Running version</td><td><b>${esc(r.version || "—")}</b></td></tr>
+      <tr><td class="dimt">Commit</td><td class="mono">${esc(r.git_sha_short || "unknown")}${r.git_sha && r.git_sha !== "unknown" ? ` <span class="dimt">${esc(r.git_sha)}</span>` : ""}</td></tr>
+      <tr><td class="dimt">Built</td><td>${r.built_at ? when(r.built_at) : "—"}</td></tr>
+      <tr><td class="dimt">Website files</td><td class="mono">${esc(r.web_asset_hash || "—")}</td></tr>
+      <tr><td class="dimt">Latest on main</td><td>${commit}${m && m.message ? ` · ${esc(m.message)}` : ""}${m && m.committed_at ? ` <span class="dimt">${when(m.committed_at)}</span>` : ""}</td></tr>
+      ${rel && rel.tag ? `<tr><td class="dimt">Latest release</td><td>${rel.url ? `<a href="${esc(rel.url)}" target="_blank" rel="noopener">${esc(rel.tag)}</a>` : esc(rel.tag)}${rel.published_at ? ` <span class="dimt">${when(rel.published_at)}</span>` : ""}</td></tr>` : ""}
+    </tbody></table>
+    ${d.warning ? `<p class="dimt" style="margin-top:8px">${esc(d.warning)}</p>` : ""}`;
+}
+async function drawRelease() {
+  const box = $("#rel-body"); if (!box) return;
+  try {
+    const d = await api("/admin/release-check");
+    box.innerHTML = releaseHtml(d);
+  } catch (x) {
+    box.innerHTML = `<p class="dimt">${esc(x.message)}</p>`;
+  }
+}
+function wireRelease() {
+  drawRelease();
+  const b = $("#rel-check");
+  if (b) b.addEventListener("click", () => act(b, drawRelease));
 }
 
 /* Site notice: the one-line banner (same as Announcements), from Site settings. */

@@ -1387,11 +1387,21 @@ const COUNTED: &str = "
 /// only goes up (`check_entry`), so per character the higher value is kept; the sum drops
 /// only when a character moves to another owner or a rename merges two rows.
 ///
-/// Menu-time extra: minutes the app tracked beyond what the counted characters' /played
-/// gained since the last stored total. If a character stopped counting nothing is added
-/// (no extra fed by its missing hours); a newly counted one counts in full. A recount or
-/// unlink starts the extra again at 0. Returns (sum, kept); `kept` is always None now (no
-/// lower sum is held back) and stays in the reply for older clients.
+/// Carried extra so the shown imported total (`minutes + carry_min`) meets the true
+/// floor at this snapshot and never exceeds it. Recalculated on every new /played
+/// snapshot, including back-to-back or multi-account syncs that share `captured_at`.
+pub(crate) fn carry_against_floor(floor: i64, minutes: i64) -> i64 {
+    (floor - minutes).max(0)
+}
+
+/// Menu-time extra: minutes already counted in the true floor (previous imported
+/// total plus tracked play up to this snapshot) that the new /played sum does not
+/// yet cover. Recalculated from that floor on every snapshot so a later account or
+/// character sync shrinks the extra instead of stacking it on newly added minutes.
+/// If a character stopped counting (sold or moved), nothing is added for its missing
+/// hours. A recount or unlink starts the extra again at 0. Returns (sum, kept);
+/// `kept` is always None now (no lower sum is held back) and stays in the reply for
+/// older clients.
 async fn record_total(
     st: &AppState,
     uid: Uuid,
@@ -1459,20 +1469,19 @@ async fn record_total(
             Some((m0, c0, _)) => {
                 // tracked play between the last total and this one's snapshot only
                 let after = tracked_between(st, uid, gid, prev_at.unwrap_or(as_of), as_of).await?;
-                // /played gained by the counted characters (None: one stopped counting)
-                let gain = match &prev_map {
-                    Some(p) if p.keys().any(|k| !now_map.contains_key(k)) => None,
-                    Some(p) => Some(
-                        now_map
-                            .iter()
-                            .map(|(k, s)| (s - p.get(k).copied().unwrap_or(0)).max(0))
-                            .sum::<i64>()
-                            / 60,
-                    ),
-                    // totals stored before per-character records: the sum's rise
-                    None => Some(sum - m0),
-                };
-                carry = c0 + gain.filter(|g| *g > 0).map_or(0, |g| (after - g).max(0));
+                // True floor at this snapshot: previous imported minutes + carry + tracked
+                // play since then. Carry is the gap up to that floor, never a stale extra
+                // kept on top of newly counted character minutes. A character that stopped
+                // counting must leave the total; do not turn its missing hours into carry.
+                let stopped = prev_map
+                    .as_ref()
+                    .is_some_and(|p| p.keys().any(|k| !now_map.contains_key(k)));
+                if stopped {
+                    carry = c0;
+                } else {
+                    let floor = m0 + c0 + after;
+                    carry = carry_against_floor(floor, sum);
+                }
                 match &prev_map {
                     Some(p) => *p != now_map,
                     None => sum != m0,
@@ -2860,6 +2869,16 @@ mod tests {
     }
 
     const NOW: i64 = 1_800_000_000;
+
+    #[test]
+    fn carry_meets_the_floor_without_exceeding_it() {
+        assert_eq!(carry_against_floor(16_860, 6_048), 10_812);
+        assert_eq!(carry_against_floor(16_860, 13_137), 3_723);
+        assert_eq!(carry_against_floor(6_960, 6_900), 60);
+        assert_eq!(carry_against_floor(6_720, 6_840), 0);
+        assert_eq!(carry_against_floor(100, 100), 0);
+        assert_eq!(carry_against_floor(0, 50), 0);
+    }
 
     #[test]
     fn faction_uses_only_stable_blizzard_type() {

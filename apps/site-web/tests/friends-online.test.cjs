@@ -27,7 +27,7 @@ function avatarHelpers() {
 }
 
 function homeFriendsBlock() {
-  const start = app.indexOf('// Friends online: status as a corner dot');
+  const start = app.indexOf('// Friends online: one continuous list');
   assert.ok(start >= 0, 'home Friends online renderer is present');
   const end = app.indexOf('// Friends leaderboard', start);
   assert.ok(end > start);
@@ -37,9 +37,12 @@ function homeFriendsBlock() {
 test('home Friends online uses a tight status-dot row, not the old pills and summary', () => {
   const block = homeFriendsBlock();
   assert.match(block, /homeFriendAvatar\(f, name, st, stLabel\)/);
+  assert.match(block, /homeFriendAvatar\(f, name, "offline", "Offline"\)/);
+  assert.doesNotMatch(block, /<span class="av">\$\{initial\(name\)\}<\/span>/);
   assert.match(app, /class="dot \$\{st\}" title="\$\{esc\(stLabel\)\}"/);
   assert.match(block, /stLabel = st === "playing" \? "Playing" : st === "away" \? "Away" : "Online"/);
   assert.match(block, /\$\{st === "away" \? "Away" : "Online"\}/);
+  assert.match(block, /listenText\(p\)/);
   assert.match(block, /title="\$\{esc\(name\)\}"/);
   assert.match(block, /class="line"/);
   assert.match(block, /class="sep" aria-hidden="true"/);
@@ -48,6 +51,10 @@ test('home Friends online uses a tight status-dot row, not the old pills and sum
   assert.match(block, /No friends yet\./);
   assert.match(block, /fr-leg/);
   assert.match(block, /In game/);
+  assert.doesNotMatch(block, /fr-offh">OFFLINE/);
+  assert.match(block, /lastSeen42/);
+  assert.match(block, /one continuous list/);
+  assert.match(app, /\/friends\/page\?limit=30/);
   assert.doesNotMatch(block, /class="fhd"/);
   assert.doesNotMatch(block, /class="st \$\{st\}"/);
   assert.doesNotMatch(block, /Online, not in a game/);
@@ -79,6 +86,13 @@ test('home Friends online renders preset and uploaded avatars, not only a tinted
   assert.match(missing, /<span class="av">E<\/span>/);
   assert.match(missing, /class="dot away" title="Away"/);
   assert.doesNotMatch(missing, /has-av/);
+
+  const offline = homeFriendAvatar({
+    handle: 'finn',
+    avatar: { kind: 'upload', url_32: '/api/v1/avatars/u/off-32.webp', url_64: '/api/v1/avatars/u/off-64.webp', url_184: '/api/v1/avatars/u/off-184.webp' },
+  }, 'Finn', 'offline', 'Offline');
+  assert.match(offline, /<img src="\/api\/v1\/avatars\/u\/off-32\.webp"/);
+  assert.match(offline, /class="dot offline" title="Offline"/);
 });
 
 test('home Friends online CSS matches the approved tight layout and stays scoped', () => {

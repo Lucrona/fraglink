@@ -8,10 +8,16 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### New
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
+### Fixes
+- Syncing a second WoW account right after the first no longer jumps your hours. The total stays at the hours already counted.
+
 ### Changed
 - Slogan is now "Time well played." on the app banner, About box, splash, installer, README and site copy.
 - Homepage tray-app screenshot now shows the current banner slogan, "Time well played."
-- Landing, homepage and profile layouts now follow the approved v6/v7 mockups more closely.
+- Landing, homepage and profile layouts are updated.
+- Signed-in homepage: Playing or Listening to sits under the username, recent games shows four titles with a collage for the rest, Friends online is one list through offline friends, and Friends' activity groups repeat sessions.
+- Profile: flush Playing or Listening to line, linked Steam / Battle.net / Discord / Spotify icons, Recent activity up to 12 rows, and a 46-milestone trophy case.
+- Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ## [0.3.0-beta.11.3] - 2026-12-08
 
