@@ -33,6 +33,7 @@ pub fn routes() -> Router<AppState> {
             "/api/v1/admin/settings",
             get(settings_get).post(settings_set),
         )
+        .route("/api/v1/admin/release-check", get(release_check))
         .route("/api/v1/admin/alerts", get(alerts_get).post(alerts_set))
         .route("/api/v1/admin/alerts/test", post(alerts_test))
         .route("/api/v1/admin/me", get(me))
@@ -2899,6 +2900,17 @@ mod tests {
         assert_ne!(p, temp_password());
         assert_eq!(strip_ansi("\u{1b}[2mx\u{1b}[0m WARN y"), "x WARN y");
     }
+
+    #[test]
+    fn release_shas_match_on_prefix() {
+        assert!(sha_eq(
+            "ad20dddbedbb0a3b1b17a672b5c610116b761104",
+            "ad20ddd"
+        ));
+        assert!(sha_eq("AD20DDD", "ad20ddd"));
+        assert!(!sha_eq("unknown", "ad20ddd"));
+        assert!(!sha_eq("aaaaaaa", "bbbbbbb"));
+    }
 }
 
 #[derive(Deserialize)]
@@ -3958,6 +3970,147 @@ async fn settings_set(
     )
     .await?;
     Ok(Json(crate::features::admin_list(&st).await?))
+}
+
+/// `GET /api/v1/admin/release-check`: running build vs GitHub `main` (staff only).
+async fn release_check(State(st): State<AppState>, _s: Staff) -> ApiResult<Json<Value>> {
+    Ok(Json(release_check_payload(&st).await))
+}
+
+fn running_build(st: &AppState) -> Value {
+    json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "git_sha": option_env!("FRAGLINK_GIT_SHA").unwrap_or("unknown"),
+        "git_sha_short": option_env!("FRAGLINK_GIT_SHA_SHORT").unwrap_or("unknown"),
+        "built_at": option_env!("FRAGLINK_BUILT_AT").unwrap_or(""),
+        "web_asset_hash": web_asset_hash(st),
+    })
+}
+
+fn web_asset_hash(st: &AppState) -> Option<String> {
+    use sha2::{Digest, Sha256};
+    let dirs = [
+        st.cfg.site_dir.join("assets"),
+        st.cfg.site_dir.clone(),
+        std::path::PathBuf::from("apps/site-web/static/assets"),
+        std::path::PathBuf::from("apps/site-web/dist/assets"),
+    ];
+    for dir in dirs {
+        let mut h = Sha256::new();
+        let mut ok = true;
+        for name in ["site.css", "app.js", "admin.js"] {
+            match std::fs::read(dir.join(name)) {
+                Ok(b) => h.update(b),
+                Err(_) => {
+                    ok = false;
+                    break;
+                }
+            }
+        }
+        if ok {
+            let hex = h
+                .finalize()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect::<String>();
+            return Some(hex.chars().take(10).collect());
+        }
+    }
+    None
+}
+
+fn short_sha(sha: &str) -> String {
+    sha.chars().take(7).collect()
+}
+
+fn sha_eq(a: &str, b: &str) -> bool {
+    let a = a.trim().to_ascii_lowercase();
+    let b = b.trim().to_ascii_lowercase();
+    if a.is_empty() || b.is_empty() || a == "unknown" || b == "unknown" {
+        return false;
+    }
+    a == b || a.starts_with(&b) || b.starts_with(&a)
+}
+
+async fn github_json(st: &AppState, path: &str) -> Result<Value, String> {
+    let url = format!("{}{path}", st.cfg.github_api_base);
+    let client = reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(5))
+        .user_agent("fraglink-server")
+        .build()
+        .map_err(|e| e.to_string())?;
+    let res = client
+        .get(&url)
+        .header("Accept", "application/vnd.github+json")
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    let status = res.status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Err("not_found".into());
+    }
+    if !status.is_success() {
+        return Err(format!("GitHub returned {status}"));
+    }
+    res.json::<Value>().await.map_err(|e| e.to_string())
+}
+
+async fn release_check_payload(st: &AppState) -> Value {
+    let running = running_build(st);
+    let running_sha = running["git_sha"].as_str().unwrap_or("unknown");
+    let mut warnings = Vec::new();
+
+    let latest_main = match github_json(st, "/repos/Lucrona/fraglink/commits/main").await {
+        Ok(v) => {
+            let sha = v["sha"].as_str().unwrap_or("").to_string();
+            json!({
+                "sha": sha,
+                "sha_short": short_sha(&sha),
+                "message": v["commit"]["message"].as_str().unwrap_or("").lines().next().unwrap_or(""),
+                "committed_at": v["commit"]["committer"]["date"].as_str()
+                    .or_else(|| v["commit"]["author"]["date"].as_str())
+                    .unwrap_or(""),
+                "url": v["html_url"].as_str().unwrap_or(""),
+            })
+        }
+        Err(e) => {
+            warnings.push(format!("Could not read the latest main commit ({e})."));
+            Value::Null
+        }
+    };
+
+    let latest_release = match github_json(st, "/repos/Lucrona/fraglink/releases/latest").await {
+        Ok(v) => json!({
+            "tag": v["tag_name"].as_str().unwrap_or(""),
+            "published_at": v["published_at"].as_str().unwrap_or(""),
+            "url": v["html_url"].as_str().unwrap_or(""),
+        }),
+        Err(e) if e == "not_found" => Value::Null,
+        Err(e) => {
+            warnings.push(format!("Could not read the latest release ({e})."));
+            Value::Null
+        }
+    };
+
+    let up_to_date = latest_main["sha"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(|latest| {
+            if running_sha == "unknown" {
+                Value::Null
+            } else {
+                json!(sha_eq(running_sha, latest))
+            }
+        })
+        .unwrap_or(Value::Null);
+
+    json!({
+        "up_to_date": up_to_date,
+        "running": running,
+        "latest_main": latest_main,
+        "latest_release": latest_release,
+        "warning": if warnings.is_empty() { Value::Null } else { json!(warnings.join(" ")) },
+    })
 }
 
 // ---------------------------------------------------------------------------
