@@ -176,6 +176,26 @@ async fn presence_fans_out_to_friends_only(pool: PgPool) {
         .json();
     assert_eq!(l["friends"][0]["presence"]["status"], "offline");
     assert!(l["friends"][0]["presence"]["game_id"].is_null());
+    assert!(l["friends"][0]["presence"]["last_seen"].is_null());
+
+    // disconnecting while invisible must not reveal a last-seen time
+    drop(ca);
+    cb.quiet(400).await;
+    let l = api(&app, "GET", "/api/v1/friends", Some(&b), None)
+        .await
+        .json();
+    assert_eq!(l["friends"][0]["presence"]["status"], "offline");
+    assert!(l["friends"][0]["presence"]["last_seen"].is_null(), "{l}");
+    let stored: String = sqlx::query_scalar(
+        "SELECT status FROM presence WHERE user_id = (SELECT id FROM users WHERE handle = 'alice')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, "invisible");
+    let mut ca = Client::connect(&base, &a_dev).await;
+    ca.presence("online", None).await;
+    assert_eq!(cb.expect("presence").await["status"], "online");
 
     // away
     ca.presence("away", None).await;

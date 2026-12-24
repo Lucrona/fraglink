@@ -664,7 +664,7 @@ pub async fn set_from_with(
 ) -> ApiResult<()> {
     let keep_game = game.is_none();
     let game = game.flatten();
-    let status = match status {
+    let mut status = match status {
         "online" | "away" | "invisible" | "offline" => status,
         _ => "online",
     };
@@ -694,17 +694,27 @@ pub async fn set_from_with(
     let before = visible_presence(st, user)
         .await?
         .unwrap_or_else(PresenceView::offline);
-    let prev: Option<(Option<String>, Option<DateTime<Utc>>, DateTime<Utc>, bool)> = sqlx::query_as(
-        "SELECT game_id, session_started_at, heartbeat_at, game_hidden FROM presence WHERE user_id = $1",
+    let prev: Option<(
+        Option<String>,
+        Option<DateTime<Utc>>,
+        DateTime<Utc>,
+        bool,
+        String,
+    )> = sqlx::query_as(
+        "SELECT game_id, session_started_at, heartbeat_at, game_hidden, status FROM presence WHERE user_id = $1",
     )
     .bind(user)
     .fetch_optional(&st.db)
     .await?;
-    let (prev_game, prev_start, prev_hb, prev_hidden) = match prev {
-        Some((Some(g), Some(s), hb, h)) => (Some(g), Some(s), hb, h),
-        Some((_, _, hb, _)) => (None, None, hb, false),
-        None => (None, None, now, false),
+    let (prev_game, prev_start, prev_hb, prev_hidden, prev_status) = match prev {
+        Some((Some(g), Some(s), hb, h, stt)) => (Some(g), Some(s), hb, h, stt),
+        Some((_, _, hb, _, stt)) => (None, None, hb, false, stt),
+        None => (None, None, now, false, String::new()),
     };
+    // Disconnect and explicit offline must not turn Invisible into a last-seen timestamp.
+    if status == "offline" && prev_status == "invisible" {
+        status = "invisible";
+    }
     let live = (now - prev_hb).num_seconds() <= IDLE_TIMEOUT_SECS as i64;
     let game = if keep_game {
         // status-only update: the running game (if any) carries on unchanged
