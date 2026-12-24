@@ -101,6 +101,9 @@ pub struct Config {
     /// `FRAGLINK_WIKIDATA_URL` (default https://www.wikidata.org; `off` to
     /// disable): entity API for developer/publisher/genre/date.
     pub wikidata_url: Option<String>,
+    /// `FRAGLINK_GITHUB_API` (default `https://api.github.com`): GitHub REST base
+    /// used by Admin › Site settings › Verify latest release.
+    pub github_api_base: String,
 }
 
 impl Config {
@@ -240,6 +243,10 @@ impl Config {
                 Some(u) => Some(u.trim_end_matches('/').to_string()),
                 None => Some("https://www.wikidata.org".into()),
             },
+            github_api_base: var("FRAGLINK_GITHUB_API")
+                .unwrap_or_else(|| "https://api.github.com".into())
+                .trim_end_matches('/')
+                .to_string(),
         })
     }
 
@@ -284,6 +291,7 @@ impl Config {
             game_warmer_news_ttl_secs: 12 * 3600,
             wikipedia_url: None,
             wikidata_url: None,
+            github_api_base: "http://127.0.0.1:9".into(),
         }
     }
 

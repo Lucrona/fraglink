@@ -474,7 +474,7 @@ async fn lower_uploads_keep_the_higher_total(pool: PgPool) {
     assert!(r["kept_min"].is_null() || r["kept_min"] == 6_720, "{r}");
     assert_eq!(shown(&pool, "keephigher").await, (6_720, 6_720));
 
-    // a higher upload adds on; the carried hour stays, tracked play isn't counted twice
+    // a higher /played total shrinks carry so minutes + carry stay at the true floor
     let r = up(
         &app,
         &t,
@@ -482,7 +482,13 @@ async fn lower_uploads_keep_the_higher_total(pool: PgPool) {
     )
     .await;
     assert_eq!(r["total_min"], 6_840, "{r}");
-    assert_eq!(shown(&pool, "keephigher").await, (6_900, 6_900));
+    assert_eq!(shown(&pool, "keephigher").await, (6_840, 6_840));
+    let c: i32 =
+        sqlx::query_scalar("SELECT carry_min FROM hours_entries ORDER BY created_at DESC LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(c, 0);
 
     // a deleted character (on no Battle.net listing any more) keeps its hours, even through
     // a recount, which only drops the carried extra
@@ -491,7 +497,7 @@ async fn lower_uploads_keep_the_higher_total(pool: PgPool) {
         .await
         .unwrap();
     api(&app, "POST", "/api/v1/wow/verify/match", Some(&t), None).await;
-    assert_eq!(shown(&pool, "keephigher").await, (6_900, 6_900));
+    assert_eq!(shown(&pool, "keephigher").await, (6_840, 6_840));
     let r = staff_recount(&app, &pool, "keephigher", "wow").await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     assert_eq!(shown(&pool, "keephigher").await, (6_840, 6_840));
@@ -649,6 +655,199 @@ async fn a_crashed_session_is_counted_once(pool: PgPool) {
             .await
             .unwrap();
     assert_eq!(c, 0);
+}
+
+async fn latest_import(pool: &PgPool, handle: &str) -> (i32, i32) {
+    sqlx::query_as(
+        "SELECT h.minutes, h.carry_min FROM hours_entries h
+         JOIN users u ON u.id = h.user_id
+         WHERE u.handle = $1 AND h.game_id = 'wow' AND h.tier = 'imported'
+         ORDER BY h.captured_at DESC, h.created_at DESC LIMIT 1",
+    )
+    .bind(handle)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+async fn link_chars(pool: &PgPool, handle: &str, tag: &str, names: &[&str]) {
+    sqlx::query(
+        "INSERT INTO linked_accounts(user_id, provider, provider_uid, display, verified, scopes)
+         SELECT id, 'bnet', '42', $2, true, 'openid wow.profile' FROM users WHERE handle = $1",
+    )
+    .bind(handle)
+    .bind(tag)
+    .execute(pool)
+    .await
+    .unwrap();
+    for n in names {
+        sqlx::query(
+            "INSERT INTO bnet_characters(user_id, game_id, region, realm_slug, name)
+             SELECT id, 'wow', 'us', 'area-52', $2 FROM users WHERE handle = $1",
+        )
+        .bind(handle)
+        .bind(*n)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// After live tracking, one /played sync keeps the shown total and does not add the
+/// tracked minutes a second time.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn single_account_sync_after_tracking_does_not_drop_or_double_count(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let h = "onesync";
+    let (t, now) = two_chars(&app, &pool, h).await;
+    track(&pool, h, 7.5, 6 * 3600).await;
+    assert_eq!(shown(&pool, h).await, (6_960, 6_960));
+
+    let r = up(
+        &app,
+        &t,
+        &[entry("Thrall", 360_000 + 5 * 3600, now, "Thrall#1234")],
+    )
+    .await;
+    assert_eq!(r["total_min"], 6_900, "{r}");
+    assert_eq!(shown(&pool, h).await, (6_960, 6_960));
+    let (minutes, carry) = latest_import(&pool, h).await;
+    assert_eq!(minutes, 6_900);
+    assert_eq!(carry, 60);
+    assert_eq!(i64::from(minutes) + i64::from(carry), 6_960);
+}
+
+/// Two WoW accounts synced a minute apart with the same snapshot time: the second
+/// account's minutes must shrink carry_min instead of stacking on the first carry.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn two_account_syncs_with_the_same_snapshot_do_not_double_count(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let h = "twoacct";
+    let tag = "Jaina#1234";
+    let t = signup(&app, "twoacct@example.com", h).await;
+    link_chars(
+        &pool,
+        h,
+        tag,
+        &["Seed", "Altone", "Alttwo", "Mainone", "Maintwo"],
+    )
+    .await;
+    let now = chrono::Utc::now().timestamp() - 60;
+
+    let r = up(&app, &t, &[entry("Seed", 3_000 * 60, now - 8 * 3600, tag)]).await;
+    assert_eq!(r["total_min"], 3_000, "{r}");
+    sqlx::query("UPDATE hours_entries SET captured_at = now() - interval '8 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE wow_characters SET played_at = now() - interval '8 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    track(&pool, h, 7.5, 250 * 60).await;
+    assert_eq!(shown(&pool, h).await, (3_250, 3_250));
+
+    // 2nd account first: 80 min across 2 chars. Floor is 3 250, so carry holds the total.
+    let snap = now;
+    let r = up(
+        &app,
+        &t,
+        &[
+            entry("Altone", 50 * 60, snap, tag),
+            entry("Alttwo", 30 * 60, snap, tag),
+        ],
+    )
+    .await;
+    assert_eq!(r["total_min"], 3_080, "{r}");
+    assert_eq!(shown(&pool, h).await, (3_250, 3_250));
+    let (minutes, carry) = latest_import(&pool, h).await;
+    assert_eq!((minutes, carry), (3_080, 170));
+
+    sqlx::query(
+        "UPDATE hours_entries SET captured_at = $1 WHERE created_at = (SELECT max(created_at) FROM hours_entries)",
+    )
+    .bind(chrono::DateTime::<chrono::Utc>::from_timestamp(snap, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Main account 1 minute later, same captured_at: +120 min. Carry must shrink.
+    let r = up(
+        &app,
+        &t,
+        &[
+            entry("Mainone", 70 * 60, snap, tag),
+            entry("Maintwo", 50 * 60, snap, tag),
+        ],
+    )
+    .await;
+    assert_eq!(r["total_min"], 3_200, "{r}");
+    sqlx::query(
+        "UPDATE hours_entries SET captured_at = $1 WHERE created_at = (SELECT max(created_at) FROM hours_entries)",
+    )
+    .bind(chrono::DateTime::<chrono::Utc>::from_timestamp(snap, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (minutes, carry) = latest_import(&pool, h).await;
+    assert_eq!(minutes, 3_200, "main account minutes should be stored");
+    assert_eq!(carry, 50, "carry_min must shrink when more characters sync");
+    assert_eq!(i64::from(minutes) + i64::from(carry), 3_250);
+    assert_eq!(shown(&pool, h).await, (3_250, 3_250));
+}
+
+/// After both accounts are in, a later snapshot with real new /played grows the
+/// total by that play and does not revive a stale carry.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn later_sync_with_new_playtime_does_not_revive_stale_carry(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let h = "latersync";
+    let tag = "Jaina#1234";
+    let t = signup(&app, "latersync@example.com", h).await;
+    link_chars(&pool, h, tag, &["Seed", "Altone", "Mainone"]).await;
+    let now = chrono::Utc::now().timestamp() - 60;
+
+    let r = up(&app, &t, &[entry("Seed", 3_000 * 60, now - 8 * 3600, tag)]).await;
+    assert_eq!(r["total_min"], 3_000, "{r}");
+    sqlx::query("UPDATE hours_entries SET captured_at = now() - interval '8 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE wow_characters SET played_at = now() - interval '8 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    track(&pool, h, 7.5, 250 * 60).await;
+
+    let snap = now - 120;
+    up(&app, &t, &[entry("Altone", 80 * 60, snap, tag)]).await;
+    up(&app, &t, &[entry("Mainone", 120 * 60, snap, tag)]).await;
+    let (minutes, carry) = latest_import(&pool, h).await;
+    assert_eq!((minutes, carry), (3_200, 50));
+    assert_eq!(shown(&pool, h).await, (3_250, 3_250));
+
+    sqlx::query("UPDATE hours_entries SET captured_at = now() - interval '2 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE wow_characters SET played_at = now() - interval '2 hours'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    track(&pool, h, 1.5, 40 * 60).await;
+    assert_eq!(shown(&pool, h).await, (3_290, 3_290));
+
+    let r = up(&app, &t, &[entry("Mainone", 160 * 60, now, tag)]).await;
+    assert_eq!(r["total_min"], 3_240, "{r}");
+    let (minutes, carry) = latest_import(&pool, h).await;
+    assert_eq!(minutes, 3_240);
+    assert_eq!(
+        carry, 50,
+        "menu-time gap stays; stale carry is not added again"
+    );
+    assert_eq!(shown(&pool, h).await, (3_290, 3_290));
 }
 
 #[sqlx::test]
