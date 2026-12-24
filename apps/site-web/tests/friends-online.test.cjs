@@ -10,7 +10,7 @@ const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 const changelog = fs.readFileSync(path.join(__dirname, '..', 'pages', 'changelog.html'), 'utf8');
 
 function homeFriendsBlock() {
-  const start = app.indexOf('// Friends online: status as a corner dot');
+  const start = app.indexOf('// Friends online: one continuous list');
   assert.ok(start >= 0, 'home Friends online renderer is present');
   const end = app.indexOf('// Friends leaderboard', start);
   assert.ok(end > start);
@@ -22,6 +22,7 @@ test('home Friends online uses a tight status-dot row, not the old pills and sum
   assert.match(block, /class="dot \$\{st\}" title="\$\{stLabel\}"/);
   assert.match(block, /stLabel = st === "playing" \? "Playing" : st === "away" \? "Away" : "Online"/);
   assert.match(block, /\$\{st === "away" \? "Away" : "Online"\}/);
+  assert.match(block, /listenText\(p\)/);
   assert.match(block, /title="\$\{esc\(name\)\}"/);
   assert.match(block, /class="line"/);
   assert.match(block, /class="sep" aria-hidden="true"/);
@@ -30,8 +31,9 @@ test('home Friends online uses a tight status-dot row, not the old pills and sum
   assert.match(block, /No friends yet\./);
   assert.match(block, /fr-leg/);
   assert.match(block, /In game/);
-  assert.match(block, /fr-offh">OFFLINE/);
+  assert.doesNotMatch(block, /fr-offh">OFFLINE/);
   assert.match(block, /lastSeen42/);
+  assert.match(block, /one continuous list/);
   assert.match(app, /\/friends\/page\?limit=30/);
   assert.doesNotMatch(block, /class="fhd"/);
   assert.doesNotMatch(block, /class="st \$\{st\}"/);

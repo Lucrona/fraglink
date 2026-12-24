@@ -60,6 +60,21 @@ pub struct PresenceView {
     /// Hidden for invisible users (they already look offline).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_seen: Option<DateTime<Utc>>,
+    /// Optional Spotify (or other) now-playing line. Hidden while a game is showing.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub listening_to: Option<ListeningTo>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
+pub struct ListeningTo {
+    pub track: String,
+    pub artist: String,
+    #[serde(default = "spotify_source")]
+    pub source: String,
+}
+
+fn spotify_source() -> String {
+    "spotify".into()
 }
 
 impl PresenceView {
@@ -132,6 +147,7 @@ pub struct GameRef {
 /// Client → server.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(tag = "type", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum ClientMsg {
     Presence {
         status: String,
@@ -140,6 +156,9 @@ pub enum ClientMsg {
         /// (those leave the stored custom status alone). An empty string clears it.
         #[serde(default)]
         custom_status: Option<String>,
+        /// Desktop SMTC / Spotify line. Omitted by the website and older apps.
+        #[serde(default)]
+        listening_to: Option<ListeningTo>,
     },
     Ping,
 }
@@ -266,12 +285,27 @@ type Row = (
     DateTime<Utc>,
     bool,
     Option<String>,
+    Option<String>,
+    Option<String>,
+    Option<String>,
 );
 
 /// `presence.game_name` holds the server's public name (NULL = unlisted), never a
 /// client-sent one, and `game_id` the user's own (private) id.
 fn to_view(r: Row) -> PresenceView {
-    let (status, game_id, game_name, game_detail, started, heartbeat, hidden, custom_status) = r;
+    let (
+        status,
+        game_id,
+        game_name,
+        game_detail,
+        started,
+        heartbeat,
+        hidden,
+        custom_status,
+        listen_track,
+        listen_artist,
+        listen_source,
+    ) = r;
     let stale = (Utc::now() - heartbeat).num_seconds() > IDLE_TIMEOUT_SECS as i64;
     if status == "invisible" {
         return PresenceView::offline();
@@ -295,6 +329,11 @@ fn to_view(r: Row) -> PresenceView {
     };
     PresenceView {
         status,
+        listening_to: if game_name.is_some() {
+            None
+        } else {
+            listening_from(listen_track, listen_artist, listen_source)
+        },
         game_id,
         game_name,
         game_detail,
@@ -304,6 +343,53 @@ fn to_view(r: Row) -> PresenceView {
             .filter(|s| !s.is_empty()),
         last_seen: None,
     }
+}
+
+fn listening_from(
+    track: Option<String>,
+    artist: Option<String>,
+    source: Option<String>,
+) -> Option<ListeningTo> {
+    let track = track
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())?;
+    let artist = artist
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "Unknown artist".into());
+    Some(ListeningTo {
+        track,
+        artist,
+        source: source
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "spotify".into()),
+    })
+}
+
+pub fn sanitize_listening(v: Option<ListeningTo>) -> Option<ListeningTo> {
+    let v = v?;
+    let track = clean(&v.track, 120);
+    if track.is_empty() {
+        return None;
+    }
+    let artist = clean(&v.artist, 120);
+    Some(ListeningTo {
+        track,
+        artist: if artist.is_empty() {
+            "Unknown artist".into()
+        } else {
+            artist
+        },
+        source: {
+            let s = clean(&v.source, 24);
+            if s.is_empty() {
+                "spotify".into()
+            } else {
+                s
+            }
+        },
+    })
 }
 
 /// An unapproved program the user added shows the name they gave it instead of "A game".
@@ -359,13 +445,38 @@ pub async fn own_names_for(
 
 /// What friends are allowed to see of `user` right now.
 pub async fn visible_presence(st: &AppState, user: Uuid) -> ApiResult<Option<PresenceView>> {
-    let r: Option<Row> = sqlx::query_as("SELECT status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status FROM presence WHERE user_id = $1")
+    let r: Option<Row> = sqlx::query_as("SELECT status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status, listening_track, listening_artist, listening_source FROM presence WHERE user_id = $1")
         .bind(user)
         .fetch_optional(&st.db)
         .await?;
     let mut v = r.map(to_view).unwrap_or_else(PresenceView::offline);
     apply_own_name(st, user, &mut v).await?;
-    Ok(Some(v))
+    let mut one = HashMap::from([(user, v)]);
+    hide_spotify_if_disabled(st, &mut one).await?;
+    Ok(one.remove(&user))
+}
+
+async fn hide_spotify_if_disabled(
+    st: &AppState,
+    views: &mut HashMap<Uuid, PresenceView>,
+) -> ApiResult<()> {
+    let ids: Vec<Uuid> = views.keys().copied().collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let rows: Vec<(Uuid, bool)> =
+        sqlx::query_as("SELECT id, show_spotify_status FROM users WHERE id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
+    for (id, show) in rows {
+        if !show {
+            if let Some(v) = views.get_mut(&id) {
+                v.listening_to = None;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub async fn visible_presence_many(
@@ -373,8 +484,8 @@ pub async fn visible_presence_many(
     users: &[Uuid],
 ) -> ApiResult<HashMap<Uuid, PresenceView>> {
     #[allow(clippy::type_complexity)]
-    let rows: Vec<(Uuid, String, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>, bool, Option<String>)> = sqlx::query_as(
-        "SELECT user_id, status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status FROM presence WHERE user_id = ANY($1)",
+    let rows: Vec<(Uuid, String, Option<String>, Option<String>, Option<String>, Option<DateTime<Utc>>, DateTime<Utc>, bool, Option<String>, Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT user_id, status, game_id, game_name, game_detail, session_started_at, heartbeat_at, game_hidden, custom_status, listening_track, listening_artist, listening_source FROM presence WHERE user_id = ANY($1)",
     )
     .bind(users)
     .fetch_all(&st.db)
@@ -383,12 +494,15 @@ pub async fn visible_presence_many(
         .iter()
         .map(|u| (*u, PresenceView::offline()))
         .collect();
-    for (u, s, gid, gname, gdetail, started, hb, hidden, custom) in rows {
+    for (u, s, gid, gname, gdetail, started, hb, hidden, custom, track, artist, source) in rows {
         m.insert(
             u,
-            to_view((s, gid, gname, gdetail, started, hb, hidden, custom)),
+            to_view((
+                s, gid, gname, gdetail, started, hb, hidden, custom, track, artist, source,
+            )),
         );
     }
+    hide_spotify_if_disabled(st, &mut m).await?;
     // beta.6: a program someone added shows the name they gave it, to everyone (like Discord)
     let unlisted: Vec<Uuid> = m
         .iter()
@@ -534,7 +648,7 @@ pub async fn set_from(
     status: &str,
     game: Option<Option<GameRef>>,
 ) -> ApiResult<()> {
-    set_from_with(st, user, handle, status, game, None).await
+    set_from_with(st, user, handle, status, game, None, None).await
 }
 
 /// `custom_status`: `None` keeps whatever is stored; `Some(None)` clears it;
@@ -546,6 +660,7 @@ pub async fn set_from_with(
     status: &str,
     game: Option<Option<GameRef>>,
     custom_status: Option<Option<String>>,
+    listening_to: Option<Option<ListeningTo>>,
 ) -> ApiResult<()> {
     let keep_game = game.is_none();
     let game = game.flatten();
@@ -674,12 +789,15 @@ pub async fn set_from_with(
         .map(|s| clean(&s, 60))
         .filter(|s| !s.is_empty());
     sqlx::query(
-        "INSERT INTO presence(user_id, status, game_id, game_name, session_started_at, game_detail, game_hidden, custom_status, heartbeat_at, updated_at)
-         VALUES($1, $2, $3, $4, $5, $6, $7, $8, now(), now())
+        "INSERT INTO presence(user_id, status, game_id, game_name, session_started_at, game_detail, game_hidden, custom_status, listening_track, listening_artist, listening_source, heartbeat_at, updated_at)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $13, $14, $15, now(), now())
          ON CONFLICT (user_id) DO UPDATE SET status = excluded.status, game_id = excluded.game_id,
              game_name = excluded.game_name, session_started_at = excluded.session_started_at,
              game_detail = excluded.game_detail, game_hidden = excluded.game_hidden,
              custom_status = CASE WHEN $9 THEN excluded.custom_status ELSE presence.custom_status END,
+             listening_track = CASE WHEN $10 THEN excluded.listening_track ELSE presence.listening_track END,
+             listening_artist = CASE WHEN $11 THEN excluded.listening_artist ELSE presence.listening_artist END,
+             listening_source = CASE WHEN $12 THEN excluded.listening_source ELSE presence.listening_source END,
              heartbeat_at = now(), updated_at = now()",
     )
     .bind(user)
@@ -692,6 +810,12 @@ pub async fn set_from_with(
     .bind(game.as_ref().is_some_and(|g| g.2))
     .bind(&custom_val)
     .bind(set_custom)
+    .bind(listening_to.is_some())
+    .bind(listening_to.is_some())
+    .bind(listening_to.is_some())
+    .bind(listening_to.as_ref().and_then(|v| v.as_ref()).map(|l| l.track.clone()))
+    .bind(listening_to.as_ref().and_then(|v| v.as_ref()).map(|l| l.artist.clone()))
+    .bind(listening_to.as_ref().and_then(|v| v.as_ref()).map(|l| l.source.clone()))
     .execute(&st.db)
     .await?;
     let after = visible_presence(st, user)
@@ -832,6 +956,7 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
                     status,
                     game,
                     custom_status,
+                    listening_to,
                 }) => {
                     // Only the desktop app reports games; the website (and any other
                     // sign-in) can change the status, and its game field is ignored.
@@ -850,7 +975,14 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
                     } else {
                         None
                     };
-                    if let Err(e) = set_from_with(&st, user, &handle, &status, game, custom).await {
+                    let listening = if a.kind == "device" {
+                        listening_to.map(|v| sanitize_listening(Some(v)))
+                    } else {
+                        None
+                    };
+                    if let Err(e) =
+                        set_from_with(&st, user, &handle, &status, game, custom, listening).await
+                    {
                         tracing::warn!("presence set failed: {}", e.message);
                     }
                 }

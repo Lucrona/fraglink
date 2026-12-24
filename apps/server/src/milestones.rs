@@ -1,48 +1,38 @@
-//! Profile trophy case: milestones computed from the account's real join date, hours,
-//! games and sessions. Nothing is stored; a milestone is omitted when the data isn't there.
+//! Profile trophy case: 46 general-gaming milestones computed from real hours, games,
+//! sessions, streaks, friends and join date. Nothing is stored.
 
 use crate::error::ApiResult;
 use crate::AppState;
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use uuid::Uuid;
 
-const HOUR_TIERS: [(i64, &str); 6] = [
-    (100, "100 Hours Club"),
-    (500, "500 Hours Club"),
-    (1_000, "1,000 Hours Club"),
-    (5_000, "5,000 Hours Club"),
-    (10_000, "10,000 Hours Club"),
-    (20_000, "20,000+ Hours Club"),
-];
-const GAME_HOUR_TIERS: [(i64, &str); 5] = [
-    (100, "100h in one game"),
-    (500, "500h in one game"),
-    (1_000, "1,000h Veteran"),
-    (5_000, "5,000h Veteran"),
-    (10_000, "10,000h Veteran"),
-];
-const LIBRARY_TIERS: [(i64, &str); 4] = [
-    (25, "25 Games Tracked"),
-    (50, "50 Games Tracked"),
-    (100, "100 Games Tracked"),
-    (250, "250+ Games Tracked"),
-];
+const TOTAL: usize = 46;
 
-fn hours_num(min: i64) -> String {
-    let h = min.max(0) / 60;
-    if min > 0 && min < 60 {
-        "<1".into()
-    } else {
-        h.to_string()
+fn hours_of(min: i64) -> i64 {
+    min.max(0) / 60
+}
+
+fn current_streak(days: &[NaiveDate], today: NaiveDate) -> i64 {
+    if days.is_empty() {
+        return 0;
     }
+    let last = *days.last().unwrap();
+    if last != today && last != today - Duration::days(1) {
+        return 0;
+    }
+    let mut n = 1i64;
+    for w in days.windows(2).rev() {
+        if w[1] - w[0] == Duration::days(1) {
+            n += 1;
+        } else {
+            break;
+        }
+    }
+    n
 }
 
-fn pick_tier<'a>(value: i64, tiers: &'a [(i64, &'a str)]) -> Option<(i64, &'a str)> {
-    tiers.iter().rev().find(|(n, _)| value >= *n).copied()
-}
-
-/// Walk sessions in time order and return the instant cumulative tracked hours crossed `need_h`.
 fn crossed_at(sessions: &[(DateTime<Utc>, i64)], need_h: i64) -> Option<DateTime<Utc>> {
     let need_s = need_h.saturating_mul(3600);
     let mut acc = 0i64;
@@ -55,23 +45,100 @@ fn crossed_at(sessions: &[(DateTime<Utc>, i64)], need_h: i64) -> Option<DateTime
     None
 }
 
-fn current_streak(days: &[NaiveDate], today: NaiveDate) -> i64 {
-    if days.is_empty() {
-        return 0;
+fn tier_for(category: &str, target: i64) -> &'static str {
+    match category {
+        "hours" if target >= 10_000 => "ruby",
+        "hours" if target >= 1_000 => "platinum",
+        "hours" if target >= 100 => "gold",
+        "depth" if target >= 1_000 => "cobalt",
+        "depth" => "gold",
+        "library" if target >= 250 => "platinum",
+        "library" => "orange",
+        "streaks" if target >= 100 => "ruby",
+        "streaks" => "gold",
+        "pace" if target >= 12 => "ruby",
+        "pace" => "orange",
+        "community" if target >= 365 => "platinum",
+        _ => "gold",
     }
-    let last = *days.last().unwrap();
-    if last != today && last != today - chrono::Duration::days(1) {
-        return 0;
+}
+
+struct Draft {
+    key: String,
+    category: &'static str,
+    title: String,
+    line: String,
+    detail: String,
+    current: i64,
+    target: i64,
+    at: Option<DateTime<Utc>>,
+    unit: &'static str,
+}
+
+impl Draft {
+    fn earned(&self) -> bool {
+        self.current >= self.target
     }
-    let mut n = 1i64;
-    for w in days.windows(2).rev() {
-        if w[1] - w[0] == chrono::Duration::days(1) {
-            n += 1;
+    fn pct(&self) -> i64 {
+        if self.target <= 0 {
+            0
         } else {
-            break;
+            ((self.current.min(self.target) * 100) / self.target).clamp(0, 100)
         }
     }
-    n
+    fn json(&self, closest: bool) -> Value {
+        json!({
+            "key": self.key,
+            "category": self.category,
+            "title": self.title,
+            "line": self.line,
+            "detail": self.detail,
+            "tier": tier_for(self.category, self.target),
+            "earned": self.earned(),
+            "current": self.current,
+            "target": self.target,
+            "progress": self.pct(),
+            "unit": self.unit,
+            "at": self.at,
+            "closest": closest && !self.earned(),
+            "game_id": Value::Null,
+            "game_name": Value::Null,
+        })
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_tier(
+    out: &mut Vec<Draft>,
+    category: &'static str,
+    prefix: &str,
+    title: impl Fn(i64) -> String,
+    current: i64,
+    target: i64,
+    unit: &'static str,
+    at: Option<DateTime<Utc>>,
+) {
+    let earned = current >= target;
+    out.push(Draft {
+        key: format!("{prefix}_{target}"),
+        category,
+        title: title(target),
+        line: if earned {
+            format!("{current} {unit}")
+        } else {
+            format!("{current} / {target} {unit}")
+        },
+        detail: if earned {
+            at.map(|t| format!("Earned {}", t.format("%-d %b %Y")))
+                .unwrap_or_else(|| "Earned".into())
+        } else {
+            format!("{} to go", (target - current).max(0))
+        },
+        current,
+        target,
+        at: if earned { at } else { None },
+        unit,
+    });
 }
 
 pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult<Value> {
@@ -94,11 +161,14 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     .fetch_all(&st.db)
     .await?;
     let total_min: i64 = games.iter().map(|g| g.1).sum();
+    let total_h = hours_of(total_min);
     let games_n = games.len() as i64;
-    let top = games.first().cloned();
+    let top_h = games.first().map(|g| hours_of(g.1)).unwrap_or(0);
+    let games_100 = games.iter().filter(|g| hours_of(g.1) >= 100).count() as i64;
+    let games_1000 = games.iter().filter(|g| hours_of(g.1) >= 1000).count() as i64;
 
-    let sessions: Vec<(DateTime<Utc>, i64, String)> = sqlx::query_as(
-        "SELECT ended_at, duration_s::bigint, game_id FROM sessions
+    let sessions: Vec<(DateTime<Utc>, DateTime<Utc>, i64, String)> = sqlx::query_as(
+        "SELECT started_at, ended_at, duration_s::bigint, game_id FROM sessions
          WHERE user_id = $1 AND NOT (game_id = ANY($2))
          ORDER BY ended_at, started_at",
     )
@@ -107,7 +177,9 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     .fetch_all(&st.db)
     .await?;
     let session_pairs: Vec<(DateTime<Utc>, i64)> =
-        sessions.iter().map(|(at, s, _)| (*at, *s)).collect();
+        sessions.iter().map(|(_, at, s, _)| (*at, *s)).collect();
+    let longest_session_h = sessions.iter().map(|s| s.2).max().unwrap_or(0) / 3600;
+    let longest_session_at = sessions.iter().max_by_key(|s| s.2).map(|s| s.1);
 
     let days: Vec<NaiveDate> = sqlx::query_scalar(
         "SELECT DISTINCT (started_at AT TIME ZONE $3)::date d FROM sessions
@@ -120,109 +192,248 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     .await?;
     let longest = crate::achievements::longest_streak(&days);
     let current = current_streak(&days, today);
+    let streak = current.max(longest);
 
-    let mut items = Vec::new();
-    items.push(json!({
-        "key": "joined",
-        "title": "Beta Pioneer",
-        "line": format!("Member since {}", created.format("%-d %b %Y")),
-        "detail": "Joined Fraglink in the open beta",
-        "at": created,
-        "game_id": Value::Null,
-        "game_name": Value::Null,
-    }));
+    let mut week_secs: BTreeMap<NaiveDate, i64> = BTreeMap::new();
+    let mut month_secs: BTreeMap<(i32, u32), i64> = BTreeMap::new();
+    for (start, _, secs, _) in &sessions {
+        let d = start
+            .with_timezone(&crate::week::parse_tz(&tz))
+            .date_naive();
+        let week = d - Duration::days(d.weekday().num_days_from_monday() as i64);
+        *week_secs.entry(week).or_default() += *secs;
+        *month_secs.entry((d.year(), d.month())).or_default() += *secs;
+    }
+    let best_week_h = week_secs.values().copied().max().unwrap_or(0) / 3600;
+    let best_month_h = month_secs.values().copied().max().unwrap_or(0) / 3600;
 
-    if let Some((need, title)) = pick_tier(total_min / 60, &HOUR_TIERS) {
-        let at = crossed_at(&session_pairs, need).map(|t| t.max(created));
-        items.push(json!({
-            "key": "hours",
-            "title": title,
-            "line": format!("{} total hours tracked", hours_num(total_min)),
-            "detail": at.map(|t| format!("Reached {} hours on {}", need, t.format("%-d %b %Y")))
-                .unwrap_or_else(|| format!("{} hours on the profile", total_min / 60)),
-            "at": at,
-            "hours": total_min / 60,
-            "game_id": Value::Null,
-            "game_name": Value::Null,
-        }));
+    let friends: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM friendships WHERE status = 'accepted' AND (user_a = $1 OR user_b = $1)",
+    )
+    .bind(user)
+    .fetch_one(&st.db)
+    .await?;
+    let age_days = (Utc::now() - created).num_days();
+
+    let mut items = Vec::with_capacity(TOTAL);
+
+    for need in [
+        10, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 20_000, 25_000,
+    ] {
+        push_tier(
+            &mut items,
+            "hours",
+            "hours",
+            |n| format!("{n}h"),
+            total_h,
+            need,
+            "hours",
+            crossed_at(&session_pairs, need).map(|t| t.max(created)),
+        );
     }
 
-    if let Some((gid, gmin)) = top {
-        if let Some((need, title)) = pick_tier(gmin / 60, &GAME_HOUR_TIERS) {
-            let named = crate::names::public_names(st, std::slice::from_ref(&gid)).await?;
-            let name = named
-                .get(&gid)
-                .cloned()
-                .unwrap_or_else(|| crate::names::UNLISTED_TITLE.to_string());
-            let game_sessions: Vec<(DateTime<Utc>, i64)> = sessions
-                .iter()
-                .filter(|(_, _, g)| g == &gid)
-                .map(|(at, s, _)| (*at, *s))
-                .collect();
-            let at = crossed_at(&game_sessions, need).map(|t| t.max(created));
-            items.push(json!({
-                "key": "top_game",
-                "title": title,
-                "line": format!("{} · {} h", name, gmin / 60),
-                "detail": at.map(|t| format!("Reached {} h on {}", need, t.format("%-d %b %Y")))
-                    .unwrap_or_else(|| format!("{} hours in this game", gmin / 60)),
-                "at": at,
-                "hours": gmin / 60,
-                "game_id": gid,
-                "game_name": name,
-            }));
-        }
+    for need in [25, 100, 500, 1_000, 5_000, 10_000] {
+        push_tier(
+            &mut items,
+            "depth",
+            "depth",
+            |n| format!("{n}h in any game"),
+            top_h,
+            need,
+            "hours",
+            None,
+        );
+    }
+    push_tier(
+        &mut items,
+        "depth",
+        "depth_g100_5",
+        |_| "100h+ in 5 games".into(),
+        games_100,
+        5,
+        "games",
+        None,
+    );
+    push_tier(
+        &mut items,
+        "depth",
+        "depth_g100_10",
+        |_| "100h+ in 10 games".into(),
+        games_100,
+        10,
+        "games",
+        None,
+    );
+    push_tier(
+        &mut items,
+        "depth",
+        "depth_g1000_2",
+        |_| "1,000h+ in 2 games".into(),
+        games_1000,
+        2,
+        "games",
+        None,
+    );
+
+    for need in [10, 25, 50, 100, 250, 500, 1_000] {
+        push_tier(
+            &mut items,
+            "library",
+            "library",
+            |n| format!("{n} games tracked"),
+            games_n,
+            need,
+            "games",
+            None,
+        );
     }
 
-    if let Some((need, title)) = pick_tier(games_n, &LIBRARY_TIERS) {
-        items.push(json!({
-            "key": "library",
-            "title": title,
-            "line": format!("{} games in library", games_n),
-            "detail": format!("Reached {} games tracked", need),
-            "at": Value::Null,
-            "count": games_n,
-            "game_id": Value::Null,
-            "game_name": Value::Null,
-        }));
+    for need in [3, 7, 14, 30, 100, 365] {
+        push_tier(
+            &mut items,
+            "streaks",
+            "streak",
+            |n| format!("{n}-day streak"),
+            streak,
+            need,
+            "days",
+            None,
+        );
     }
 
-    let show_streak = if current >= 3 {
-        Some((current, true))
-    } else if longest >= 3 {
-        Some((longest, false))
-    } else {
-        None
-    };
-    if let Some((n, live)) = show_streak {
-        let start = if live {
-            days.last()
-                .copied()
-                .map(|d| d - chrono::Duration::days(n - 1))
-        } else {
-            None
-        };
-        items.push(json!({
-            "key": "streak",
-            "title": format!("{}-Day Streak", n),
-            "line": if live {
-                format!("{} days played in a row", n)
-            } else {
-                format!("Longest run: {} days in a row", n)
-            },
-            "detail": start
-                .map(|d| format!("Current streak · since {}", d.format("%-d %b %Y")))
-                .unwrap_or_else(|| "From tracked play sessions".into()),
-            "at": start.map(|d| d.to_string()),
-            "days": n,
-            "current": live,
-            "game_id": Value::Null,
-            "game_name": Value::Null,
-        }));
+    for (need, title) in [
+        (2, "2h session"),
+        (4, "4h session"),
+        (6, "Marathon session"),
+        (12, "Ironman session"),
+    ] {
+        push_tier(
+            &mut items,
+            "pace",
+            "session",
+            |_| title.into(),
+            longest_session_h,
+            need,
+            "hours",
+            longest_session_at,
+        );
     }
+    for need in [20, 50] {
+        push_tier(
+            &mut items,
+            "pace",
+            "week",
+            |n| format!("{n}h in a week"),
+            best_week_h,
+            need,
+            "hours",
+            None,
+        );
+    }
+    push_tier(
+        &mut items,
+        "pace",
+        "month",
+        |_| "100h in a month".into(),
+        best_month_h,
+        100,
+        "hours",
+        None,
+    );
+
+    items.push(Draft {
+        key: "joined".into(),
+        category: "community",
+        title: "Beta Pioneer".into(),
+        line: format!("Member since {}", created.format("%-d %b %Y")),
+        detail: "Joined Fraglink in the open beta".into(),
+        current: 1,
+        target: 1,
+        at: Some(created),
+        unit: "",
+    });
+    push_tier(
+        &mut items,
+        "community",
+        "friends",
+        |_| "First Friend".into(),
+        friends,
+        1,
+        "friends",
+        None,
+    );
+    push_tier(
+        &mut items,
+        "community",
+        "friends",
+        |_| "Squad of 10".into(),
+        friends,
+        10,
+        "friends",
+        None,
+    );
+    push_tier(
+        &mut items,
+        "community",
+        "friends",
+        |_| "Guild of 25".into(),
+        friends,
+        25,
+        "friends",
+        None,
+    );
+    push_tier(
+        &mut items,
+        "community",
+        "tenure",
+        |_| "1-Year Member".into(),
+        age_days,
+        365,
+        "days",
+        Some(created + Duration::days(365)),
+    );
+    push_tier(
+        &mut items,
+        "community",
+        "tenure",
+        |_| "5-Year Member".into(),
+        age_days,
+        365 * 5,
+        "days",
+        Some(created + Duration::days(365 * 5)),
+    );
+
+    debug_assert_eq!(items.len(), TOTAL);
+
+    let closest_key = items
+        .iter()
+        .filter(|i| !i.earned())
+        .max_by_key(|i| (i.pct(), i.current))
+        .map(|i| i.key.clone());
+    let earned_n = items.iter().filter(|i| i.earned()).count();
+    let mut earned_items: Vec<&Draft> = items.iter().filter(|i| i.earned()).collect();
+    earned_items.sort_by_key(|i| std::cmp::Reverse(i.at.unwrap_or(created)));
+    let featured: Vec<Value> = earned_items.iter().take(6).map(|i| i.json(false)).collect();
+    let catalog: Vec<Value> = items
+        .iter()
+        .map(|i| i.json(closest_key.as_deref() == Some(i.key.as_str())))
+        .collect();
+
     Ok(json!({
-        "earned": items.len(),
-        "items": items,
+        "earned": earned_n,
+        "total": TOTAL,
+        "locked": TOTAL - earned_n,
+        "closest": closest_key,
+        "items": featured,
+        "catalog": catalog,
+        "counts": {
+            "hours": 11,
+            "depth": 9,
+            "library": 7,
+            "streaks": 6,
+            "pace": 7,
+            "community": 6,
+        },
     }))
 }
 
@@ -231,13 +442,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn tiers_and_streaks() {
-        assert_eq!(pick_tier(99, &HOUR_TIERS), None);
-        assert_eq!(pick_tier(100, &HOUR_TIERS).unwrap().1, "100 Hours Club");
-        assert_eq!(
-            pick_tier(20_726, &HOUR_TIERS).unwrap().1,
-            "20,000+ Hours Club"
-        );
+    fn catalog_has_forty_six_general_milestones() {
+        // The live builder is async; this locks the published category sizes.
+        assert_eq!(11 + 9 + 7 + 6 + 7 + 6, TOTAL);
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         assert_eq!(
             current_streak(

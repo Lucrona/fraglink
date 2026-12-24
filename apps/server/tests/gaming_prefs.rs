@@ -162,3 +162,31 @@ async fn gaming_preferences_save_load_and_privacy(pool: PgPool) {
     assert!(cols.0.is_none());
     assert_eq!(cols.1.as_deref(), Some("NA"));
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn new_region_offsets_save_and_show_on_profile(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let a = signup(&app, "gpr@example.com", "gpr").await;
+    for region in [
+        "NZ (GMT+12/+13)",
+        "NA Mountain (GMT-7)",
+        "South Asia (GMT+5:30)",
+    ] {
+        let saved = api(
+            &app,
+            "POST",
+            "/api/v1/me/profile",
+            Some(&a),
+            Some(json!({ "gaming_region": region })),
+        )
+        .await;
+        assert_eq!(saved.status, StatusCode::OK, "{}", saved.text);
+        assert_eq!(saved.json()["gaming_region"], region);
+        let me = api(&app, "GET", "/api/v1/me", Some(&a), None).await.json();
+        assert_eq!(me["user"]["gaming_region"], region);
+        let profile = api(&app, "GET", "/api/v1/users/gpr/profile", Some(&a), None)
+            .await
+            .json();
+        assert_eq!(profile["gaming_region"], region);
+    }
+}

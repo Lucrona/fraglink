@@ -657,7 +657,7 @@ async fn profile(
     // "Show connected account names" off: other viewers get the provider and the verified
     // tick only (no name, no link that would identify the account).
     let names = show("connection_names");
-    let linked: Value = rows
+    let mut linked: Vec<Value> = rows
         .into_iter()
         .map(|(prov, display, puid)| {
             if !names {
@@ -680,6 +680,19 @@ async fn profile(
             }
         })
         .collect();
+    let spotify: Option<String> = sqlx::query_scalar("SELECT spotify_url FROM users WHERE id = $1")
+        .bind(p.id)
+        .fetch_one(&st.db)
+        .await?;
+    if let Some(url) = spotify.filter(|u| !u.is_empty()) {
+        let user = url.rsplit('/').next().unwrap_or("").to_string();
+        linked.push(if names {
+            json!({ "provider": "spotify", "display": user, "verified": true, "url": url })
+        } else {
+            json!({ "provider": "spotify", "display": null, "verified": true })
+        });
+    }
+    let linked = Value::Array(linked);
     let has_rig = rig.as_object().is_some_and(|o| !o.is_empty());
 
     let mut body = json!({
