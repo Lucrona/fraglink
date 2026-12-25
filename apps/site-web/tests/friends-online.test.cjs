@@ -110,7 +110,7 @@ test('home Friends online CSS matches the approved tight layout and stays scoped
   assert.doesNotMatch(css, /(?:^|\n)\.fr42 \.fa \.dot\{/m);
 });
 
-test('the /friends page renderer is unchanged', () => {
+test('the /friends page renderer shows Spotify listening instead of plain online', () => {
   const start = app.indexOf('function friendRow(f, opts)');
   assert.ok(start >= 0);
   const end = app.indexOf('pages.settings = async () => {', start);
@@ -120,6 +120,10 @@ test('the /friends page renderer is unchanged', () => {
   assert.match(block, /class="fr" data-h="/);
   assert.match(block, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
   assert.match(block, /friendListAvatar\(r\.avatar, 32, r\.handle, r\.display_name \|\| r\.handle\)/);
+  assert.match(block, /listenText\(p\)/);
+  assert.match(block, /class="listen-st"/);
+  assert.match(block, /Listening to /);
+  assert.match(css, /\.fr \.listen-st\{[^}]*color:#1db954/);
 });
 
 test('/friends and profile Friends cards render uploaded and preset avatars', () => {

@@ -14,11 +14,16 @@ test('signed-in Your week puts Playing under the username and greys hrs this wee
   assert.match(app, /presenceLine\(pres\)/);
   assert.match(app, /function presenceLine\(p, withDur\)/);
   assert.equal((app.match(/function presenceLine\(/g) || []).length, 1);
-  assert.match(app, /Listening to \$\{spotifyIco\(\)\}/);
+  assert.match(app, /\$\{spotifyIco\(\)\}<span class="st-txt">Listening to \$\{esc\(listen\)\}<\/span>/);
+  assert.match(app, /presenceMark\(line, pres\)/);
+  assert.doesNotMatch(app, /Listening to \$\{spotifyIco\(\)\}/);
   assert.doesNotMatch(app, /Online · Playing/);
   assert.match(css, /\.yw \.yw-hrs span\{[^}]*color:#dfe8f1/);
   assert.match(css, /\.yw \.yw-hrs\{[^}]*color:#f0a040/);
   assert.match(css, /\.yw \.yw-st \.status\{[^}]*white-space:nowrap/);
+  assert.match(css, /\.yw \.yw-st \.st-txt\{[^}]*text-overflow:ellipsis/);
+  assert.match(css, /\.yw \.yw-st \.sp-ico\{[^}]*width:14px/);
+  assert.match(css, /\.ph \.sub\{[^}]*font-size:13px/);
   assert.match(css, /\.yw \.yw-bg:after\{/);
 });
 
@@ -50,6 +55,14 @@ test('Friends activity groups multi-session rows and uses a live playing now mar
   assert.equal((app.match(/Friends' activity[\s\S]{0,220}View all »/g) || []).length, 1);
   assert.match(css, /\.home42 \.gfeed \.cnt\{[^}]*color:#f0b429/);
   assert.match(css, /\.home42 \.gfeed \.pnow\{[^}]*border:0/);
+});
+
+test('profile friends, featured profile, and /friends show Spotify listening', () => {
+  assert.match(app, /class="gm-st listen"/);
+  assert.match(app, /listenChip\(listen, "status listen"\)/);
+  assert.match(app, /function listenOf\(f\)/);
+  assert.match(css, /\.flist \.gm-st\.listen\{color:#1db954\}/);
+  assert.match(css, /\.featp \.fp-st \.status\.listen\{[^}]*color:#1db954/);
 });
 
 test('profile hero uses a flush Playing line and platform icons below it', () => {

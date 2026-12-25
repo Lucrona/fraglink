@@ -632,6 +632,12 @@ async fn profile(
                     "status": f.presence.status,
                     "game_name": if show_game { f.presence.game_name.clone() } else { None },
                     "game_id": if show_game { f.presence.game_id.clone() } else { None },
+                    // Keep Spotify hidden while a game is active, even if the game name is private.
+                    "listening_to": if f.presence.game_name.is_none() {
+                        f.presence.listening_to.clone()
+                    } else {
+                        None
+                    },
                 })
             })
             .collect();

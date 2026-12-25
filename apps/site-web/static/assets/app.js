@@ -174,25 +174,39 @@ const tint = s => "c" + ((Array.from(s || "").reduce((a, c) => a + c.charCodeAt(
 const isUnlisted = g => !g || g === "unlisted";
 const statusText = p => !p ? "Offline" : p.status === "online" ? "Online" : p.status === "away" ? "Away" : "Offline";
 const SPOTIFY_PATH = "M12 0C5.4 0 0 5.4 0 12s5.4 12 12 12 12-5.4 12-12S18.66 0 12 0zm5.521 17.34c-.24.359-.66.48-1.021.24-2.82-1.74-6.36-2.101-10.561-1.141-.418.122-.779-.179-.899-.539-.12-.421.18-.78.54-.9 4.56-1.021 8.52-.6 11.64 1.32.42.18.479.659.301 1.02zm1.44-3.3c-.301.42-.841.6-1.262.3-3.239-1.98-8.159-2.58-11.939-1.38-.479.12-1.02-.12-1.14-.6-.12-.48.12-1.021.6-1.141C9.6 9.9 15 10.561 18.72 12.84c.361.181.54.78.241 1.2zm.12-3.36C15.24 8.4 8.82 8.16 5.16 9.301c-.6.179-1.2-.181-1.38-.721-.18-.601.18-1.2.72-1.381 4.26-1.26 11.28-1.02 15.721 1.621.539.3.719 1.02.419 1.56-.299.421-1.02.599-1.559.3z";
-const spotifyIco = () => `<svg class="sp-ico" viewBox="0 0 24 24" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="${SPOTIFY_PATH}"/></svg>`;
+const spotifyIco = () => `<svg class="sp-ico" viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path fill="currentColor" d="${SPOTIFY_PATH}"/></svg>`;
 function listenText(p) {
   const L = p && p.listening_to;
   if (!L || !L.track || (p.game_name && p.status !== "offline")) return "";
   return L.artist ? `${L.track} — ${L.artist}` : L.track;
 }
+function listenOf(f) {
+  if (!f) return "";
+  if (f.presence) return listenText(f.presence);
+  return listenText({ status: f.status, game_name: f.game_name, listening_to: f.listening_to });
+}
+function listenChip(listen, cls) {
+  if (!listen) return "";
+  return `<span class="${cls || "listen-st"}" title="${esc("Listening to " + listen)}">${spotifyIco()}<span class="line">${esc(listen)}</span></span>`;
+}
+function presenceMark(line, pres) {
+  if (!line || line.kind === "listen") return "";
+  const cls = line.kind === "playing" ? "online" : (pres && pres.status && pres.status !== "offline" ? pres.status : (line.kind === "offline" ? "offline" : ""));
+  return cls ? `<span class="dot ${esc(cls)}"></span>` : "";
+}
 function presenceLine(p, withDur) {
-  if (!p || p.status === "offline") return { html: "Offline", title: "Offline", kind: "offline" };
+  if (!p || p.status === "offline") return { html: `<span class="st-txt">Offline</span>`, title: "Offline", kind: "offline" };
   if (p.game_name) {
     const name = isUnlisted(p.game_id) ? "a game" : p.game_name;
     const dur = withDur && p.session_started_at ? ` · ${playMins(p.session_started_at)}` : "";
     const ico = p.game_id ? icon(p.game_id, p.game_name) : "";
     const title = `Playing ${name}${dur}`;
-    return { html: `Playing ${ico}${esc(name)}${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
+    return { html: `Playing ${ico}<span class="st-txt">${esc(name)}</span>${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
   }
   const listen = listenText(p);
-  if (listen) return { html: `Listening to ${spotifyIco()}${esc(listen)}`, title: `Listening to ${listen}`, kind: "listen" };
+  if (listen) return { html: `${spotifyIco()}<span class="st-txt">Listening to ${esc(listen)}</span>`, title: `Listening to ${listen}`, kind: "listen" };
   const s = p.status === "away" ? "Away" : "Online";
-  return { html: s, title: s, kind: p.status };
+  return { html: `<span class="st-txt">${s}</span>`, title: s, kind: p.status };
 }
 function qs(name) { return new URLSearchParams(location.search).get(name); }
 function safeNext(n) { return n && n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") ? n : null; }
@@ -1241,7 +1255,7 @@ pages.home = async () => {
       const bg = (wk.top_game && wk.top_game.game_id) || (mineP && mineP.games && mineP.games[0] && mineP.games[0].game_id) || "";
       inner += panel("Your week", `<div class="yw"><div class="yw-bg"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}></div><div class="yw-in">
         <div class="yw-col"><div class="yw-who">${avatar((mineP && mineP.avatar) || u.avatar, 42)}<div class="wm-tx"><div><b>${nm(u)}</b> <small>@${esc(u.handle)}</small></div>
-          <div class="yw-st" title="${esc(line.title)}"><span class="status"><span class="dot ${line.kind === "playing" || line.kind === "listen" ? "online" : (pres && pres.status !== "offline" ? esc(pres.status) : "")}"></span>${stLine}</span></div></div></div>
+          <div class="yw-st" title="${esc(line.title)}"><span class="status">${presenceMark(line, pres)}${stLine}</span></div></div></div>
           <div class="yw-hrs">${(Math.max(0, wk.tenths || 0) / 10).toFixed(1)}<span>hrs this week</span></div>
           ${cmp ? `<div class="yw-cmp">${cmp}</div>` : ""}
           ${wk.label ? `<div class="yw-range">This week · ${esc(wk.label)}</div>` : ""}</div>
@@ -1382,7 +1396,11 @@ pages.home = async () => {
     const play = live && f.presence.game_name ? `<div class="fp-play">Playing ${esc(f.presence.game_name)}</div>` : "";
     const when = f.member_since ? `member since ${fullDate.format(new Date(f.member_since))}` : "";
     const loc = f.location || (f.country ? countryName(f.country) : "");
-    const meta = [`<span class="status"><span class="dot ${live ? esc(f.presence.status) : "offline"}"></span>${live ? "Online" : "Offline"}</span>`, when, loc && esc(loc)].filter(Boolean).join(" · ");
+    const listen = live && !f.presence.game_name ? listenText(f.presence) : "";
+    const statusHtml = listen
+      ? listenChip(listen, "status listen")
+      : `<span class="status"><span class="dot ${live ? esc(f.presence.status) : "offline"}"></span>${live ? "Online" : "Offline"}</span>`;
+    const meta = [statusHtml, when, loc && esc(loc)].filter(Boolean).join(" · ");
     const bg = (f.top_games && f.top_games[0] && f.top_games[0].game_id) || "";
     const nick = f.display_name || f.handle;
     return panel("Featured profile", `<div class="featp"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}><div class="fp-l"><div class="fp-who">${avatar(f.avatar, 72)}<div>
@@ -2389,7 +2407,7 @@ pages.profile = async () => {
 
   const st = pres ? pres.status : null;
   const line = presenceLine(pres, true);
-  let sub = pres ? `<span class="status hero-status" title="${esc(line.title)}"><span class="dot ${line.kind === "playing" || line.kind === "listen" ? "online" : esc(st || "")}"></span>${line.html}</span>` : "";
+  let sub = pres ? `<span class="status hero-status" title="${esc(line.title)}">${presenceMark(line, pres)}${line.html}</span>` : "";
   if (p.friend_count != null) sub += (sub ? " · " : "") + `${p.friend_count} friend${p.friend_count === 1 ? "" : "s"}`;
   const badges = (p.linked || []).filter(l => BRAND[l.provider]).length ? `<div class="lbadges">${p.linked.filter(l => BRAND[l.provider]).map(l => {
     const [nm, col, path] = BRAND[l.provider], tip = esc(nm + (l.display ? ": " + l.display : " (verified)"));
@@ -2508,6 +2526,8 @@ pages.profile = async () => {
       const ico = f.game_id ? iconLink(f.game_id, f.game_name) : `<span class="gi" title="${esc(f.game_name)}">${initial(f.game_name)}</span>`;
       return `<div class="gm-st">${ico}<span class="gn" title="${esc(f.game_name)}">${esc(f.game_name)}</span></div>`;
     }
+    const listen = f.status !== "offline" ? listenOf(f) : "";
+    if (listen) return `<div class="gm-st listen" title="${esc("Listening to " + listen)}">${spotifyIco()}<span class="gn">${esc(listen)}</span></div>`;
     const label = f.status === "online" ? "Online" : f.status === "away" ? "Away" : "Offline";
     const cls = f.status === "online" ? "on" : f.status === "away" ? "away" : "off";
     return `<div class="fstate ${cls}">${label}</div>`;
@@ -2599,11 +2619,15 @@ pages.profile = async () => {
 function rank(p) { return !p ? 0 : p.status === "online" ? (p.game_name ? 3 : 2) : p.status === "away" ? 1 : 0; }
 function friendRow(f, opts) {
   const p = f.presence || {};
+  const listen = p.status !== "offline" && !p.game_name ? listenText(p) : "";
   const st = p.status === "online" ? (p.game_name ? "● playing" : "● online") : p.status === "away" ? "away" : "offline";
+  const stHtml = listen
+    ? `<span class="listen-st" title="${esc("Listening to " + listen)}">${spotifyIco()}<span class="line">${esc(listen)}</span></span>`
+    : `<span class="st ${esc(p.status || "")}">${st}</span>`;
   const game = p.status !== "offline" && p.game_name ? `<div class="gm">${iconLink(p.game_id, p.game_name)}${isUnlisted(p.game_id) ? "Playing a game" : gameLink(p.game_id, p.game_name)}</div>` : "";
   const custom = p.status !== "offline" && p.custom_status ? `<div class="gm">${esc(p.custom_status)}</div>` : "";
   return `<div class="fr" data-h="${esc(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}<div class="who">
-    <div class="nm"><span><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${f.display_name && f.display_name !== f.handle ? ` <small>${esc(f.handle)}</small>` : ""}</span><span class="st ${esc(p.status || "")}">${st}</span></div>${game}${custom}</div>
+    <div class="nm"><span><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${f.display_name && f.display_name !== f.handle ? ` <small>${esc(f.handle)}</small>` : ""}</span>${stHtml}</div>${game}${custom}</div>
     ${opts && opts.actions ? `<div class="acts">${opts.actions}</div>` : ""}</div>`;
 }
 

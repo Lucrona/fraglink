@@ -125,6 +125,30 @@ async fn forty_six_milestones_and_spotify_presence(pool: PgPool) {
         .json();
     assert_eq!(view["presence"]["listening_to"]["track"], "Song");
     assert!(view["presence"]["game_name"].is_null());
+    let friend_profile = api(&app, "GET", "/api/v1/users/friend/profile", Some(&b), None)
+        .await
+        .json();
+    let miles_on_friend = friend_profile["friends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["handle"] == "miles")
+        .expect("miles on friend profile");
+    assert_eq!(miles_on_friend["listening_to"]["track"], "Song");
+    assert!(miles_on_friend["game_name"].is_null());
+    let friends_page = api(&app, "GET", "/api/v1/friends/page", Some(&b), None)
+        .await
+        .json();
+    let miles_on_list = friends_page["friends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["handle"] == "miles")
+        .expect("miles on friends page");
+    assert_eq!(
+        miles_on_list["presence"]["listening_to"]["track"], "Song",
+        "{friends_page}"
+    );
     assert!(
         view["linked"]
             .as_array()
@@ -156,6 +180,17 @@ async fn forty_six_milestones_and_spotify_presence(pool: PgPool) {
         .json();
     assert_eq!(playing["presence"]["game_name"], "World of Warcraft");
     assert!(playing["presence"]["listening_to"].is_null(), "{playing}");
+    let playing_friend = api(&app, "GET", "/api/v1/users/friend/profile", Some(&b), None)
+        .await
+        .json();
+    let miles_playing = playing_friend["friends"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["handle"] == "miles")
+        .expect("miles playing on friend profile");
+    assert_eq!(miles_playing["game_name"], "World of Warcraft");
+    assert!(miles_playing["listening_to"].is_null(), "{playing_friend}");
 
     presence::set_from_with(&st, uid, "miles", "online", Some(None), None, None)
         .await
