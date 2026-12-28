@@ -184,12 +184,8 @@ fn sanitize_news_title(title: &str) -> String {
         .join(" ")
 }
 
-fn plain_excerpt(body: &str, format: Option<&str>) -> String {
-    let plain = if format == Some("markdown") {
-        crate::content::plain_markdown(body)
-    } else {
-        crate::content::plain_markdown(body)
-    };
+fn plain_excerpt(body: &str) -> String {
+    let plain = crate::content::plain_markdown(body);
     let stripped = plain
         .replace("![", " ")
         .replace("](", " ")
@@ -200,7 +196,7 @@ fn plain_excerpt(body: &str, format: Option<&str>) -> String {
 fn to_json(r: Row, full: bool) -> Value {
     let (id, slug, title, body, link, pinned, at, upd, image, link_label, format) = r;
     let title = sanitize_news_title(&title);
-    let summary = plain_excerpt(&body, format.as_deref());
+    let summary = plain_excerpt(&body);
     let mut v = json!({
         "id": id, "slug": slug, "title": title, "summary": summary,
         "link": link, "link_label": link_label, "image": image, "format": format, "pinned": pinned, "at": at, "updated_at": upd, "url": format!("/news/{slug}"),

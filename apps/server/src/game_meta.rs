@@ -23,7 +23,10 @@ pub struct GameMeta {
 
 impl GameMeta {
     pub fn genre_label(&self) -> Option<&str> {
-        self.genres.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        self.genres
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 }
 
@@ -80,7 +83,13 @@ fn from_cache(details: Option<&Value>, ok: Option<bool>) -> InfoBits {
 
 fn merge_one(
     game_id: &str,
-    admin: Option<&(Option<String>, Option<String>, Option<String>, Option<String>, Option<String>)>,
+    admin: Option<&(
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
+    )>,
     cache: Option<&(Option<Value>, Option<bool>)>,
 ) -> GameMeta {
     let parsed = cache
@@ -165,10 +174,7 @@ pub async fn resolve_many(db: &PgPool, ids: &[String]) -> ApiResult<HashMap<Stri
         cache.insert(id, (json, ok));
     }
     for id in ids {
-        out.insert(
-            id.clone(),
-            merge_one(id, admin.get(id), cache.get(id)),
-        );
+        out.insert(id.clone(), merge_one(id, admin.get(id), cache.get(id)));
     }
     Ok(out)
 }

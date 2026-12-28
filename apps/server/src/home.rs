@@ -52,16 +52,15 @@ pub async fn appids(st: &AppState, ids: &[String]) -> ApiResult<HashMap<String, 
 /// Desktop pill: Tracking while a fresh heartbeat is reporting play or presence,
 /// Connected while the tray recently checked in but is idle/offline, otherwise Not connected.
 async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
-    let row: Option<(String, DateTime<Utc>, Option<String>)> = sqlx::query_as(
-        "SELECT status, heartbeat_at, game_id FROM presence WHERE user_id = $1",
-    )
-    .bind(user)
-    .fetch_optional(&st.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = ?e, "desktop heartbeat lookup failed");
-        e
-    })?;
+    let row: Option<(String, DateTime<Utc>, Option<String>)> =
+        sqlx::query_as("SELECT status, heartbeat_at, game_id FROM presence WHERE user_id = $1")
+            .bind(user)
+            .fetch_optional(&st.db)
+            .await
+            .map_err(|e| {
+                tracing::error!(error = ?e, "desktop heartbeat lookup failed");
+                e
+            })?;
     let device_seen: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT last_used_at FROM auth_tokens
          WHERE user_id = $1 AND kind = 'device' AND revoked_at IS NULL
@@ -387,7 +386,11 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
                     obj.insert("genre".into(), json!(g));
                     obj.insert("genres".into(), json!(g));
                 }
-                if let Some(d) = resolved.developer.as_deref().map(str::trim).filter(|s| !s.is_empty())
+                if let Some(d) = resolved
+                    .developer
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
                 {
                     obj.insert("developer".into(), json!(d));
                 }

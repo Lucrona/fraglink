@@ -132,7 +132,11 @@ async fn only_public_adult_or_opted_in_profiles_are_indexed(pool: PgPool) {
 async fn profile_subpages_are_allowlisted(pool: PgPool) {
     let app = app_with_site(pool.clone(), "sub");
     signup(&app, "sub@example.com", "subuser").await;
-    set(&pool, "UPDATE users SET public_profile = true WHERE handle = 'subuser'").await;
+    set(
+        &pool,
+        "UPDATE users SET public_profile = true WHERE handle = 'subuser'",
+    )
+    .await;
     for path in [
         "/u/subuser/games",
         "/u/subuser/activity",
