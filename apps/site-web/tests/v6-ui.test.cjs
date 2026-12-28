@@ -81,6 +81,8 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
   assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
   assert.match(app, /p\.about \? `<p class="bio">\$\{esc\(p\.about\)\}<\/p>`/);
+  assert.match(app, /About " \+ esc\(nick\)/);
+  assert.match(app, /overall\.days/);
   assert.doesNotMatch(app, /<h3>About me<\/h3>/);
   assert.match(app, /Media &amp; signatures »/);
   assert.match(app, /cleanSummary/);

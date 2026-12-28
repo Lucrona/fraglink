@@ -381,6 +381,7 @@ async fn profile(
     let (mut games, mut recent) = (Vec::new(), Vec::new());
     let (mut total_min, mut min_7d, mut tenths_7d) = (0i64, 0i64, 0i64);
     let mut week_label = None;
+    let mut week_days = Vec::new();
     if can_see_games {
         // "Past 7 days": tracked hours only, from crate::week (same window and rounding as
         // the home page) in the profile owner's saved zone, else the viewer's browser zone,
@@ -395,12 +396,35 @@ async fn profile(
             first.format("%a %-d %b"),
             last.format("%a %-d %b")
         ));
-        let wk = crate::week::load(&st, w, &[p.id], is_self.then_some(p.id))
+        let user_wk = crate::week::load(&st, w.clone(), &[p.id], is_self.then_some(p.id))
             .await?
-            .user(p.id)
-            .shown(|g| !hidden.iter().any(|h| h == g));
+            .user(p.id);
+        let wk = user_wk.shown(|g| !hidden.iter().any(|h| h == g));
         min_7d = wk.minutes;
         tenths_7d = wk.tenths;
+        let mut day_s = [0i64; crate::week::DAYS];
+        for (gid, game) in &user_wk.games {
+            if hidden.iter().any(|h| h == gid) {
+                continue;
+            }
+            for (slot, secs) in day_s.iter_mut().zip(game.days) {
+                *slot += secs;
+            }
+        }
+        let day_t = crate::week::apportion(tenths_7d, &day_s);
+        let day_m = crate::week::apportion(min_7d, &day_s);
+        week_days = (0..crate::week::DAYS)
+            .map(|i| {
+                let d = w.dates[i];
+                json!({
+                    "date": d.to_string(),
+                    "dow": d.format("%a").to_string().to_uppercase(),
+                    "seconds": day_s[i],
+                    "tenths": day_t[i],
+                    "minutes": day_m[i],
+                })
+            })
+            .collect();
         let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
         let named = names::public_names(&st, &ids).await?;
         let apps = crate::home::appids(&st, &ids).await?;
@@ -717,7 +741,7 @@ async fn profile(
         "games": games_page.0,
         "games_total": games_all,
         "games_filter": if week_only { "week" } else { "all" },
-        "overall": { "total_min": total_min, "minutes_7d": min_7d, "tenths_7d": tenths_7d, "week_label": week_label },
+        "overall": { "total_min": total_min, "minutes_7d": min_7d, "tenths_7d": tenths_7d, "week_label": week_label, "days": week_days },
         "recent": recent,
         "recent_days": RECENT_DAYS,
         "avatar": avatar,

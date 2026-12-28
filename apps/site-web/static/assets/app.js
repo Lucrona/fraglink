@@ -1147,6 +1147,11 @@ function barsHtml(days, maxH) {
     return `<div class="d${v && v === mx ? " peak" : ""}${v ? "" : " zero"}"><span class="v">${v ? v.toFixed(1) : "0"}</span><i class="b" style="height:${h}px"></i></div>`;
   }).join("");
 }
+function weekDays(profile) {
+  const days = profile && profile.overall && profile.overall.days;
+  if (Array.isArray(days) && days.length) return days.map(d => ({ ...d, dow: String(d.dow || "").toUpperCase() }));
+  return daysFromRecent(profile && profile.recent);
+}
 function daysFromRecent(recent) {
   const today = dayKey(Date.now());
   const keys = [];
@@ -1235,14 +1240,14 @@ pages.home = async () => {
     }
     const ids = [].concat((h.most_played || []).map(g => g.game_id), f && f.top_games ? f.top_games.map(g => g.game_id) : []);
     await loadIcons(ids);
-    const days = featProf ? daysFromRecent(featProf.recent) : [];
+    const days = featProf ? weekDays(featProf) : [];
     const range = (featProf && featProf.overall && featProf.overall.week_label) || "";
     const feat = f ? `<section class="blk"><div class="sh"><h2>Featured player</h2></div>
       <div class="player"><div class="art" style="background-image:url(${gartUrl((f.top_games && f.top_games[0] && f.top_games[0].game_id) || "wow")})"></div><div class="fd"></div><div class="grain" style="opacity:.10"></div>
       <div class="l">${avatar(f.avatar, 104)}<div>
         <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a><small>@${esc(f.handle)}</small></h3>
         ${f.presence && listenText(f.presence) && !f.presence.game_name ? `<div class="listen">${spotifyIco()}<span>Listening to ${esc(listenText(f.presence))}</span></div>` : ""}
-        <div class="meta">${[f.member_since ? "Member since " + fullDate.format(new Date(f.member_since)) : "", f.location || (f.country ? countryName(f.country) : "")].filter(Boolean).join(" · ")}</div>
+        <div class="meta">${[f.member_since ? "Member since " + fullDate.format(new Date(f.member_since)) : "", f.location ? esc(f.location) : (f.country ? esc(countryName(f.country)) : "")].filter(Boolean).join(" · ")}</div>
         <div class="pk">
           <div><b>${nf.format(Math.round((f.total_min || 0) / 60))}<small>hrs</small></b><span>Total hours</span></div>
           <div><b>${f.tenths_7d != null ? tenthsH(f.tenths_7d) : hrsShort(f.minutes_7d)}</b><span>Past 7 days</span></div>
@@ -1368,7 +1373,7 @@ pages.home = async () => {
   const friendRows = friends.slice(0, 8).map(f => {
     const p = f.presence || { status: "offline" };
     const st = p.game_name ? "game" : p.status === "away" ? "away" : p.status === "offline" || !p.status ? "off" : "on";
-    const what = p.game_name ? esc(p.game_name) : listenText(p) ? "Listening to " + listenText(p) : (p.status === "away" ? "Away" : p.status === "online" ? "Online" : "Offline");
+    const what = p.game_name ? esc(p.game_name) : listenText(p) ? "Listening to " + esc(listenText(p)) : (p.status === "away" ? "Away" : p.status === "online" ? "Online" : "Offline");
     return `<div class="fi"><span class="favl">${avatar(f.avatar, 36)}<i class="pd ${st}"></i></span><div><div class="who"><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></div><div class="what"><span>${what}</span></div></div><div class="when"></div></div>`;
   }).join("");
 
@@ -2180,7 +2185,7 @@ pages.profile = async () => {
   const gpref = gpItems.length
     ? `<div class="gpref"><h3>Gaming preferences</h3><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`
     : self ? `<div class="gpref"><h3>Gaming preferences</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
-  const details = sec("About " + nick, `${p.about ? `<p class="bio">${esc(p.about)}</p>` : ""}<dl class="kv">
+  const details = sec("About " + esc(nick), `${p.about ? `<p class="bio">${esc(p.about)}</p>` : ""}<dl class="kv">
       ${p.age != null ? `<div><dt>Age</dt><dd>${esc(String(p.age))}</dd></div>` : ""}
       ${p.gaming_style ? `<div><dt>Style</dt><dd>${esc(p.gaming_style)}</dd></div>` : ""}
       ${main ? `<div><dt>Main game</dt><dd>${gameLink(main.game_id, main.name)}</dd></div>` : ""}
@@ -2296,10 +2301,10 @@ pages.profile = async () => {
     box.innerHTML = rows.slice(0, 6).map(c => wowCard(c)).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   });
-  const days = daysFromRecent(p.recent);
+  const days = weekDays(p);
   const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 110)}</div><div class="dl7">${days.map(d => `<span>${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`) : "";
   root.innerHTML = `<div class="profile">` + head + `<div class="wrap">${pendingDelete}${welcome}</div><main class="wrap pbody" data-ptabs>
-    <div class="col-main" data-pane="overview">${mostPlayed}${weekCard}${wowc}${ach}</div>
+    <div class="col-main" data-pane="overview">${mostPlayed}${weekCard}${wowc}${ach}${miniprofile}</div>
     <aside class="col-side" data-pane="overview">${details}${gprefCard}${mini}${linkedCard}${fr}</aside>
     <div class="col-main" data-pane="games" hidden>${games}</div>
     <div class="col-main" data-pane="milestones" hidden>${ach}${miniprofile}</div>

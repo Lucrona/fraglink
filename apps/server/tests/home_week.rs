@@ -531,6 +531,10 @@ async fn profile_week_matches_home_headline(pool: PgPool) {
         assert_eq!(n(&o["tenths_7d"]), n(&w["tenths"]), "{tz}: {o} vs {w}");
         assert_eq!(n(&o["minutes_7d"]), n(&w["minutes"]), "{tz}");
         assert_eq!(o["week_label"], w["label"], "{tz}");
+        let days = o["days"].as_array().expect("profile overall.days");
+        assert_eq!(days.len(), 7, "{tz}: {o}");
+        let day_tenths: i64 = days.iter().map(|d| n(&d["tenths"])).sum();
+        assert_eq!(day_tenths, n(&o["tenths_7d"]), "{tz}: daily tenths add up");
         let games = p["games"].as_array().unwrap();
         let gt: i64 = games.iter().map(|g| n(&g["tenths_7d"])).sum();
         let gm: i64 = games.iter().map(|g| n(&g["minutes_7d"])).sum();
