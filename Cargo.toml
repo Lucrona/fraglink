@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fraglink-core", "crates/fraglink-sync", "apps/server", "apps/desktop/src-tauri"]
+members = ["crates/fraglink-core", "crates/fraglink-sync", "apps/server", "apps/desktop/src-tauri", "apps/setup"]
 # `cargo test` / `cargo clippy` at the root only touch the core + sync crates by
 # default, so they work without the Tauri/WebKit system libraries or Postgres.
 # Server tests: `cargo test -p fraglink-server` with DATABASE_URL set (see apps/server/README.md).

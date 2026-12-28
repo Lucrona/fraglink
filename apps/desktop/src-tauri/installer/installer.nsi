@@ -434,7 +434,11 @@ Function PageLeaveReinstall
   reinst_done:
 FunctionEnd
 
-; 5. No folder page: always %LOCALAPPDATA%\${PRODUCTNAME} (or the previous install's folder).
+; 5. No folder page in this UI: default is %LOCALAPPDATA%\${PRODUCTNAME}
+;    (or the previous install's folder). The web stub (FraglinkSetup.exe) can pass
+;    a chosen folder as the last argument, `/S /D=C:\path\Fraglink` (no quotes,
+;    even if the path has spaces). .onInit only replaces $INSTDIR when it is still
+;    the placeholder, so /D= is kept.
 
 ; 6. Start menu shortcut page
 Var AppStartMenuFolder
