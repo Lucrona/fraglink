@@ -2498,7 +2498,7 @@ pages.profile = async () => {
       <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
       <tbody>${topGames.map((g, i) => mpRow(g, i, false)).join("")}</tbody>
       <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${nf.format(Math.round((p.overall && p.overall.total_min || 0) / 60))} h</td><td></td></tr></tfoot>
-    </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="#" data-ptab="games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`);
+    </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="/u/${encodeURIComponent(p.handle)}/games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`);
 
   // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
   let wowc = "";

@@ -21,8 +21,9 @@ test('mobile drawer markup, inert closed controls, and no 390px overflow hack', 
   assert.match(app, /setAttribute\("inert"/);
   assert.match(app, /Sign out/);
   assert.match(css, /@media \(max-width:768px\)/);
-  assert.match(css, /\.nav-drawer\{[^}]*width:min\(360px,100%\)/);
+  assert.match(css, /\.nav-drawer\{[^}]*width:min\(360px,100vw\)/);
   assert.match(css, /height:100dvh/);
+  assert.match(css, /body\.nav-open \.nav-drawer\{transform:none/);
   assert.match(css, /prefers-reduced-motion:reduce/);
   assert.doesNotMatch(site, /\.wrap\{max-width:100%;overflow-x:hidden\}/);
   assert.doesNotMatch(css, /max-width:390px\)\{\s*\.wrap\{[^}]*overflow-x:hidden/);
@@ -40,6 +41,17 @@ test('profile connection icons are buttons with popovers, and Spotify stays Link
   assert.match(css, /#38A9FF/);
   assert.match(css, /#8895FF/);
   assert.match(css, /#1ED760/);
+  assert.match(css, /\.pbanner\{[^}]*overflow:visible/);
+  assert.match(css, /\.pbanner \.art\{[^}]*overflow:hidden/);
+  assert.match(site, /\.pbanner\{[^}]*overflow:visible/);
+});
+
+test('recent games mobile rows beat generic table rules, and All games links to the games page', () => {
+  assert.match(css, /table\.ct tr\.rg-row td\.n\.rg-when[^}]*display:none !important/);
+  assert.match(css, /table\.ct tr\.rg-row td\.n\.rg-week[^}]*grid-column:2 !important/);
+  assert.match(css, /table\.ct tr\.rg-row td\.n\.rg-tot[^}]*grid-column:2 !important/);
+  assert.match(app, /href="\/u\/\$\{encodeURIComponent\(p\.handle\)\}\/games">All \$\{nf\.format\(p\.games_total \|\| topGames\.length\)\} games/);
+  assert.doesNotMatch(app, /href="#" data-ptab="games"/);
 });
 
 test('download copy link, changelog heading, and mobile table hooks exist', () => {

@@ -290,7 +290,8 @@ table.gt td.bar .hb i.top{background:#F59E0B}
 .speclist span{color:var(--mu2);font-size:13px}
 .speclist b{font-weight:500;color:#E4E4E2}/* profile */
 
-.pbanner{position:relative;overflow:hidden;border-bottom:1px solid var(--line);background:var(--bg)}
+.pbanner{position:relative;overflow:visible;border-bottom:1px solid var(--line);background:var(--bg)}
+.pbanner .art,.pbanner .fd,.pbanner .grain{overflow:hidden}
 .pbanner .fd{position:absolute;inset:0;background:linear-gradient(90deg,rgba(16,17,20,0.96) 0%,rgba(16,17,20,0.86) 40%,rgba(16,17,20,0.62) 75%,rgba(16,17,20,0.78) 100%),linear-gradient(0deg,#101114 0%,rgba(16,17,20,0.2) 55%,rgba(16,17,20,0.55) 100%)}
 .pbanner .wrap{position:relative;z-index:2;padding-top:28px}
 .pid{display:grid;grid-template-columns:132px 1fr auto;gap:26px;align-items:center;padding:22px 0 24px}
