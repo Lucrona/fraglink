@@ -13,7 +13,8 @@ test('signed-in home uses the rolling past-7-days window and presence line', () 
   assert.match(app, /presenceLine\(pres\)/);
   assert.match(app, /function presenceLine\(p, withDur\)/);
   assert.equal((app.match(/function presenceLine\(/g) || []).length, 1);
-  assert.match(app, /\$\{spotifyIco\(\)\}<span class="st-txt">Listening to \$\{esc\(listen\)\}<\/span>/);
+  assert.match(app, /function listenStatusHtml\(listen\)/);
+  assert.match(app, /Listening to \$\{esc\(listen\)\}/);
   assert.match(app, /presenceMark\(line, pres\)/);
   assert.doesNotMatch(app, /Listening to \$\{spotifyIco\(\)\}/);
   assert.doesNotMatch(app, /Online · Playing/);
@@ -31,7 +32,7 @@ test('recent games and friends stay on the signed-in home', () => {
 });
 
 test('profile friends, featured profile, and /friends show Spotify listening', () => {
-  assert.match(app, /if \(listen\) \{ label = "Listening"; cls = "online"; title = "Listening to " \+ listen; \}/);
+  assert.match(app, /listenStatusHtml\(listen\)/);
   assert.match(app, /function listenOf\(f\)/);
   assert.match(app, /function listenText/);
   assert.match(app, /Listening to /);

@@ -49,6 +49,56 @@ pub async fn appids(st: &AppState, ids: &[String]) -> ApiResult<HashMap<String, 
     Ok(out)
 }
 
+/// Desktop pill: Tracking while a fresh heartbeat is reporting play or presence,
+/// Connected while the tray recently checked in but is idle/offline, otherwise Not connected.
+async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
+    let row: Option<(String, DateTime<Utc>, Option<String>)> = sqlx::query_as(
+        "SELECT status, heartbeat_at, game_id FROM presence WHERE user_id = $1",
+    )
+    .bind(user)
+    .fetch_optional(&st.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = ?e, "desktop heartbeat lookup failed");
+        e
+    })?;
+    let device_seen: Option<DateTime<Utc>> = sqlx::query_scalar(
+        "SELECT last_used_at FROM auth_tokens
+         WHERE user_id = $1 AND kind = 'device' AND revoked_at IS NULL
+           AND (expires_at IS NULL OR expires_at > now())
+         ORDER BY last_used_at DESC LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(&st.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = ?e, "desktop session lookup failed");
+        e
+    })?;
+    let now = Utc::now();
+    let idle = presence::IDLE_TIMEOUT_SECS as i64;
+    let hb_fresh = row
+        .as_ref()
+        .is_some_and(|(_, hb, _)| (now - *hb).num_seconds() <= idle);
+    let socket = st.hub.is_online(user);
+    let device_fresh = device_seen.is_some_and(|t| (now - t).num_seconds() <= idle);
+    let tracking = hb_fresh
+        && row.as_ref().is_some_and(|(status, _, game)| {
+            status != "offline" && status != "invisible" || game.is_some()
+        });
+    let state = if tracking {
+        "tracking"
+    } else if socket || hb_fresh || device_fresh {
+        "connected"
+    } else {
+        "not_connected"
+    };
+    Ok(json!({
+        "state": state,
+        "heartbeat_at": row.as_ref().map(|(_, hb, _)| hb),
+    }))
+}
+
 /// Signed out, the page is cached and its "this week" figures use the default timezone
 /// (Australia/Sydney); signed in, they use the viewer's zone ([`crate::week::zone`]: saved,
 /// else `?tz=`, else Sydney), like `/home/week`.
@@ -313,22 +363,17 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         .take(10)
         .map(|r| r.0.clone())
         .collect();
-    let meta_rows: Vec<(String, Option<String>, Option<String>, Option<String>)> = if meta_ids
-        .is_empty()
-    {
-        Vec::new()
+    let meta = if meta_ids.is_empty() {
+        HashMap::new()
     } else {
-        sqlx::query_as(
-            "SELECT game_id, genres, developer, release_date FROM game_page_meta WHERE game_id = ANY($1)",
-        )
-        .bind(&meta_ids)
-        .fetch_all(&st.db)
-        .await?
+        match crate::game_meta::resolve_many(&st.db, &meta_ids).await {
+            Ok(m) => m,
+            Err(e) => {
+                tracing::error!(error = ?e, "home game metadata lookup failed");
+                HashMap::new()
+            }
+        }
     };
-    let mut meta = HashMap::new();
-    for (id, genres, developer, release_date) in meta_rows {
-        meta.insert(id, (genres, developer, release_date));
-    }
     let most: Vec<Value> = rows
         .iter()
         .filter(|r| named.contains_key(&r.0))
@@ -336,20 +381,18 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         .map(|(id, min)| {
             let mut row = json!({ "game_id": id, "name": named[id], "minutes": min,
                     "steam_appid": apps.get(id), "icon_path": crate::icons::icon_path(id, 64) });
-            if let Some((genres, developer, release_date)) = meta.get(id) {
+            if let Some(resolved) = meta.get(id) {
                 let obj = row.as_object_mut().unwrap();
-                if let Some(g) = genres.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                if let Some(g) = resolved.genre_label() {
                     obj.insert("genre".into(), json!(g));
                     obj.insert("genres".into(), json!(g));
                 }
-                if let Some(d) = developer
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
+                if let Some(d) = resolved.developer.as_deref().map(str::trim).filter(|s| !s.is_empty())
                 {
                     obj.insert("developer".into(), json!(d));
                 }
-                if let Some(r) = release_date
+                if let Some(r) = resolved
+                    .release_date
                     .as_deref()
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
@@ -493,9 +536,11 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
             .values()
             .filter(|p| p.status != "offline" && p.game_id.is_some())
             .count();
+        let client = desktop_client_state(st, v).await?;
         mine = json!({ "minutes_7d": week_min, "tenths_7d": wk.tenths, "total_min": total,
             "top_game": top_name, "top_game_min": top.map(|t| t.1),
-            "friends_online": fonline, "friends_in_game": fgame, "friends": friend_ids.len() });
+            "friends_online": fonline, "friends_in_game": fgame, "friends": friend_ids.len(),
+            "client": client });
     }
 
     // ---- bottom stats strip: all-time hours (no test accounts)

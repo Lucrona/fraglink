@@ -98,7 +98,7 @@ test('game page shows a description, tidy empty fallbacks, and never hides the l
   assert.match(body, /We don't have store or catalogue info/);
   assert.match(body, /Hours and player counts show up once someone plays this/);
   assert.match(body, /d\.min_players/);
-  assert.match(body, /No public players this week yet/);
+  assert.doesNotMatch(body, /No public players this week yet/);
   assert.match(body, /data-gp-tries/);
   assert.match(css, /\.gp-about/);
 });

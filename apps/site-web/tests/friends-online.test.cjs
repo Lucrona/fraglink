@@ -55,7 +55,7 @@ test('the /friends page renderer shows Spotify listening instead of plain online
   assert.match(block, /class="fr" data-h="/);
   assert.match(block, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
   assert.match(block, /listenText\(p\)/);
-  assert.match(block, /class="listen-st"/);
+  assert.match(block, /listenStatusHtml\(listen\)/);
   assert.match(css, /\.listen-st/);
 });
 

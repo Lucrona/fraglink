@@ -260,9 +260,32 @@ fn character_head(base: &str, handle: &str, c: &Value) -> String {
     format!("<title>{t}</title><meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"{d}\">\n<link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"profile\"><meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\"><meta property=\"og:image\" content=\"{i}\"><meta name=\"twitter:card\" content=\"summary_large_image\">",t=esc(&title),d=esc(&desc),u=esc(&url),i=esc(&image))
 }
 
+fn profile_subpath_ok(rest: &str) -> bool {
+    let bits: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    match bits.as_slice() {
+        [_] => true,
+        [_, "games" | "activity" | "friends" | "media" | "milestones" | "wow"] => true,
+        [_, "wow", "retail" | "forever", id] if !id.is_empty() => true,
+        _ => false,
+    }
+}
+
 /// `GET /u/<name>`: the website's profile page (`u.html` from the site files) with the right
 /// robots header and head tags. The page itself is still drawn by the site's script.
 async fn profile_page(State(st): State<AppState>, Path(rest): Path<String>) -> Response {
+    if !profile_subpath_ok(&rest) {
+        let page = std::fs::read_to_string(st.cfg.site_dir.join("404.html"))
+            .unwrap_or_else(|_| "Not found".into());
+        let mut r = (
+            StatusCode::NOT_FOUND,
+            [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+            page,
+        )
+            .into_response();
+        r.headers_mut()
+            .insert("x-robots-tag", HeaderValue::from_static("noindex"));
+        return r;
+    }
     let name = rest.split('/').next().unwrap_or("");
     let mut seo = match profile_seo(&st, name).await {
         Ok(s) => s,
