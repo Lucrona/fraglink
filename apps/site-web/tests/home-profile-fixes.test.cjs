@@ -52,7 +52,8 @@ test('profile hero keeps friend actions, share, and privacy-aware hours', () => 
 
 test('profile recent activity is capped at 12 with See more, and milestones link out', () => {
   assert.match(app, /const ACT_CAP = 12/);
-  assert.match(app, /data-actmore>See more »/);
+  assert.match(app, /data-actmore>See more →/);
+  assert.doesNotMatch(app, /See more »/);
   assert.match(app, /Show less/);
   assert.match(app, /geoEmblem/);
   assert.match(app, /LOCKED · NEXT UP/);

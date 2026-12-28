@@ -1338,7 +1338,7 @@ pages.home = async () => {
 
   const onboard = (!hideOb && newUser) ? `<section class="onboard card">
     <div class="ob-h"><div><h1>Get started with Fraglink</h1><p>Install Fraglink and start playing. We'll take care of tracking your hours.</p></div>
-      <span class="ob-prog">${deviceOn ? "1" : "0"} of 3 done</span></div>
+      <div class="ob-meta"><span class="ob-prog">${deviceOn ? "1" : "0"} of 3 done</span><button type="button" class="ob-dismiss" data-ob-hide>Dismiss</button></div></div>
     <ol class="steps">
       <li><span class="n">1</span><div><b>Download the Windows tray app</b><p>Install Fraglink and sign in as ${esc(u.display_name || u.handle)}. It sits in the tray and tracks in the background.</p><a class="btn pri sm" data-dl href="/download">Download for Windows</a></div></li>
       <li><span class="n">2</span><div><b>Play any PC game or import WoW /played</b><p>Fraglink spots the game you're playing. Already have WoW hours? Import them with the /played addon.</p><a class="lnk" href="/connect/wow">How to import /played →</a></div></li>
@@ -1381,7 +1381,7 @@ pages.home = async () => {
       </section>
       <section class="card"><div class="ch"><h2>Your recent games</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}">All my games →</a></div>
         ${recentGames.length ? `<table class="ct"><thead><tr><th>Game</th><th class="n">Last played</th><th class="n">Past 7 days</th><th class="n">Total</th></tr></thead><tbody>
-          ${recentGames.map(g => `<tr><td class="g"><div class="gname">${icon(g.game_id, g.name)}<div>${gameLink(g.game_id, g.name)}<span class="sub">${g.last_played_at ? "Last played " + dayLabel(g.last_played_at) : ""}</span></div></div></td><td class="n">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</td><td class="n">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td></tr>`).join("")}
+          ${recentGames.map(g => `<tr><td class="g"><div class="gname">${icon(g.game_id, g.name)}<div>${gameLink(g.game_id, g.name)}</div></div></td><td class="n">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</td><td class="n">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td></tr>`).join("")}
         </tbody></table>` : `<div class="gempty"><p>No games tracked yet.</p><span>Play a PC game with the app running, or import your WoW /played hours.</span></div>`}
       </section>
       <section class="card"><div class="ch"><h2>Most played · past 7 days</h2><span class="sub2">All Fraglink members</span><a class="more" href="/games">All games →</a></div>
@@ -2180,7 +2180,7 @@ pages.profile = async () => {
   const gpref = gpItems.length
     ? `<div class="gpref"><h3>Gaming preferences</h3><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`
     : self ? `<div class="gpref"><h3>Gaming preferences</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
-  const details = sec("About " + nick, `${p.about ? `<p class="bio">${esc(p.about)}</p><div class="about"><h3>About me</h3><p>${esc(p.about)}</p></div>` : ""}<dl class="kv">
+  const details = sec("About " + nick, `${p.about ? `<p class="bio">${esc(p.about)}</p>` : ""}<dl class="kv">
       ${p.age != null ? `<div><dt>Age</dt><dd>${esc(String(p.age))}</dd></div>` : ""}
       ${p.gaming_style ? `<div><dt>Style</dt><dd>${esc(p.gaming_style)}</dd></div>` : ""}
       ${main ? `<div><dt>Main game</dt><dd>${gameLink(main.game_id, main.name)}</dd></div>` : ""}
@@ -2218,7 +2218,7 @@ pages.profile = async () => {
   const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
   const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt">
       <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
-      <tbody>${topGames.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i style="width:${Math.max(3, Math.round((g.total_min || 0) / topMax * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("")}</tbody>
+      <tbody>${topGames.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round((g.total_min || 0) / topMax * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("")}</tbody>
       <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${nf.format(Math.round((p.overall && p.overall.total_min || 0) / 60))} h</td><td></td></tr></tfoot>
     </table>`, `<div class="seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="#" data-ptab="games">All ${nf.format(p.games_total || topGames.length)} games →</a>`);
 
@@ -2270,8 +2270,7 @@ pages.profile = async () => {
     lastDay = lbl;
     shown++;
   });
-  const moreAct = extraAct ? `<div class="seemore"><a href="#" data-actmore>See more »</a></div>` : "";
-  const mini = sec("Recent activity", `<div class="act mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`, `<a href="#" data-actmore>See more →</a>`);
+  const mini = sec("Recent activity", `<div class="act mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}</div>`, extraAct ? `<a href="#" data-actmore>See more →</a>` : "");
 
   const friendStatus = f => {
     if (f.game_name) {
@@ -2322,20 +2321,20 @@ pages.profile = async () => {
     const mx = Math.max(1, ...rows.map(g => week ? (g.tenths_7d || 0) : (g.total_min || 0)));
     const tb = root.querySelector("[data-pane=overview] table.gt tbody");
     if (!tb) return;
-    tb.innerHTML = rows.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("");
+    tb.innerHTML = rows.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("");
   }));
   WOWAV.fill(root, p.handle);
   if (wowc) pullFreshWowCards();
   $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
-  const actMore = $("[data-actmore]", root);
-  if (actMore) actMore.addEventListener("click", e => {
+  $$("[data-actmore]", root).forEach(actMore => actMore.addEventListener("click", e => {
     e.preventDefault();
-    const box = actMore.closest(".mact"); if (!box) return;
+    const card = actMore.closest(".card");
+    const box = card && $(".mact", card); if (!box) return;
     const open = actMore.dataset.open === "1";
     $$("[data-extra]", box).forEach(el => { el.hidden = open; });
     actMore.dataset.open = open ? "0" : "1";
-    actMore.textContent = open ? "See more »" : "Show less";
-  });
+    actMore.textContent = open ? "See more →" : "Show less";
+  }));
   const rp = $("[data-report-profile]", root);
   if (rp) rp.addEventListener("click", async e => {
     e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;

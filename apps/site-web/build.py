@@ -7,7 +7,7 @@ DIST = os.path.join(HERE, "dist")
 shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(os.path.join(HERE, "static"), DIST)
 h = hashlib.sha256()
-for f in ("site.css", "app.js", "admin.js"):
+for f in ("site.css", "app.js", "admin.js", "hero.js"):
     h.update(open(os.path.join(HERE, "static", "assets", f), "rb").read())
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
@@ -40,7 +40,7 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     assert '"' not in title + desc and "<" not in title + desc, name
     out = (layout.replace("{{seo}}", seo_tags(meta.get("page", ""), title, desc)).replace("{{desc}}", desc)
                  .replace("{{title}}", title).replace("{{page}}", meta.get("page", ""))
-                 .replace("{{v}}", v).replace("{{body}}", body.strip())).replace("__SITEKEY__", SITEKEY)
+                 .replace("{{body}}", body.strip()).replace("{{v}}", v)).replace("__SITEKEY__", SITEKEY)
     if meta.get("page") in ("privacy", "terms"):  # published legal pages: no "Private preview" strip, even on beta
         out = re.sub(r'<div class="preview-flag">.*?</div></div>\n?', "", out)
     assert "xfire" not in out.lower(), name

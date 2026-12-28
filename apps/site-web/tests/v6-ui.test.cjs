@@ -80,11 +80,13 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)", "South Asia \(GMT\+5:30\)", "SEA \(GMT\+8\)"/);
   assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
   assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
-  assert.match(app, /<h3>About me<\/h3>/);
+  assert.match(app, /p\.about \? `<p class="bio">\$\{esc\(p\.about\)\}<\/p>`/);
+  assert.doesNotMatch(app, /<h3>About me<\/h3>/);
   assert.match(app, /Media &amp; signatures »/);
   assert.match(app, /cleanSummary/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.match(app, /data-actmore>See more »/);
+  assert.match(app, /data-actmore>See more →/);
+  assert.doesNotMatch(app, /See more »/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);
   assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);
