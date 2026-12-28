@@ -43,8 +43,8 @@ test('crests are accessible self-hosted artwork; unknown factions render nothing
 });
 test('gallery omits realm on cards; profile retains it; upload follows active tab', () => {
   assert.ok(source.includes('g.rows.map(c => wowCard(c, false))'));
-  assert.ok(source.includes('const wowCard = (c, showRealm = true)'));
-  assert.ok(source.includes('const realm = showRealm && wowRealm(c)'));
+  assert.ok(source.includes('const wowCard = (c, showRealm = true, compact = false)'));
+  assert.ok(source.includes('const realm = showRealm && realmName'));
   assert.ok(source.includes('up.textContent = "Upload " + (st.game === "wow_forever" ? "Forever" : "Retail") + " /played"'));
   assert.ok(source.includes('up.href = "/connect/wow?version=" + (st.game === "wow_forever" ? "forever" : "retail")'));
 });

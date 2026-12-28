@@ -29,6 +29,7 @@ pub mod features;
 pub mod friends;
 pub mod game_feed_defaults;
 pub mod game_history;
+pub mod game_meta;
 pub mod game_overrides;
 pub mod game_pages;
 pub mod game_requests;

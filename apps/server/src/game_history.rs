@@ -702,18 +702,21 @@ async fn catalogue(
         });
     }
     let total = games.len() as i64;
-    let meta: Vec<(String, Option<String>, Option<String>)> =
-        sqlx::query_as("SELECT game_id, genres, platforms FROM game_page_meta")
-            .fetch_all(&st.db)
-            .await
-            .unwrap_or_default();
+    let ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
+    let resolved = match crate::game_meta::resolve_many(&st.db, &ids).await {
+        Ok(m) => m,
+        Err(e) => {
+            tracing::error!(error = ?e, "catalogue game metadata lookup failed");
+            std::collections::HashMap::new()
+        }
+    };
     let mut genres = std::collections::HashMap::new();
     let mut plats = std::collections::HashMap::new();
-    for (id, g, p) in meta {
-        if let Some(v) = g.filter(|s| !s.trim().is_empty()) {
+    for (id, meta) in resolved {
+        if let Some(v) = meta.genres.filter(|s| !s.trim().is_empty()) {
             genres.insert(id.clone(), v);
         }
-        if let Some(v) = p.filter(|s| !s.trim().is_empty()) {
+        if let Some(v) = meta.platforms.filter(|s| !s.trim().is_empty()) {
             plats.insert(id, v);
         }
     }

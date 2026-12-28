@@ -11,18 +11,21 @@
     { id: "shooter", w: 14 },
     { id: "building-sim", w: 14 }
   ];
-  var VISITED = "fraglink_hero_visited", LAST = "fraglink_hero_last";
+  var VISITED = "fraglink_hero_visited", LAST = "fraglink_hero_last", SESSION = "fraglink_hero_session";
   function apply(id) {
     img.src = "/assets/hero-" + id + ".webp";
     img.setAttribute("data-hero", id);
   }
-  var visited = null, last = null;
+  var visited = null, last = null, sessionId = null;
   try {
     visited = localStorage.getItem(VISITED);
     last = localStorage.getItem(LAST);
+    sessionId = sessionStorage.getItem(SESSION);
   } catch (e) {}
   var id = "fraglink";
-  if (visited) {
+  if (sessionId) {
+    id = sessionId;
+  } else if (visited) {
     var pool = HEROES.filter(function (h) { return h.id !== last; });
     if (!pool.length) pool = HEROES.slice();
     var total = pool.reduce(function (s, h) { return s + h.w; }, 0);
@@ -36,5 +39,6 @@
   try {
     localStorage.setItem(VISITED, "1");
     localStorage.setItem(LAST, id);
+    sessionStorage.setItem(SESSION, id);
   } catch (e) {}
 })();

@@ -893,53 +893,23 @@ async fn game_info(
     game_id: &str,
     appid: Option<u32>,
 ) -> ApiResult<(Value, Option<String>)> {
+    let resolved = crate::game_meta::resolve_one(st, game_id).await?;
     let meta = load_meta(&st.db, game_id).await?;
     let cached: Option<(Option<Value>, Option<bool>)> =
         sqlx::query_as("SELECT details_json, details_ok FROM game_feed_cache WHERE game_id = $1")
             .bind(game_id)
             .fetch_optional(&st.db)
-            .await?;
+            .await
+            .map_err(|e| {
+                tracing::error!(error = ?e, game_id, "game info cache lookup failed");
+                e
+            })?;
     let details = cached
         .as_ref()
         .and_then(|(j, ok)| if *ok == Some(true) { j.clone() } else { None });
-    let parsed = details
-        .as_ref()
-        .map(|v| {
-            let info = info_from_details(v);
-            if v.get("kind").and_then(|k| k.as_str()) == Some("wiki") {
-                crate::game_wiki::tidy_info(info)
-            } else {
-                info
-            }
-        })
-        .unwrap_or_default();
     let wiki = details
         .as_ref()
         .and_then(crate::game_wiki::bits_from_cached);
-    let over = |field: Option<&String>, fallback: Option<String>| {
-        field
-            .map(|s| s.trim())
-            .filter(|s| !s.is_empty())
-            .map(|s| s.to_string())
-            .or(fallback)
-    };
-    let dev = over(
-        meta.as_ref().and_then(|m| m.developer.as_ref()),
-        parsed.developer,
-    );
-    let pub_ = over(
-        meta.as_ref().and_then(|m| m.publisher.as_ref()),
-        parsed.publisher,
-    );
-    let rel = over(
-        meta.as_ref().and_then(|m| m.release_date.as_ref()),
-        parsed.release_date,
-    );
-    let genres = over(meta.as_ref().and_then(|m| m.genres.as_ref()), parsed.genres);
-    let platforms = over(
-        meta.as_ref().and_then(|m| m.platforms.as_ref()),
-        parsed.platforms,
-    );
     let has_over = meta.as_ref().is_some_and(|m| {
         m.developer.as_ref().is_some_and(|s| !s.trim().is_empty())
             || m.publisher.as_ref().is_some_and(|s| !s.trim().is_empty())
@@ -950,15 +920,17 @@ async fn game_info(
             || m.platforms.as_ref().is_some_and(|s| !s.trim().is_empty())
     });
     let info = json!({
-        "developer": dev,
-        "publisher": pub_,
-        "release_date": rel,
-        "genres": genres,
-        "platforms": platforms,
+        "developer": resolved.developer,
+        "publisher": resolved.publisher,
+        "release_date": resolved.release_date,
+        "genres": resolved.genres,
+        "platforms": resolved.platforms,
     });
-    let empty = [&dev, &pub_, &rel, &genres, &platforms]
-        .iter()
-        .all(|v| v.is_none());
+    let empty = resolved.developer.is_none()
+        && resolved.publisher.is_none()
+        && resolved.release_date.is_none()
+        && resolved.genres.is_none()
+        && resolved.platforms.is_none();
     let source = if empty {
         None
     } else if has_over {
@@ -969,6 +941,8 @@ async fn game_info(
         Some("Wikipedia".to_string())
     } else if details.is_some() {
         Some("Store listing".to_string())
+    } else if resolved.genres.is_some() {
+        Some("Catalogue".to_string())
     } else {
         None
     };
@@ -1072,7 +1046,7 @@ pub struct InfoBits {
     pub platforms: Option<String>,
 }
 
-fn info_from_details(v: &Value) -> InfoBits {
+pub(crate) fn info_from_details(v: &Value) -> InfoBits {
     let data = if v.get("developers").is_some() || v.get("genres").is_some() {
         v
     } else {
@@ -1621,7 +1595,7 @@ pub fn parse_steam_news(text: &str, appid: u32) -> anyhow::Result<Vec<Value>> {
             .and_then(|d| d.as_i64())
             .and_then(|s| DateTime::from_timestamp(s, 0).map(|t| t.to_rfc3339()));
         out.push(json!({
-            "title": title.chars().take(200).collect::<String>(),
+            "title": clean_news_title(title).chars().take(200).collect::<String>(),
             "url": url,
             "at": date,
         }));
@@ -2107,7 +2081,7 @@ pub fn parse_feed(xml: &str) -> Result<Vec<Value>, &'static str> {
 }
 
 fn feed_item(inner: &str, atom: bool) -> Option<Value> {
-    let title = text_tag(inner, "title")?
+    let title = clean_news_title(&text_tag(inner, "title")?)
         .chars()
         .take(200)
         .collect::<String>();
@@ -2202,6 +2176,16 @@ fn unescape(s: &str) -> String {
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
         .replace("&apos;", "'")
+        .replace("&times;", "×")
+        .replace("&#215;", "×")
+}
+
+fn clean_news_title(s: &str) -> String {
+    unescape(s)
+        .replace('×', " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn parse_feed_date(s: &str) -> Option<String> {

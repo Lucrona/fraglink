@@ -9,6 +9,7 @@ fn app_with_site(pool: PgPool, tag: &str) -> axum::Router {
     let dir = std::env::temp_dir().join(format!("fraglink-seo-{tag}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("u.html"), PAGE).unwrap();
+    std::fs::write(dir.join("404.html"), "Not found").unwrap();
     fraglink_server::router(state_with(pool, |c| c.site_dir = dir))
 }
 
@@ -125,6 +126,30 @@ async fn only_public_adult_or_opted_in_profiles_are_indexed(pool: PgPool) {
         page(&app, "/sitemaps/profiles-0.xml", None).await.status,
         StatusCode::NOT_FOUND
     );
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn profile_subpages_are_allowlisted(pool: PgPool) {
+    let app = app_with_site(pool.clone(), "sub");
+    signup(&app, "sub@example.com", "subuser").await;
+    set(
+        &pool,
+        "UPDATE users SET public_profile = true WHERE handle = 'subuser'",
+    )
+    .await;
+    for path in [
+        "/u/subuser/games",
+        "/u/subuser/activity",
+        "/u/subuser/friends",
+        "/u/subuser/media",
+        "/u/subuser/milestones",
+        "/u/subuser/wow",
+    ] {
+        let r = page(&app, path, None).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+    }
+    let missing = page(&app, "/u/subuser/not-a-page", None).await;
+    assert_eq!(missing.status, StatusCode::NOT_FOUND);
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]

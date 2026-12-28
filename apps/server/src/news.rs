@@ -174,13 +174,29 @@ fn excerpt(body: &str, max: usize) -> String {
     format!("{}…", cut.trim_end_matches(|c: char| !c.is_alphanumeric()))
 }
 
+fn sanitize_news_title(title: &str) -> String {
+    title
+        .replace("&times;", "")
+        .replace("&#215;", "")
+        .replace('×', "")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn plain_excerpt(body: &str) -> String {
+    let plain = crate::content::plain_markdown(body);
+    let stripped = plain
+        .replace("![", " ")
+        .replace("](", " ")
+        .replace(['[', ']', '(', ')', '*', '`', '#'], " ");
+    excerpt(&stripped, 170)
+}
+
 fn to_json(r: Row, full: bool) -> Value {
     let (id, slug, title, body, link, pinned, at, upd, image, link_label, format) = r;
-    let summary = if format.as_deref() == Some("markdown") {
-        excerpt(&crate::content::plain_markdown(&body), 220)
-    } else {
-        excerpt(&body, 220)
-    };
+    let title = sanitize_news_title(&title);
+    let summary = plain_excerpt(&body);
     let mut v = json!({
         "id": id, "slug": slug, "title": title, "summary": summary,
         "link": link, "link_label": link_label, "image": image, "format": format, "pinned": pinned, "at": at, "updated_at": upd, "url": format!("/news/{slug}"),

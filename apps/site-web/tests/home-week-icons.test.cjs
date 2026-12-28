@@ -21,10 +21,10 @@ test('signed-in weekly dashboard reads days, total, range and delta from /home/w
 
 test('desktop app pill uses the device session and live presence, not lifetime hours', () => {
   assert.match(app, /const deviceOn = !!deviceSession/);
-  assert.match(app, /const tracking = deviceOn && \(clientLive \|\| !presNow\)/);
-  assert.match(app, /tracking \? "Tracking" : "Not connected"/);
+  assert.match(app, /const tracking = clientState === "tracking"/);
+  assert.match(app, /tracking \? "Tracking" : connected \? "Connected" : "Not connected"/);
   assert.doesNotMatch(app, /deviceOn \|\| tracking/);
-  assert.match(app, /const hideOb = played \|\| deviceOn \|\| localStorage\.getItem\("fl_ob_hide"\) === "1"/);
+  assert.match(app, /const hideOb = played \|\| deviceOn \|\| localStorage\.getItem\(obStore\) === "1"/);
 });
 
 test('home and profile preload icons for every displayed game list', () => {
