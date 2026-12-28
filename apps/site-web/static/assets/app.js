@@ -19,6 +19,15 @@ document.addEventListener("error", e => {
   const t = e.target;
   if (!t || t.tagName !== "IMG") return;
   if (t.hasAttribute("data-wow-fallback")) { const src = t.getAttribute("data-wow-fallback"); t.removeAttribute("data-wow-fallback"); t.src = src; return; }
+  if (t.hasAttribute("data-icon-fallback")) {
+    const s = document.createElement("span");
+    s.className = ("gi " + (t.className || "")).trim();
+    s.textContent = initial(t.getAttribute("data-icon-fallback") || "?");
+    t.replaceWith(s);
+    return;
+  }
+  if (t.hasAttribute("data-avatar-fallback")) { t.src = "/assets/mark.svg"; t.removeAttribute("data-avatar-fallback"); return; }
+  if (t.hasAttribute("data-news-fallback")) { t.remove(); return; }
   if (t.hasAttribute("data-hide-broken")) t.style.visibility = "hidden";
   else if (t.hasAttribute("data-broken-remove")) t.remove();
   else if (t.hasAttribute("data-broken-parent")) { if (t.parentNode) t.parentNode.classList.add("is-broken"); }
@@ -134,6 +143,12 @@ function dur(sec) {
   if (h >= 1) return h + (h === 1 ? " hour" : " hours") + (m > 0 ? " " + m + " min" : "");
   return Math.max(1, m) + " min";
 }
+function durShort(sec) {
+  sec = Math.max(0, Math.round(sec || 0));
+  const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+  if (h >= 1) return h + " h" + (m > 0 ? " " + m + " min" : "");
+  return Math.max(1, m) + " min";
+}
 function since(iso) { return dur((Date.now() - new Date(iso).getTime()) / 1000); }
 const dayFmt = new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: ZONE });
 const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: ZONE });
@@ -147,6 +162,13 @@ const dayNo = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC
 /* A plain day as a Date at noon UTC, formatted in UTC so it never shifts a day. */
 const utcDay = { w: new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: "UTC" }), d: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" }), f: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) };
 const fullDay = d => isDay(d) ? utcDay.f.format(new Date(d + "T12:00:00Z")) : fullDate.format(new Date(d));
+const shortDayFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const shortDay = d => {
+  try {
+    if (isDay(d)) return shortDayFmt.format(new Date(d + "T12:00:00Z")).replace(/ /g, " ");
+    return shortDayFmt.format(new Date(d));
+  } catch (e) { return fullDay(d); }
+};
 /* Friends' activity rows from the server: "playing" first, then one per friend/game/day. */
 function actDay(i) { return i.kind === "playing" ? "Now" : dayLabel(i.day || i.at); }
 function actText(i) {
@@ -231,7 +253,7 @@ async function loadIcons(ids) {
 }
 function icon(id, name, cls) {
   const src = iconCache[id];
-  if (src) return `<img class="${cls || ""}" src="${esc(src)}" alt="" loading="lazy" width="20" height="20" data-hide-broken>`;
+  if (src) return `<img class="${cls || ""}" src="${esc(src)}" alt="" loading="eager" width="20" height="20" data-icon-fallback="${esc(name || "?")}">`;
   return `<span class="gi ${cls || ""}">${isUnlisted(id) ? "?" : initial(name)}</span>`;
 }
 function slugifyGame(s) {
@@ -252,6 +274,10 @@ function gameLink(id, name, slug, inner) {
   const body = inner != null ? inner : esc(name || "");
   const tip = name ? ` title="${esc(name)}"` : "";
   return href ? `<a class="glink" href="${href}"${tip}>${body}</a>` : body;
+}
+function gameMetaHtml(g) {
+  const rows = [["Genre", g && (g.genre || g.genres)], ["Developer", g && g.developer], ["Released", g && g.release_date]].filter(([, v]) => v && String(v).trim());
+  return `<dl class="gmeta" id="ap-meta"${rows.length ? "" : " hidden"}>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(String(v).trim())}</dd></div>`).join("")}</dl>`;
 }
 function iconLink(id, name, cls, slug) {
   const inner = icon(id, name, cls);
@@ -291,7 +317,7 @@ function cropEditor(file, onSave) {
       };
       const paint = (c, n) => {
         const g = c.getContext("2d"); g.imageSmoothingQuality = "high";
-        g.fillStyle = "#1b1f26"; g.fillRect(0, 0, n, n);
+        g.fillStyle = "#1b1d22"; g.fillRect(0, 0, n, n);
         g.drawImage(img, cx - side / 2, cy - side / 2, side, side, 0, 0, n, n);
       };
       const draw = () => {
@@ -335,9 +361,9 @@ const sigBust = () => "?t=" + Math.floor(Date.now() / 30000);
 function avatar(a, size, extra) {
   a = a || { kind: "default", color: 0 };
   const st = `width:${size}px;height:${size}px`, x = extra || "";
-  if (a.kind === "upload" && a.url_184) {
-    const src = size > 64 ? a.url_184 : size > 32 ? a.url_64 : a.url_32;
-    return `<span class="av up ${x}" style="${st}"><img src="${esc(src)}" alt="" loading="lazy"></span>`;
+  if (a.kind === "upload" && (a.url_184 || a.url_64 || a.url_32 || a.url)) {
+    const src = size > 64 ? (a.url_184 || a.url_64 || a.url) : size > 32 ? (a.url_64 || a.url_184 || a.url) : (a.url_32 || a.url_64 || a.url);
+    return `<span class="av up ${x}" style="${st}"><img src="${esc(src)}" alt="" loading="lazy" data-avatar-fallback></span>`;
   }
   if (a.kind === "preset") return `<span class="av p c${a.preset % 6} ${x}" style="${st};font-size:${Math.round(size * 0.46)}px" aria-hidden="true">${PRESET_GLYPHS[a.preset % 12]}</span>`;
   return `<span class="av c${(a.color || 0) % 6} ${x}" style="${st}"><img class="mk" src="/assets/mark.svg" alt=""></span>`;
@@ -358,7 +384,7 @@ const artUrl = appid => appid ? `/api/v1/art/${encodeURIComponent(appid)}.jpg` :
 /* Banner art by game id (server picks Steam / Discord directory / admin upload). */
 const gartUrl = id => id && !isUnlisted(id) ? `/api/v1/game-art/${encodeURIComponent(id)}.jpg` : null;
 function artHue(s) { let h = 0; for (const c of String(s || "")) h = (h * 31 + c.charCodeAt(0)) >>> 0; return h % 6; }
-const ART_GRAD = ["#1d3a5f,#0c1522", "#3d2357,#120c1c", "#1f4a3c,#0b1813", "#5a3216,#1a0f07", "#4a1c26,#170a0d", "#26405a,#101820"];
+const ART_GRAD = ["#2a2d33,#15171b", "#3a342c,#181614", "#2c3330,#141816", "#3a2e24,#181410", "#3a2a2c,#181416", "#2e3034,#15171b"];
 const artGrad = name => { const [a, b] = ART_GRAD[artHue(name)].split(","); return `linear-gradient(135deg,${a},${b})`; };
 /* Art with a tasteful fallback: gradient + the game's icon, covered by the picture when it loads. */
 function gameArt(id, name, cls) {
@@ -386,28 +412,31 @@ function renderHeader() {
   const u = me(), page = document.body.dataset.page;
   const nav = $(".nav");
   if (nav) {
-    const items = [["home", "/", "Home"]];
-    if (u) {
-      items.push(["profile", "/u/" + encodeURIComponent(u.handle), "Profile"], ["friends", "/friends", "Friends"], ["games", "/games", "Games"]);
-      items.push(["download", "/download", "Download"], ["faq", "/faq", "FAQ"]);
-    } else {
-      items.push(["download", "/download", "Download"], ["faq", "/faq", "FAQ"], ["games", "/games", "Games"]);
-    }
+    const items = u
+      ? [["home", "/", "Home"], ["profile", "/u/" + encodeURIComponent(u.handle), "Profile"], ["games", "/games", "Games"], ["download", "/download", "Download"]]
+      : [["home", "/", "Home"], ["games", "/games", "Games"], ["download", "/download", "Download"], ["faq", "/faq", "FAQ"]];
     const mine = page === "profile" && u && location.pathname.toLowerCase() === "/u/" + u.handle.toLowerCase();
     nav.innerHTML = items.map(([k, href, label]) => {
-      const on = ((k === page || (k === "games" && page === "game")) && (k !== "profile" || mine)) ? "on" : "";
-      const badge = (k === "friends" && LIVE_FRIENDS.incoming > 0)
-        ? `<span class="nav-badge" title="${LIVE_FRIENDS.incoming} friend request${LIVE_FRIENDS.incoming === 1 ? "" : "s"}">${LIVE_FRIENDS.incoming > 99 ? "99+" : LIVE_FRIENDS.incoming}</span>`
-        : "";
-      return `<a href="${href}" class="${on}">${label}${badge}</a>`;
+      const on = ((k === page || (k === "games" && page === "game") || (k === "profile" && page === "profile" && mine) || (k === "faq" && page === "faq")) && (k !== "profile" || mine || page === "profile")) ? "on" : "";
+      const active = k === "home" ? page === "home"
+        : k === "profile" ? page === "profile"
+        : k === "games" ? (page === "games" || page === "game")
+        : k === "download" ? page === "download"
+        : k === "faq" ? page === "faq" : false;
+      return `<a href="${href}" class="${active ? "on" : ""}">${active ? "<i></i>" : ""}${label}</a>`;
     }).join("");
+  }
+  const tog = $(".nav-toggle");
+  if (tog && nav && !tog._wired) {
+    tog._wired = 1;
+    tog.addEventListener("click", () => { const open = nav.classList.toggle("open"); tog.setAttribute("aria-expanded", open ? "true" : "false"); });
   }
   const right = $(".top .right");
   if (!right) return;
   if (u) {
     right.innerHTML = `<form class="find" role="search"><input class="search" type="search" name="q" placeholder="Find a player" aria-label="Find a player" autocomplete="off"></form>
-      <div class="who-menu"><button type="button" aria-haspopup="true">${avatar(u.avatar, 20, "mini-av")}<span title="@${esc(u.handle)}">${esc(u.display_name || u.handle)}</span> ▾</button>
-      <div class="menu" role="menu"><a href="/u/${encodeURIComponent(u.handle)}">My profile</a><a href="/friends">Friends</a><a href="/settings">Account settings</a>${u.staff_role ? '<a href="/admin">Admin</a>' : ""}<hr><button type="button" data-logout>Sign out</button></div></div>`;
+      <div class="who-menu umenu"><button type="button" class="userpill" aria-haspopup="true">${u.avatar && u.avatar.kind && u.avatar.kind !== "default" ? avatar(u.avatar, 28, "mini-av") : `<span class="pav">${esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase())}</span>`}<span title="@${esc(u.handle)}">${esc(u.display_name || u.handle)}</span><span class="caret">▾</span></button>
+      <div class="menu" role="menu"><a href="/u/${encodeURIComponent(u.handle)}">Profile</a><a href="/friends">Friends</a><a href="/settings">Settings</a><a href="/faq">FAQ</a>${u.staff_role ? '<a href="/admin">Admin</a>' : ""}<hr><button type="button" data-logout>Log out</button></div></div>`;
     const wm = $(".who-menu", right);
     $("button", wm).addEventListener("click", e => { e.stopPropagation(); wm.classList.toggle("open"); });
     document.addEventListener("click", () => wm.classList.remove("open"));
@@ -417,7 +446,7 @@ function renderHeader() {
       if (q) location.href = "/u/" + encodeURIComponent(q);
     });
   } else {
-    right.innerHTML = `<a class="btn" href="/login${page === "login" ? "" : "?next=" + encodeURIComponent(location.pathname)}">Sign in</a><a class="btn dl" href="/download">Get Fraglink</a>`;
+    right.innerHTML = `<a class="btn" href="/login${page === "login" ? "" : "?next=" + encodeURIComponent(location.pathname)}">Sign in</a><a class="btn pri" href="/download">Get Fraglink</a>`;
   }
 }
 async function logout() {
@@ -443,6 +472,15 @@ async function latest() {
 /* Short, stable name for the website Download button. The updater still
    uses the versioned URL in /updates/latest.json, so signatures stay as they are. */
 const STABLE_DOWNLOAD = "/download/fraglink-setup.exe";
+async function installerSize() {
+  try {
+    const r = await fetch(STABLE_DOWNLOAD, { method: "HEAD", cache: "no-store" });
+    const n = Number(r.headers.get("content-length") || 0);
+    if (n > 0) return (n / (1024 * 1024)).toFixed(1) + " MB";
+  } catch (e) {}
+  return "";
+}
+function fmtBytesMb(n) { return n > 0 ? (n / (1024 * 1024)).toFixed(1) + " MB" : ""; }
 async function fillDownload() {
   const btns = $$("[data-dl]"), vers = $$("[data-ver]");
   /* staff can point the links somewhere else in Admin > Site settings (empty = built in) */
@@ -455,9 +493,26 @@ async function fillDownload() {
   }
   try {
     const l = await latest();
-    vers.forEach(v => { v.textContent = "Version " + l.version + (l.date ? " · " + fullDay(l.date) : "") + " · Windows 10/11, 64-bit"; });
+    let dateSrc = l.date || "";
+    try {
+      const cr = await fetch(API + "/changelog");
+      const cd = cr.ok ? await cr.json() : { entries: [] };
+      const hit = (cd.entries || []).find(e => e.area === "App" && (e.version === l.version || e.version === l.raw));
+      if (hit && hit.date) dateSrc = hit.date;
+    } catch (e) {}
+    const date = dateSrc ? shortDay(dateSrc) : "";
+    vers.forEach(v => { v.textContent = "Version " + l.version + (date ? " · " + date : "") + " · Windows 10/11, 64-bit"; });
+    $$("[data-rel-ver],[data-dl-ver]").forEach(el => { el.textContent = "v" + l.version; });
+    $$("[data-rel-date]").forEach(el => { el.textContent = date || "—"; });
+    $$("[data-dl-date]").forEach(el => { el.textContent = date ? "Released " + date : ""; });
+    const size = await installerSize();
+    const file = "fraglink-setup.exe" + (size ? " · " + size : "");
+    $$("[data-dl-file]").forEach(el => { el.textContent = file; });
+    $$("[data-rel-full]").forEach(el => { el.textContent = l.version + (date ? " · Released " + date : ""); });
+    $$("[data-dl]").forEach(b => { if (b.classList.contains("lg") || /Download/.test(b.textContent)) { /* keep label */ } });
   } catch (e) {
     vers.forEach(v => { v.textContent = "Download's not available right now. Try again in a few minutes."; });
+    $$("[data-rel-full],[data-dl-date]").forEach(el => { el.textContent = "Release details are unavailable right now."; });
   }
 }
 
@@ -798,7 +853,7 @@ const WOW = (() => {
   return {
     url, specs: c => S[key(c)] || [],
     cls: c => NAMES[key(c)] || (c ? key(c).charAt(0) + key(c).slice(1).toLowerCase() : ""),
-    color: c => ({ MAGE: "#69ccf0", HUNTER: "#abd473", WARRIOR: "#c79c6e", ROGUE: "#fff569", PRIEST: "#ffffff", PALADIN: "#f58cba", DRUID: "#ff7d0a", WARLOCK: "#9482c9", SHAMAN: "#0070de", MONK: "#00ff96", DEATHKNIGHT: "#c41f3b", DEMONHUNTER: "#a330c9", EVOKER: "#33937f" }[key(c)] || "#8a939e"),
+    color: c => ({ MAGE: "#69ccf0", HUNTER: "#abd473", WARRIOR: "#c79c6e", ROGUE: "#fff569", PRIEST: "#ffffff", PALADIN: "#f58cba", DRUID: "#ff7d0a", WARLOCK: "#9482c9", SHAMAN: "#0070de", MONK: "#00ff96", DEATHKNIGHT: "#c41f3b", DEMONHUNTER: "#a330c9", EVOKER: "#33937f" }[key(c)] || "#9A9CA0"),
     clsIcon: c => key(c) ? url("classicon_" + key(c).toLowerCase()) : "",
     specIcon: (c, s) => { const x = (S[key(c)] || []).find(p => p[0] === s); return x ? url(x[1]) : ""; },
     raceIcon: (race, gender, c) => {
@@ -1102,711 +1157,434 @@ pages.bnetverify = async () => {
   act.innerHTML = `<a class="btn" href="/connect/battlenet">Done</a>`;
 };
 
-/* ---------- Home V4.2 (signed out: hero + carousel; signed in: your week + friends) ----------
-   Your hours, the daily bars, the per-game rows and the friends leaderboard all come from one
-   server call (/home/week), so they always use the same 7 days and time zone and add up. */
+/* ---------- Home (Option D) ----------
+   Past 7 days = the rolling 7 local days from /home and /home/week. Labels use that
+   window and its date range everywhere the same figures appear. */
 const tFmt = new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: ZONE });
 const h1 = t => (Math.max(0, t || 0) / 10).toFixed(1) + " h";
 const hm = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h${m ? " " + String(m).padStart(2, "0") + "m" : ""}` : `${Math.max(1, m)}m`; };
-const ago42 = iso => { const d = dayLabel(iso); return `${d === "Today" || d === "Yesterday" ? d.toLowerCase() : d}, ${tFmt.format(new Date(iso))}`; };
-/* Bar tooltip: pinned to the bar (not the mouse), kept inside the chart box so it never covers the
-   panel heading or spills out of the chart; hover, keyboard focus and tap all show it. */
-function wkTips(wk) {
-  const place = d => { const t = d.querySelector(".tip"), b = d.querySelector("i"); if (!t || !b) return;
-    const W = wk.clientWidth, tw = t.offsetWidth, th = t.offsetHeight, x = d.offsetLeft + d.offsetWidth / 2 - tw / 2;
-    t.style.left = Math.round(Math.max(0, Math.min(W - tw, x))) + "px";
-    t.style.top = Math.round(Math.max(0, b.offsetTop - th - 4)) + "px"; };
-  $$(".d", wk).forEach(d => { d.addEventListener("mouseenter", () => place(d)); d.addEventListener("focus", () => place(d));
-    d.addEventListener("click", () => { const on = !d.classList.contains("tipon"); $$(".d.tipon", wk).forEach(x => x.classList.remove("tipon")); if (on) { place(d); d.classList.add("tipon"); } }); });
-  document.addEventListener("click", e => { if (!wk.contains(e.target)) $$(".d.tipon", wk).forEach(x => x.classList.remove("tipon")); });
+const tenthsH = t => (Math.max(0, t || 0) / 10).toFixed(1);
+const DOW = ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"];
+function barsHtml(days, maxH) {
+  const mx = Math.max(0.1, ...(days || []).map(d => (d.tenths || 0) / 10));
+  return (days || []).map(d => {
+    const v = (d.tenths || 0) / 10;
+    const h = Math.max(2, Math.round(v / mx * (maxH || 70)));
+    return `<div class="d${v && v === mx ? " peak" : ""}${v ? "" : " zero"}"><span class="v">${v ? v.toFixed(1) : "0"}</span><i class="b" style="height:${h}px"></i></div>`;
+  }).join("");
 }
-async function loadPoll42() {
-  const box = document.getElementById("poll42"); if (!box) return;
-  let d; try { d = await api("/poll"); } catch (e) { d = null; }
-  const p = d && d.poll, sec = box.closest(".f2p");
-  if (!p) { sec.remove(); const two = $("#h42-two"); if (two && two.children.length === 1) two.classList.add("one"); return; }
-  const can = d.signed_in && !p.closed;
-  box.innerHTML = `<b class="q">${esc(p.question)}</b>${p.options.map(o => `<div class="opt"><label><input type="radio" name="fp" value="${o.id}" ${p.my_vote === o.id ? "checked" : ""} ${can ? "" : "disabled"}> ${esc(o.label)}</label><div class="bar"><i style="width:${o.pct}%"></i></div><span>${o.pct}%</span></div>`).join("")}
-    <div class="go">${can ? `<a href="#" id="fp-vote">${p.my_vote ? "Change vote" : "Vote"}</a>` : p.closed ? `<span class="dimt">Poll closed</span>` : `<a href="/login?next=/">Sign in to vote</a>`}</div>`;
-  const vb = document.getElementById("fp-vote");
-  if (vb) vb.onclick = async e => { e.preventDefault();
-    const c = box.querySelector("input[name=fp]:checked"); if (!c || vb.dataset.busy) return; vb.dataset.busy = 1;
-    try { await api("/poll/vote", { method: "POST", body: { option_id: Number(c.value) } }); loadPoll42(); } catch (x) { delete vb.dataset.busy; alert(x.message); } };
+function sessionAvatar(profile, user) {
+  if (profile && user && profile.handle && user.handle && profile.handle.toLowerCase() === user.handle.toLowerCase() && profile.avatar) return profile.avatar;
+  return (user && user.avatar) || { kind: "default", color: 0 };
 }
-/* Home: Friends' activity shows 5 rows; with two columns, up to 10, as many as end level with
-   the right column (Friends online + leaderboard). The panel itself stretches to the bottom. */
-function fitAct42() {
-  const p = document.querySelector("#h42-in .hub .o3"); if (!p) return;
-  const rows = $$(".feed > .act", p), days = $$(".feed .day", p), L = p.parentElement, R = L.nextElementSibling;
-  const hideKids = () => $$(".feed > .kids", p).forEach(k => {
-    const btn = k.previousElementSibling;
-    k.hidden = !btn || btn.hidden || !btn.classList.contains("open");
-  });
-  const sync = () => { days.forEach(d => { let n = d.nextElementSibling, any = false;
-      while (n && !n.classList.contains("day")) { if (!n.hidden && !n.classList.contains("kids")) { any = true; break; } n = n.nextElementSibling; }
-      d.hidden = !any; });
-    hideKids();
-    const vis = rows.filter(r => !r.hidden); rows.forEach(r => r.classList.toggle("lv", r === vis[vis.length - 1])); };
-  rows.forEach((r, i) => { r.hidden = i >= 5; });
-  const two = R && R.lastElementChild && getComputedStyle(L).display === "flex";
-  if (two) { p.style.flex = "none";
-    const end = R.lastElementChild.getBoundingClientRect().bottom;
-    for (let i = 5; i < rows.length; i++) { rows[i].hidden = false; sync();
-      if (p.getBoundingClientRect().bottom > end + 0.5) { rows[i].hidden = true; break; } }
-    p.style.flex = ""; }
-  sync();
+function linkedLabel(l) {
+  const d = String((l && l.display) || "").trim();
+  if (!d || (l && l.provider === "spotify" && /^\d+$/.test(d))) return "Linked";
+  return d;
 }
-const lastSeen42 = iso => {
-  if (!iso) return "Offline";
-  const d = dayLabel(iso), diff = Math.round(dayNo(dayKey(Date.now())) - dayNo(dayKey(iso)));
-  if (d === "Today") {
-    const mins = Math.max(0, Math.round((Date.now() - new Date(iso)) / 60000));
-    if (mins < 2) return "Last seen just now";
-    if (mins < 60) return `Last seen ${mins} minutes ago`;
-    return "Last seen today";
+function newsThumb(src) {
+  return src ? `<img src="${esc(src)}" alt="" data-news-fallback>` : `<span class="news-fallback" aria-hidden="true"></span>`;
+}
+function changelogHeadline(e) {
+  if (e && e.area === "App" && e.version) return "Fraglink " + e.version;
+  if (e && e.version) return String(e.version);
+  return ((e && e.area) || "Site") + " update";
+}
+function weekDays(profile) {
+  const days = profile && profile.overall && profile.overall.days;
+  if (Array.isArray(days) && days.length) return days.map(d => ({ ...d, dow: String(d.dow || "").toUpperCase() }));
+  return daysFromRecent(profile && profile.recent);
+}
+function daysFromRecent(recent) {
+  const today = dayKey(Date.now());
+  const keys = [];
+  for (let i = 6; i >= 0; i--) {
+    const d = new Date(Date.now() - i * 86400000);
+    keys.push(dayKey(d));
   }
-  if (d === "Yesterday") return "Last seen Yesterday";
-  if (diff > 1 && diff < 7) return `Last seen ${diff} days ago`;
-  return `Last seen ${d}`;
-};
-const playMins = iso => {
-  if (!iso) return "";
-  const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
-  if (m < 60) return `${m} min`;
-  const h = Math.floor(m / 60), r = m % 60;
-  return r ? `${h}h ${r}m` : `${h}h`;
-};
-function groupHomeFeed(items) {
-  const live = [], groups = [], map = new Map();
-  (items || []).forEach(i => {
-    if (i.kind === "playing") { live.push(i); return; }
-    const key = `${i.handle}|${i.game_id || ""}|${i.day || dayKey(i.at)}`;
-    const cur = map.get(key);
-    if (!cur) { const g = { ...i, parts: [i], duration_s: i.duration_s || 0 }; map.set(key, g); groups.push(g); }
-    else { cur.parts.push(i); cur.duration_s += i.duration_s || 0; if (new Date(i.at) > new Date(cur.at)) cur.at = i.at; }
-  });
-  return { live, groups };
+  const secs = Object.fromEntries(keys.map(k => [k, 0]));
+  (recent || []).forEach(r => { const k = dayKey(r.ended_at); if (k in secs) secs[k] += r.duration_s || 0; });
+  return keys.map(k => ({ date: k, tenths: Math.round(secs[k] / 360), dow: DOW[new Date(k + "T12:00:00Z").getUTCDay()] }));
 }
+function weekHours(g) {
+  if (!g) return "–";
+  if (g.tenths_7d) return h1(g.tenths_7d);
+  if (g.tenths) return h1(g.tenths);
+  if (g.minutes_7d) return (g.minutes_7d / 60).toFixed(1) + " h";
+  if (g.minutes) return (g.minutes / 60).toFixed(1) + " h";
+  return "–";
+}
+function genreLabel(s) {
+  const parts = String(s || "").split(/\s*[,·]\s*/).map(x => x.trim()).filter(Boolean);
+  return parts.length ? parts.slice(0, 2).join(" · ") : "—";
+}
+function platLabel(s) {
+  const parts = String(s || "").split(/\s*,\s*/).map(x => x.trim()).filter(Boolean);
+  return parts.find(x => /windows/i.test(x)) || parts[0] || "Windows";
+}
+function newsItems(news, changelog) {
+  const items = [];
+  (news || []).forEach(n => items.push({ at: n.at, url: n.url, title: n.title, summary: cleanSummary(n.summary), image: n.image, kind: "News" }));
+  (changelog || []).forEach(e => {
+    const line = cleanSummary(((e.new || e.changes || e.fixes || [])[0] || "").replace(/^- /, ""));
+    items.push({
+      at: e.date,
+      url: "/changelog",
+      title: changelogHeadline(e),
+      summary: line,
+      image: e.area === "App" ? "/assets/shot42-friends.png" : "/assets/hero-fraglink.webp",
+      kind: e.area === "App" ? "App update" : "Site update"
+    });
+  });
+  items.sort((a, b) => new Date(b.at) - new Date(a.at));
+  const seen = new Set();
+  return items.filter(it => { const k = (it.title || "") + "|" + (it.at || ""); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+function newsDate(at) {
+  try { return typeof at === "string" && /^\d{4}-\d{2}-\d{2}$/.test(at) ? fullDay(at) : fullDate.format(new Date(at)); } catch (e) { return ""; }
+}
+async function loadNewsBundle(h) {
+  let cl = [];
+  try { const r = await fetch(API + "/changelog"); if (r.ok) cl = (await r.json()).entries || []; } catch (e) {}
+  return newsItems(h && h.news, cl.slice(0, 8));
+}
+function geoEmblem(tier) {
+  if (tier === "ruby") return `<svg class="emb" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 4h14l6 8-13 16L3 12z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M3 12h26M9 4l3 8 4 16 4-16 3-8M12 12l4-8 4 8" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+  if (tier === "cobalt") return `<svg class="emb" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 28 9.5v13L16 29 4 22.5v-13z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 9.5 22.5 13v6L16 22.5 9.5 19v-6z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+  if (tier === "plat" || tier === "platinum") return `<svg class="emb" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 27 7v9c0 6.5-4.6 11-11 13C9.6 27 5 22.5 5 16V7z" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 7.5 18.4 12.6l5.6.6-4.2 3.8 1.2 5.5L16 19.7l-5 2.8 1.2-5.5L8 13.2l5.6-.6z" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+  return `<svg class="emb" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 3h10l-2.5 8h-5z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="20" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="20" r="4.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
+}
+
 pages.home = async () => {
   fillDownload();
   const u = token() ? me() : null;
-  if (u) { $("#h42-out").hidden = true; $("#h42-crumb").textContent = "Your Fraglink"; }
-  latest().then(l => { if (!l || !l.version) return; $("#h42-ver").textContent = l.version; $("#h42-date").textContent = l.date ? " · " + fullDay(l.date) : ""; $("#h42-rel").hidden = false; }).catch(() => {});
+  const out = $("#home-out"), inn = $("#home-in");
+  if (u) { if (out) out.hidden = true; if (inn) inn.hidden = false; }
+  else { if (out) out.hidden = false; if (inn) inn.hidden = true; }
   let h;
-  try { h = await api("/home?tz=" + encodeURIComponent(TZ)); } catch (e) { return; }
-  let wk = null, fl = null, act = null, mineP = null, meFull = null;
-  if (u) [wk, fl, act, mineP, meFull] = await Promise.all([
+  try { h = await api("/home?tz=" + encodeURIComponent(TZ)); }
+  catch (e) {
+    const box = u ? inn : $("#home-out-main");
+    if (box) box.innerHTML = `<p class="alert err">${esc(e.message)}</p>`;
+    return;
+  }
+  const news = await loadNewsBundle(h);
+  try {
+    const cat = await fetch(API + "/games/catalogue").then(r => r.ok ? r.json() : null);
+    if (cat && (cat.games || cat.total)) $$("[data-game-count]").forEach(el => { el.textContent = nf.format((cat.games && cat.games.length) || cat.total); });
+  } catch (e) {}
+
+  if (!u) {
+    const main = $("#home-out-main");
+    const f = h.featured;
+    let featProf = null;
+    if (f && f.handle) {
+      try { featProf = await api("/users/" + encodeURIComponent(f.handle) + "/profile?limit=8&tz=" + encodeURIComponent(TZ), { keepSession: true }); } catch (e) {}
+    }
+    (h.most_played || []).forEach(g => { if (g.game_id && g.icon_path && !(g.game_id in iconCache)) iconCache[g.game_id] = g.icon_path; });
+    const ids = [].concat((h.most_played || []).map(g => g.game_id), f && f.top_games ? f.top_games.map(g => g.game_id) : []);
+    await loadIcons(ids);
+    const days = featProf ? weekDays(featProf) : [];
+    const range = (featProf && featProf.overall && featProf.overall.week_label) || "";
+    const feat = f ? `<section class="blk"><div class="sh"><h2>Featured player</h2></div>
+      <div class="player"><div class="art" style="background-image:url(${gartUrl((f.top_games && f.top_games[0] && f.top_games[0].game_id) || "wow")})"></div><div class="fd"></div><div class="grain" style="opacity:.10"></div>
+      <div class="l">${avatar(f.avatar, 104)}<div>
+        <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a><small>@${esc(f.handle)}</small></h3>
+        ${f.presence && listenText(f.presence) && !f.presence.game_name ? `<div class="listen">${spotifyIco()}<span>Listening to ${esc(listenText(f.presence))}</span></div>` : ""}
+        <div class="meta">${[f.member_since ? "Member since " + fullDate.format(new Date(f.member_since)) : "", f.location ? esc(f.location) : (f.country ? esc(countryName(f.country)) : "")].filter(Boolean).join(" · ")}</div>
+        <div class="pk">
+          <div><b>${nf.format(Math.round((f.total_min || 0) / 60))}<small>hrs</small></b><span>Total hours</span></div>
+          <div><b>${f.tenths_7d != null ? tenthsH(f.tenths_7d) : hrsShort(f.minutes_7d)}</b><span>Past 7 days</span></div>
+          <div><b>${nf.format(f.games || 0)}</b><span>Games</span></div>
+        </div>
+        <a class="btn" href="/u/${encodeURIComponent(f.handle)}">View ${esc(f.display_name || f.handle)}'s profile →</a>
+      </div></div>
+      <div class="r"><div class="rh"><b>Most played</b><span>All time</span></div>
+        ${(f.top_games || []).map(g => `<div class="grow">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${hrsShort(g.minutes)} h</span></div>`).join("")}
+        ${days.length ? `<div class="week"><div class="wh"><b>Past 7 days</b><span>${esc(range)} · <span class="tot">${f.tenths_7d != null ? h1(f.tenths_7d) : ""}</span></span></div><div class="bars">${barsHtml(days, 50)}</div><div class="dl7">${days.map(d => `<span>${d.dow}</span>`).join("")}</div></div>` : ""}
+      </div></div></section>` : "";
+    const mp = (h.most_played || []).slice(0, 6);
+    const topH = (mp[0] && (mp[0].minutes || 0)) || 1;
+    const trend = mp.length ? `<section class="blk"><div class="sh"><h2>Most played · past 7 days</h2><a class="more" href="/games">All games →</a></div>
+      <div class="trend"><div class="tt"><table>
+        <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Hours · past 7 days</th></tr></thead>
+        <tbody id="trendrows">${mp.map((g, i) => `<tr class="${i ? "" : "on"}" data-rank="${i + 1}" data-id="${esc(g.game_id)}" data-name="${esc(g.name)}" data-hours="${((g.minutes || 0) / 60).toFixed(1)}" data-slug="${esc(g.slug || "")}"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${icon(g.game_id, g.name)}${esc(g.name)}</td><td class="bar"><div class="hb"><i style="width:${Math.max(3, Math.round((g.minutes || 0) / topH * 100))}%"></i></div></td><td class="n">${((g.minutes || 0) / 60).toFixed(1)} h</td></tr>`).join("")}</tbody>
+        <tfoot><tr><td colspan="4">Hours played by Fraglink members over the past 7 days${range ? " · " + esc(range) : ""}</td></tr></tfoot>
+      </table></div>
+      <div class="art-panel" id="artpanel"><div class="pic"><img id="ap-img" src="${gartUrl(mp[0].game_id)}" alt=""><span class="rk" id="ap-rk">#1 · PAST 7 DAYS</span><div class="nm" id="ap-nm">${esc(mp[0].name)}</div></div>
+        <div class="info">${gameMetaHtml(mp[0])}<div class="nums"><div><b><span id="ap-nhrs">${((mp[0].minutes || 0) / 60).toFixed(1)}</span><small>h</small></b><span>Past 7 days</span></div><div><b id="ap-share">#1</b><span>Rank</span></div></div>
+        <a class="vg" id="ap-link" href="${gameHref(mp[0].game_id, mp[0].name, mp[0].slug)}">View game →</a></div></div></div></section>` : "";
+    const n0 = news[0], restN = news.slice(1, 3);
+    const newsHtml = news.length ? `<section class="blk"><div class="sh"><h2>Latest news</h2><a class="more" href="/news">More news →</a></div>
+      <div class="news"${restN.length ? "" : ` style="grid-template-columns:1fr"`}>${n0 ? `<a class="nf" href="${esc(n0.url)}"><div class="im">${newsThumb(n0.image)}<span class="tag feat">Featured</span></div><div class="bd"><div class="d">${esc(newsDate(n0.at))} · ${esc(n0.kind)}</div><h3>${esc(n0.title)}</h3>${n0.summary ? `<p>${esc(n0.summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>` : ""}
+      ${restN.length ? `<div class="nlist">${restN.map(n => `<a class="nr" href="${esc(n.url)}"><div class="th">${newsThumb(n.image)}</div><div class="tx"><div class="d">${esc(newsDate(n.at))} · ${esc(n.kind)}</div><h4>${esc(n.title)}</h4>${n.summary ? `<p>${esc(n.summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>`).join("")}</div>` : ""}</div></section>` : "";
+    if (main) main.innerHTML = feat + trend + newsHtml;
+    const rows = $$("#trendrows tr");
+    const show = tr => {
+      rows.forEach(r => r.classList.toggle("on", r === tr));
+      const img = $("#ap-img"); if (img) { img.src = gartUrl(tr.dataset.id); img.alt = tr.dataset.name; }
+      $("#ap-rk").textContent = "#" + tr.dataset.rank + " · PAST 7 DAYS";
+      $("#ap-nm").textContent = tr.dataset.name;
+      $("#ap-hrs").textContent = tr.dataset.hours + " h · past 7 days";
+      $("#ap-nhrs").textContent = tr.dataset.hours;
+      $("#ap-share").textContent = "#" + tr.dataset.rank;
+      $("#ap-link").href = gameHref(tr.dataset.id, tr.dataset.name, tr.dataset.slug);
+      const meta = $("#ap-meta");
+      if (meta) meta.outerHTML = gameMetaHtml(mp.find(g => g.game_id === tr.dataset.id) || {});
+    };
+    rows.forEach(r => { r.addEventListener("mouseenter", () => show(r)); r.addEventListener("click", () => { show(r); const href = gameHref(r.dataset.id, r.dataset.name, r.dataset.slug); if (href) location.href = href; }); });
+    fillDownload();
+    return;
+  }
+
+  let wk = null, fl = null, mineP = null, recentP = null, meFull = null, sess = null, ms = null;
+  [wk, fl, mineP, recentP, meFull, sess] = await Promise.all([
     api("/home/week?tz=" + encodeURIComponent(TZ)).catch(() => null),
     api("/friends/page?limit=30").catch(() => null),
-    api("/friends/activity?per=session&tz=" + encodeURIComponent(TZ)).catch(() => null),
-    api("/users/" + encodeURIComponent(u.handle) + "/profile?limit=8&tz=" + encodeURIComponent(TZ)).catch(() => null),
-    api("/me").catch(() => null)]);
-  const ids = h.most_played.map(g => g.game_id);
-  if (fl) fl.friends.forEach(f => f.presence && ids.push(f.presence.game_id));
-  if (act) act.items.forEach(i => ids.push(i.game_id));
-  if (wk) (wk.games || []).forEach(g => ids.push(g.game_id));
-  if (h.featured && h.featured.top_games) h.featured.top_games.forEach(g => ids.push(g.game_id));
-  if (h.featured && h.featured.presence && h.featured.presence.game_id) ids.push(h.featured.presence.game_id);
-  if (mineP && mineP.presence && mineP.presence.game_id) ids.push(mineP.presence.game_id);
+    api("/users/" + encodeURIComponent(u.handle) + "/profile?limit=50&tz=" + encodeURIComponent(TZ)).catch(() => null),
+    api("/users/" + encodeURIComponent(u.handle) + "/profile?show=games&sort=recent&limit=20&tz=" + encodeURIComponent(TZ)).catch(() => null),
+    api("/me").catch(() => null),
+    api("/me/sessions").catch(() => null)
+  ]);
+  ms = mineP && mineP.milestones;
+  (h.most_played || []).forEach(g => { if (g.game_id && g.icon_path && !(g.game_id in iconCache)) iconCache[g.game_id] = g.icon_path; });
+  const ids = [].concat(
+    (h.most_played || []).map(g => g.game_id),
+    wk && wk.games ? wk.games.map(g => g.game_id) : [],
+    mineP && mineP.games ? mineP.games.map(g => g.game_id) : [],
+    recentP && recentP.games ? recentP.games.map(g => g.game_id) : [],
+    mineP && mineP.recent ? mineP.recent.map(r => r.game_id) : []
+  );
   await loadIcons(ids);
-  const s = h.stats, prof = n => `/u/${encodeURIComponent(n.handle)}`, nm = n => esc(n.display_name || n.handle);
-  const panel = (title, body, more, cls) => `<section class="panel f2p${cls ? " " + cls : ""}"><h2>${htab(title, more || "")}</h2>${body}</section>`;
-  const gname = (id, n) => isUnlisted(id) ? "a game" : gameLink(id, n);
-  // ---- crumb + community counters (Admin > Site settings: C1 header counters, C2 right-column stats, C4 bar, off)
-  const dg = (n, c) => `<span class="d${c ? " " + c : ""}">${nf.format(n).split("").map(ch => /\d/.test(ch) ? `<i>${ch}</i>` : `<i class="c">${esc(ch)}</i>`).join("")}</span>`;
-  const cs = h.counts_style || "off";
-  const discCrumb = `<a class="crumb-disc" href="${DISCORD}" rel="noopener"><img src="/assets/discord-symbol-white.svg" alt="">Discord</a>`;
-  let top = `<div class="crumb"><div class="wrap"><span>You are here: <a href="/">Home</a> » ${u ? "Your Fraglink" : "Welcome to Fraglink"}</span><span class="sp"></span>${discCrumb}${cs === "c1" ? `<span class="odo"><span class="l">Registered<br>players</span>${dg(s.registered)}<span class="l">Online<br>now</span>${dg(s.online, "g")}</span>` : ""}</div></div>`;
-  if (cs === "c4") top = `<div class="hbar"><div class="wrap"><span>⚡ <b>${nf.format(s.registered)}</b> registered player${s.registered === 1 ? "" : "s"}</span><span class="on">● <b>${nf.format(s.online)}</b> online now</span><span>🎮 <b>${nf.format(s.in_game)}</b> in game</span></div></div>` + top;
-  $("#f2-top").innerHTML = top;
-  // ---- signed in: your week + recent games + friends
-  if (u) {
-    let inner = "";
-    const newUser = !((h.me && h.me.total_min) || (mineP && mineP.overall && mineP.overall.total_min));
-    if (newUser) {
-      const linked = (meFull && meFull.linked_accounts) || [];
-      const has = p => linked.some(l => l.provider === p && l.verified);
-      const art = (h.most_played[0] && h.most_played[0].game_id) || "";
-      inner += `<section class="panel f2p nu"><h2>${htab("Get your hours in", ` <a class="more" href="${prof(u)}">View my profile »</a>`)}</h2>
-        <div class="nu-bg"${art ? ` style="background-image:url(${gartUrl(art)})"` : ""}></div>
-        <div class="nu-in"><div class="nu-h"><div><h1>Welcome to Fraglink, ${esc(u.display_name || u.handle)}</h1>
-          <p>Nothing tracked yet. Any of these will get your profile started.</p></div>
-          <p class="slogan-line"><i>Time well played.</i></p></div>
-        <div class="grid2">
-          <div class="card"><img src="/assets/brand-steam.svg" alt=""><div><b>Import from Steam</b><small>Bring in the hours Steam already has, so your profile isn't empty on day one.</small></div>${has("steam") ? `<button class="btn dl" type="button" data-steam-import>Import hours</button>` : `<a class="btn dl" href="/settings#connections">Import from Steam</a>`}</div>
-          <div class="card"><img src="/assets/brand-battlenet.svg" alt=""><div><b>Link Battle.net</b><small>Put your WoW characters and their /played hours on your profile.</small></div>${has("bnet") ? `<a class="btn" href="/connect/battlenet">Open Battle.net</a>` : `<a class="btn" href="/connect/battlenet">Link Battle.net</a>`}</div>
-          <div class="card"><svg class="nu-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="3" y="5" width="26" height="17" rx="2" fill="none" stroke="#9fb2c6" stroke-width="2"/><path d="M12 26h8M16 22v4" fill="none" stroke="#9fb2c6" stroke-width="2" stroke-linecap="round"/></svg><div><b>Download the Windows tray app</b><small>It sits by your clock and tracks every game you play, whichever launcher it's on.</small></div><a class="btn" data-dl href="/download">Download for Windows</a></div>
-          <div class="card"><svg class="nu-ico" viewBox="0 0 32 32" aria-hidden="true"><rect x="8" y="3" width="16" height="26" rx="2" fill="none" stroke="#9fb2c6" stroke-width="2"/><circle cx="16" cy="24" r="1.4" fill="#9fb2c6"/><path d="M12 8h8M12 12h8M12 16h5" fill="none" stroke="#9fb2c6" stroke-width="1.6" stroke-linecap="round"/></svg><div><b>Add your Gaming Rig <span class="mut">(optional)</span></b><small>Show off your CPU, GPU and setup on your profile.</small></div><a class="btn" href="/settings#rig">Add rig</a></div>
-        </div></div></section>`;
-    } else if (wk) {
-      const mx = Math.max(0, ...wk.days.map(d => d.seconds));
-      const bars = wk.days.map(d => { const day = `${d.label}${d.today ? " (today)" : ""}`;
-        return `<div class="d" tabindex="0" data-day="${esc(day)}"><span class="tip">${esc(day)} · <small>${d.seconds ? `${h1(d.tenths)} (${d.hm})` : "no games"}</small></span>${d.tenths ? `<b>${(d.tenths / 10).toFixed(1)}</b>` : `<b></b>`}${d.seconds ? `<i style="height:${Math.max(2, Math.round(d.seconds / mx * 52))}px"></i>` : `<i class="z"></i>`}${esc(d.dow)}</div>`; }).join("");
-      const pres = mineP && mineP.presence;
-      const line = presenceLine(pres);
-      const stLine = line.html;
-      const prevH = ((wk.prev_tenths || 0) / 10).toFixed(1);
-      const cmp = wk.wow_pct == null
-        ? ((wk.seconds || 0) || (wk.prev_seconds || 0) ? `vs last week (${prevH} hrs)` : "")
-        : `<b>${wk.wow_pct > 0 ? "+" : ""}${wk.wow_pct}%</b> vs last week (${prevH} hrs)`;
-      const topG = (wk.games || []).slice().sort((a, b) => b.seconds - a.seconds).slice(0, 3);
-      const topMax = (topG[0] && topG[0].seconds) || 1;
-      const most = topG.length ? topG.map(g => `<div class="row">${iconLink(g.game_id, g.name)}<b>${gname(g.game_id, g.name)}</b><span class="n">${h1(g.tenths)}</span><span class="bar"><i style="width:${Math.max(4, Math.round(g.seconds / topMax * 100))}%"></i></span></div>`).join("") : `<div class="empty">Nothing played this week yet</div>`;
-      const bg = (wk.top_game && wk.top_game.game_id) || (mineP && mineP.games && mineP.games[0] && mineP.games[0].game_id) || "";
-      inner += panel("Your week", `<div class="yw"><div class="yw-bg"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}></div><div class="yw-in">
-        <div class="yw-col"><div class="yw-who">${avatar((mineP && mineP.avatar) || u.avatar, 42)}<div class="wm-tx"><div><b>${nm(u)}</b> <small>@${esc(u.handle)}</small></div>
-          <div class="yw-st" title="${esc(line.title)}"><span class="status">${presenceMark(line, pres)}${stLine}</span></div></div></div>
-          <div class="yw-hrs">${(Math.max(0, wk.tenths || 0) / 10).toFixed(1)}<span>hrs this week</span></div>
-          ${cmp ? `<div class="yw-cmp">${cmp}</div>` : ""}
-          ${wk.label ? `<div class="yw-range">This week · ${esc(wk.label)}</div>` : ""}</div>
-        <div class="yw-col"><div class="k">Hours per day</div><div class="wk42${wk.seconds ? "" : " empty"}" id="wk42">${bars}<div class="none">No games tracked this week yet</div></div><div class="yw-hint">Hover a day for details</div></div>
-        <div class="yw-col"><div class="k">Most played this week</div><div class="mpw">${most}</div></div>
-      </div></div>`);
-    }
-    // Recent games: this week's games, most recent first; the rows add up to "Hours this week".
-    let rg = "";
-    if (wk && wk.games.length) {
-      const g = wk.games, show = g.slice(0, 4), rest = g.slice(4);
-      const art = (id, n) => `<span class="a" style="background:${artBg(id, n)}"></span>`;
-      const collage = games => {
-        const tiles = games.slice(0, 4);
-        if (tiles.length <= 1) return tiles[0] ? art(tiles[0].game_id, tiles[0].name) : `<span class="a" style="background:${artGrad("other")}"></span>`;
-        const n = tiles.length === 2 ? 2 : 4;
-        const cells = [];
-        for (let i = 0; i < n; i++) {
-          const x = tiles[i];
-          cells.push(x ? `<i style="background:${artBg(x.game_id, x.name)}"></i>` : `<i class="ph" style="background:${artGrad("other")}"></i>`);
-        }
-        return `<span class="a collage n${n}">${cells.join("")}</span>`;
-      };
-      rg = show.map(x => `<div class="rg">${gameHref(x.game_id, x.name) ? `<a class="glink-art" href="${gameHref(x.game_id, x.name)}">${art(x.game_id, x.name)}</a>` : art(x.game_id, x.name)}<div class="w"><b>${gname(x.game_id, x.name)}</b><small>Last played ${ago42(x.last_played_at)}</small></div><div class="h">${h1(x.tenths)}<small>this week</small></div></div>`).join("");
-      if (rest.length) rg += `<div class="rg more">${collage(rest)}<div class="w"><b>${rest.length} other games</b><small>Last played ${ago42(rest[0].last_played_at)}</small></div><div class="h">${h1(rest.reduce((a, x) => a + x.tenths, 0))}<small>this week</small></div></div>`;
-    }
-    const rgP = rg ? panel("Your recent games", rg, ` <a class="more" href="${prof(u)}">All my games »</a>`, "o2") : "";
-    // Friends' activity: live rows first, then completed sessions grouped by friend + game + day.
-    let feed = "";
-    if (act && act.items.length) {
-      const { live, groups } = groupHomeFeed(act.items);
-      let last = "", n = 0;
-      const cap = 10;
-      live.forEach(i => {
-        if (n >= cap) return;
-        if (last !== "Today") { feed += `<div class="day">Today</div>`; last = "Today"; }
-        feed += `<div class="act live">${iconLink(i.game_id, i.game_name, "g")}<span class="who42"><a href="${prof(i)}">${nm(i)}</a> is playing <b>${gname(i.game_id, i.game_name)}</b>${i.started_at ? ` <span class="done">· started ${tFmt.format(new Date(i.started_at))}</span>` : ""}</span><span class="pnow"><i class="sd playing"></i> playing now</span></div>`;
-        n++;
-      });
-      groups.forEach(g => {
-        if (n >= cap) return;
-        const d = dayLabel(g.day || g.at);
-        if (d !== last) { feed += `<div class="day">${d}</div>`; last = d; }
-        if (g.parts.length > 1) {
-          const id = `grp${n}`;
-          feed += `<div class="act grp" role="button" tabindex="0" aria-expanded="false" aria-controls="${id}">${iconLink(g.game_id, g.game_name, "g")}<span class="who42"><a href="${prof(g)}">${nm(g)}</a> played <b>${gname(g.game_id, g.game_name)}</b> for ${hm(g.duration_s)} across ${g.parts.length} sessions</span><span class="cnt">+ ${g.parts.length} sessions</span></div>`;
-          feed += `<div class="kids" id="${id}" hidden>${g.parts.map(s => `<div class="act kid">${iconLink(s.game_id, s.game_name, "g")}<span class="who42"><span class="done">for ${hm(s.duration_s)}</span></span><span class="w">${tFmt.format(new Date(s.at))}</span></div>`).join("")}</div>`;
-        } else {
-          feed += `<div class="act">${iconLink(g.game_id, g.game_name, "g")}<span class="who42"><a href="${prof(g)}">${nm(g)}</a> played <b>${gname(g.game_id, g.game_name)}</b> for ${hm(g.duration_s)}</span><span class="w">${tFmt.format(new Date(g.at))}</span></div>`;
-        }
-        n++;
-      });
-    }
-    const actP = feed ? panel("Friends' activity", `<div class="feed gfeed">${feed}</div>`, ` <a class="more" href="/friends">View all »</a>`, "o3") : "";
-    // Friends online: one continuous list, In-game → Online → Away → Offline.
-    let frP = "";
-    if (fl) { const rk = p => !p || p.status === "offline" ? 3 : p.game_name ? 0 : p.status === "away" ? 2 : 1;
-      const allF = (fl.friends || []).slice().sort((a, b) => rk(a.presence) - rk(b.presence) || String(a.display_name || a.handle).localeCompare(String(b.display_name || b.handle)));
-      const on = allF.filter(f => f.presence && f.presence.status !== "offline");
-      const off = allF.filter(f => !f.presence || f.presence.status === "offline");
-      const bd = fl.breakdown || {}, n = (bd.playing || 0) + (bd.online || 0) + (bd.away || 0) || fl.online || 0;
-      const tm = p => { if (!p.game_name || !p.session_started_at) return ""; const sec = (Date.now() - new Date(p.session_started_at)) / 1000; return sec >= 0 && sec <= 86400 ? `<span class="tm" title="Started ${tFmt.format(new Date(p.session_started_at))}">${hm(sec)}</span>` : ""; };
-      const rowOf = f => {
-        const p = f.presence || { status: "offline" }, name = f.display_name || f.handle;
-        if (!p || p.status === "offline") {
-          const seen = lastSeen42(p && p.last_seen);
-          return `<div class="fr off">${homeFriendAvatar(f, name, "offline", "Offline")}<div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div><div class="gm idle">${esc(seen)}</div></div></div>`;
-        }
-        const st = p.game_name ? "playing" : p.status;
-        const stLabel = st === "playing" ? "Playing" : st === "away" ? "Away" : "Online";
-        let sub;
-        if (p.game_name) {
-          const label = isUnlisted(p.game_id) ? "Playing a game" : esc(p.game_name);
-          const href = isUnlisted(p.game_id) ? "" : gameHref(p.game_id, p.game_name);
-          const gn = href ? `<a class="gn" href="${href}" title="${esc(p.game_name)}">${label}</a>` : `<span class="gn">${label}</span>`;
-          const time = tm(p);
-          sub = `<div class="gm pl">${iconLink(p.game_id, p.game_name)}<span class="line">${gn}${time ? `<span class="sep" aria-hidden="true">·</span>${time}` : ""}</span></div>`;
-        } else if (listenText(p)) {
-          sub = `<div class="gm listen" title="${esc("Listening to " + listenText(p))}">${spotifyIco()}<span class="line">${esc(listenText(p))}</span></div>`;
-        } else {
-          sub = `<div class="gm idle${st === "away" ? " away" : ""}">${st === "away" ? "Away" : "Online"}</div>`;
-        }
-        return `<div class="fr">${homeFriendAvatar(f, name, st, stLabel)}<div class="who"><div class="nm"><a href="${prof(f)}" title="${esc(name)}">${nm(f)}</a></div>${sub}</div></div>`;
-      };
-      const shown = on.concat(off.slice(0, 6));
-      const rows = shown.map(rowOf).join("");
-      const extra = n - on.length;
-      const legend = `<div class="fr-leg"><span><i class="dot playing"></i>In game</span><span><i class="dot online"></i>Online</span><span><i class="dot away"></i>Away</span><span><i class="dot offline"></i>Offline</span></div>`;
-      const empty = !shown.length ? `<div class="in empty">${fl.all ? "None of your friends are online." : `No friends yet. <a href="/friends">Add someone</a>.`}</div>` : "";
-      const moreOff = off.length > 6 ? `<div class="fr"><a href="/friends">All friends »</a></div>` : "";
-      frP = panel(`Friends online (${n})`, `${legend}${shown.length ? `${rows}${extra > 0 ? `<div class="fr"><a href="/friends">+${extra} more »</a></div>` : ""}${moreOff}` : empty}`, ` <a class="more" href="/friends">All friends »</a>`, "o1 fr42"); }
-    // Friends leaderboard: same week as above; your row is your "Hours this week".
-    let lbP = "";
-    const ba = (wk && wk.board_all) || [];
-    if (wk && (wk.board.some(r => !r.me) || ba.some(r => !r.me))) {
-      const top6 = b => { const mi = b.findIndex(r => r.me); let rows = b.slice(0, 6).map((r, i) => [r, i]); if (mi >= 6) rows = rows.slice(0, 5).concat([[b[mi], mi]]); return rows; };
-      const trs = (b, f) => top6(b).map(([r, i]) => `<tr class="${r.me ? "me" : ""}"><td class="rk">${i + 1}</td><td><a href="/u/${encodeURIComponent(r.handle)}">${r.me ? "You" : nm(r)}</a></td><td class="n">${f(r)}</td></tr>`).join("");
-      const allH = r => r.minutes > 0 && r.minutes < 60 ? "&lt;1 h" : nf.format(Math.round((r.minutes || 0) / 60)) + " h";
-      lbP = panel("Friends leaderboard", `<table class="t2"><tbody data-p="week" class="on">${trs(wk.board, r => h1(r.tenths))}</tbody><tbody data-p="all">${trs(ba, allH)}</tbody></table>
-        <div class="per on" data-p="week">Hours this week, ${esc(wk.label)}</div><div class="per" data-p="all">Total hours, as shown on each profile</div>`, `<span class="tabs"><a class="on" data-t="week" role="tab" tabindex="0" aria-selected="true">This week</a><a data-t="all" role="tab" tabindex="0" aria-selected="false">All time</a></span>`, "o4 lb42"); }
-    // If there's nothing for the left column (no recent games, no activity), don't leave a
-    // empty grid hole beside the friends column.
-    if (newUser) {
-      const nFriends = (fl && (fl.all || (fl.friends && fl.friends.length))) || 0;
-      const trendMax = (h.most_played[0] && h.most_played[0].minutes) || 1;
-      const trendMini = h.most_played.length ? panel("Trending games this week", `<div class="tr">${h.most_played.slice(0, 4).map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / trendMax * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
-      const frEmpty = panel(`Friends (${nFriends})`, `<div class="empty-fr">${nFriends ? "You're all set with friends." : `You haven't added any friends yet. Add a few mates to see when they're online and what they're playing.`}<div style="margin-top:8px"><a class="btn dl" href="/friends">Find friends</a> <a class="btn" href="/friends">Invite a friend</a></div><form class="find" style="margin-top:8px" action="/friends"><input class="search" type="search" name="q" placeholder="Search by name or handle" aria-label="Search by name or handle"></form></div>`);
-      const yp = panel("Your profile", `<div class="nu-prof"><b>${esc(u.handle)}</b> · <a href="/settings">Edit »</a><div>${(h.me && h.me.total_min) ? hrsShort(h.me.total_min) : 0} hours tracked · ${nFriends} friend${nFriends === 1 ? "" : "s"}</div><div class="mut">Add a bio and avatar »</div></div>`);
-      inner += `<div class="hub"><div>${trendMini}</div><div>${frEmpty}${yp}</div></div>`;
-    } else if (rgP || actP) inner += `<div class="hub"><div>${rgP}${actP}</div><div>${frP}${lbP}</div></div>`;
-    else inner += `<div class="hub solo"><div>${frP}${lbP}</div></div>`;
-    $("#h42-in").innerHTML = inner;
-    const steamImp = $("[data-steam-import]");
-    if (steamImp) steamImp.addEventListener("click", async () => { steamImp.disabled = true; try { await api("/steam/sync", { method: "POST" }); location.reload(); } catch (x) { steamImp.disabled = false; alert(x.message); } });
-    fillDownload();
-    fitAct42();
-    if (!fitAct42.on) { fitAct42.on = 1; let t; addEventListener("resize", () => { clearTimeout(t); t = setTimeout(fitAct42, 120); });
-      if (document.fonts) document.fonts.ready.then(fitAct42); }
-    const wkEl = $("#wk42"); if (wkEl) wkTips(wkEl);
-    $$("#h42-in .feed .grp").forEach(btn => {
-      const toggle = e => { if (e.target.closest("a")) return; const open = !btn.classList.contains("open");
-        btn.classList.toggle("open", open); btn.setAttribute("aria-expanded", open ? "true" : "false");
-        const kids = document.getElementById(btn.getAttribute("aria-controls")); if (kids) kids.hidden = !open; };
-      btn.addEventListener("click", toggle);
-      btn.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); toggle(e); } });
+  const totalMin = (h.me && h.me.total_min) || (mineP && mineP.overall && mineP.overall.total_min) || 0;
+  const newUser = !totalMin;
+  if (newUser && (wk && wk.seconds)) { /* tracking started */ }
+  const played = !!(totalMin || (wk && wk.seconds) || (mineP && mineP.recent && mineP.recent.length));
+  const deviceSession = sess && (sess.sessions || []).find(x => x.kind === "device");
+  const deviceOn = !!deviceSession;
+  if (played || deviceOn) localStorage.setItem("fl_ob_hide", "1");
+  const hideOb = played || deviceOn || localStorage.getItem("fl_ob_hide") === "1";
+  const presNow = mineP && mineP.presence;
+  const clientLive = !!(presNow && presNow.status && presNow.status !== "offline");
+  const tracking = deviceOn && (clientLive || !presNow);
+  const weekReady = !!(wk && Array.isArray(wk.days) && wk.days.length);
+  const profileDays = !weekReady && mineP && mineP.overall && Array.isArray(mineP.overall.days) && mineP.overall.days.length ? weekDays(mineP) : null;
+  const days = weekReady ? wk.days : (profileDays || []);
+  const weekTenths = weekReady && wk.tenths != null ? wk.tenths : (mineP && mineP.overall && mineP.overall.tenths_7d != null ? mineP.overall.tenths_7d : 0);
+  const range = (weekReady && wk.label) || (mineP && mineP.overall && mineP.overall.week_label) || "";
+  const pres = presNow;
+  const line = presenceLine(pres);
+  const friends = (fl && fl.friends) || [];
+  const nFriends = (fl && (fl.all || friends.length)) || 0;
+  const mpWeek = ((wk && wk.games) || []).slice().sort((a, b) => b.seconds - a.seconds);
+  const gameById = Object.fromEntries([].concat((mineP && mineP.games) || [], (recentP && recentP.games) || []).map(g => [g.game_id, g]));
+  ((wk && wk.games) || []).forEach(g => {
+    const cur = gameById[g.game_id] || { game_id: g.game_id, name: g.name, total_min: 0 };
+    gameById[g.game_id] = { ...cur, tenths_7d: cur.tenths_7d || g.tenths || 0, minutes_7d: cur.minutes_7d || g.minutes || 0, last_played_at: cur.last_played_at || g.last_played_at };
+  });
+  const recentGames = [];
+  const seenRecent = new Set();
+  const lastSession = {};
+  ((mineP && mineP.recent) || []).forEach(r => {
+    if (r.game_id && lastSession[r.game_id] == null) lastSession[r.game_id] = r.duration_s;
+    if (!r.game_id || seenRecent.has(r.game_id)) return;
+    seenRecent.add(r.game_id);
+    const g = gameById[r.game_id] || { game_id: r.game_id, name: r.game_name, total_min: 0, tenths_7d: 0 };
+    recentGames.push({ ...g, last_played_at: r.ended_at || g.last_played_at, session_s: r.duration_s });
+  });
+  if (!recentGames.length) ((mineP && mineP.games) || []).slice().sort((a, b) => new Date(b.last_played_at || 0) - new Date(a.last_played_at || 0)).forEach(g => recentGames.push({ ...g, session_s: lastSession[g.game_id] }));
+  recentGames.splice(6);
+  const topH = (mpWeek[0] && mpWeek[0].seconds) || 1;
+  const comm = (h.most_played || []).slice(0, 6);
+  const commTop = (comm[0] && comm[0].minutes) || 1;
+  const newsSide = news.slice(0, 3).map(n => `<a href="${esc(n.url)}"><div class="th">${newsThumb(n.image)}</div><div><div class="d">${esc(newsDate(n.at))} · ${esc(n.kind)}</div><h4>${esc(n.title)}</h4></div></a>`).join("");
+  const earned = (ms && ms.earned) || 0, mtotal = (ms && ms.total) || 46, pct = mtotal ? Math.round(earned * 100 / mtotal) : 0;
+  const closest = ms && ((typeof ms.closest === "object" && ms.closest) || (ms.catalog || []).find(x => x.closest) || (ms.catalog || []).find(x => x.key === ms.closest));
+  const latestRel = await latest().catch(() => null);
+
+  const onboard = (!hideOb && newUser) ? `<section class="onboard card">
+    <div class="ob-h"><div><h1>Get started with Fraglink</h1><p>Install Fraglink and start playing. We'll take care of tracking your hours.</p></div>
+      <div class="ob-meta"><span class="ob-prog">${deviceOn ? "1" : "0"} of 3 done</span><button type="button" class="ob-dismiss" data-ob-hide>Dismiss</button></div></div>
+    <ol class="steps">
+      <li><span class="n">1</span><div><b>Download the Windows tray app</b><p>Install Fraglink and sign in as ${esc(u.display_name || u.handle)}. It sits in the tray and tracks in the background.</p><a class="btn pri sm" data-dl href="/download">Download for Windows</a></div></li>
+      <li><span class="n">2</span><div><b>Play any PC game or import WoW /played</b><p>Fraglink spots the game you're playing. Already have WoW hours? Import them with the /played addon.</p><a class="lnk" href="/connect/wow">How to import /played →</a></div></li>
+      <li><span class="n">3</span><div><b>Add friends and gaming preferences <span class="mut">(optional)</span></b><p>You can add friends by username and set genres, region and when you usually play whenever you like.</p><a class="lnk" href="/settings">Set gaming preferences →</a></div></li>
+    </ol></section>` : "";
+
+  const weekCard = `<section class="yw${newUser ? " empty" : ""}">
+    ${newUser ? "" : `<div class="art" style="background-image:url(${gartUrl((wk && wk.top_game && wk.top_game.game_id) || (recentGames[0] && recentGames[0].game_id) || "")})"></div><div class="fd"></div>`}
+    <div class="in">
+      <div class="me"><a class="av${newUser ? " init" : ""}" href="/u/${encodeURIComponent(u.handle)}" aria-label="View ${esc(u.display_name || u.handle)}'s profile">${newUser ? esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase()) : avatar(sessionAvatar(mineP, u), 64)}</a><div>
+        <a class="nm" href="/u/${encodeURIComponent(u.handle)}">${esc(u.display_name || u.handle)} <small>@${esc(u.handle)}</small><span class="go">View profile →</span></a>
+        <div class="status"><i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i><span>${newUser ? "Not tracking yet" : ((line && line.html) || "Online")}</span></div>
+        <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
+        <div class="wl">${esc(range)}</div>
+        ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
+      </div></div>
+      <div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
+        <div class="bars">${barsHtml(days, 70)}</div>
+        <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span>${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
+      </div>
+      <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
+        ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
+        <div class="appstat"><i class="sdot${tracking ? "" : " off"}"></i><span>Desktop app${tracking && latestRel && latestRel.version ? ` <b>v${esc(latestRel.version)}</b>` : ""}</span><span class="trk${tracking ? "" : " off"}">${tracking ? "Tracking" : "Not connected"}</span></div>
+      </div>
+    </div></section>`;
+
+  const friendRows = friends.slice(0, 8).map(f => {
+    const p = f.presence || { status: "offline" };
+    const st = p.game_name ? "game" : p.status === "away" ? "away" : p.status === "offline" || !p.status ? "off" : "on";
+    const what = p.game_name ? esc(p.game_name) : listenText(p) ? "Listening to " + esc(listenText(p)) : (p.status === "away" ? "Away" : p.status === "online" ? "Online" : "Offline");
+    const badge = f.avatar && f.avatar.kind && f.avatar.kind !== "default" ? avatar(f.avatar, 36) : esc((f.display_name || f.handle || "?").slice(0, 1).toUpperCase());
+    return `<div class="fi"><span class="favl">${badge}<i class="pd ${st}"></i></span><div><div class="who"><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></div><div class="what"><span>${what}</span></div></div><div class="when"></div></div>`;
+  }).join("");
+
+  inn.innerHTML = `<div class="wrap">${onboard}${weekCard}
+    <div class="homegrid"><div class="hcol">
+      <section class="card friends"><div class="ch"><h2>Friends</h2><span class="sub2">${nFriends} friend${nFriends === 1 ? "" : "s"}</span>
+        ${nFriends ? `<div class="pills"><button type="button" class="on" data-ff="all">All</button><button type="button" data-ff="online">Online</button><button type="button" data-ff="game">In game</button></div>
+        <a class="btn sm" href="/friends">Add friend</a>` : ""}</div>
+        ${nFriends ? `<div class="feed" data-friends>${friendRows}</div>` : `<div class="fempty"><p>You haven't added any friends yet. Search by Fraglink username to send a request.</p><form class="fsearch" action="/friends"><input class="inp" name="q" placeholder="Search by username"><button class="btn pri" type="submit">Add friend</button></form></div>`}
+      </section>
+      <section class="card"><div class="ch"><h2>Your recent games</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}">All my games →</a></div>
+        ${recentGames.length ? `<table class="ct"><thead><tr><th>Game</th><th class="n">Last played</th><th class="n">Past 7 days</th><th class="n">Total</th></tr></thead><tbody>
+          ${recentGames.map(g => `<tr><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}<div>${gameLink(g.game_id, g.name)}${g.session_s ? `<span class="sub">Last session ${durShort(g.session_s)}</span>` : ""}</div></div></td><td class="n">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</td><td class="n">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td></tr>`).join("")}
+        </tbody></table>` : `<div class="gempty"><p>No games tracked yet.</p><span>Play a PC game with the app running, or import your WoW /played hours.</span></div>`}
+      </section>
+      <section class="card"><div class="ch"><h2>Most played · past 7 days</h2><span class="sub2">All Fraglink members</span><a class="more" href="/games">All games →</a></div>
+        <table class="ct"><thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Hours · past 7 days</th></tr></thead><tbody>
+          ${comm.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}${esc(g.name)}</div></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round((g.minutes || 0) / commTop * 100))}%"></i></div></td><td class="n">${((g.minutes || 0) / 60).toFixed(1)} h</td></tr>`).join("")}
+        </tbody></table>
+      </section>
+    </div>
+    <aside class="hcol">
+      <section class="card"><div class="ch"><h2>Latest news</h2><a class="more" href="/news">More news →</a></div><div class="nside">${newsSide || `<p class="empty" style="padding:16px">No news yet.</p>`}</div></section>
+      <section class="card"><div class="ch"><h2>Milestones</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}/milestones">All milestones →</a></div>
+        <div class="mss"><div class="top"><span><b>${earned}</b> of ${mtotal} earned</span><span>${pct}%</span></div>
+        <div class="msbar"><i style="width:${pct}%"></i></div>
+        ${closest ? `<div class="nx"><span>Next up</span><b>${esc(closest.title || "")}</b></div><div class="hb"><i style="width:${closest.progress || 0}%"></i></div><div class="row"><span class="num">${esc(closest.line || closest.detail || "")}</span><span class="num">${closest.progress || 0}%</span></div>` : ""}
+        ${(ms && ms.items || []).slice(0, 3).map(it => `<div class="earned"><span class="tier ${esc((it.tier || "").toLowerCase())}">${esc(it.tier || "")}</span><b>${esc(it.title)}</b></div>`).join("")}
+        </div></section>
+      <section class="card"><div class="ch"><h2>Quick actions</h2></div><div class="qa">
+        ${played || deviceOn ? "" : `<a href="/download"><span>Download${latestRel && latestRel.version ? " v" + esc(latestRel.version) : ""}<span class="s">Windows 10 &amp; 11</span></span><span class="ar">→</span></a>`}
+        <a href="/u/${encodeURIComponent(u.handle)}"><span>View profile<span class="s">See your public profile</span></span><span class="ar">→</span></a>
+        <a href="/connect/wow"><span>Import WoW /played<span class="s">Bring your World of Warcraft hours in</span></span><span class="ar">→</span></a>
+        <a href="/settings"><span>Edit profile<span class="s">Details, preferences and gaming rig</span></span><span class="ar">→</span></a>
+        <a href="/settings#connections"><span>Connected accounts<span class="s">Steam, Battle.net, Discord and Spotify</span></span><span class="ar">→</span></a>
+      </div></section>
+    </aside></div></div>`;
+
+  $$("[data-ff]", inn).forEach(b => b.addEventListener("click", () => {
+    $$("[data-ff]", inn).forEach(x => x.classList.toggle("on", x === b));
+    const mode = b.dataset.ff;
+    $$("[data-friends] .fi", inn).forEach((row, i) => {
+      const f = friends[i], p = (f && f.presence) || {};
+      const online = p.status && p.status !== "offline";
+      const game = !!p.game_name;
+      row.hidden = mode === "online" ? !online : mode === "game" ? !game : false;
     });
-    const lb = $("#h42-in .lb42");
-    if (lb) $$(".tabs a", lb).forEach(a => { const go = e => { e.preventDefault(); const t = a.dataset.t;
-      $$(".tabs a", lb).forEach(x => { x.classList.toggle("on", x === a); x.setAttribute("aria-selected", x === a ? "true" : "false"); });
-      $$("[data-p]", lb).forEach(x => x.classList.toggle("on", x.dataset.p === t)); fitAct42(); };
-      a.addEventListener("click", go); a.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") go(e); }); });
-  }
-  // ---- trending, featured profile (signed out), news, poll + community
-  const mp = h.most_played.slice(0, 4), m0 = (mp[0] && mp[0].minutes) || 1;
-  const trend = mp.length ? panel("Trending games this week", `<div class="tr">${mp.map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> this week<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / m0 * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
-  const feat = (!u && h.featured && h.featured.handle) ? (() => {
-    const f = h.featured, live = f.presence && f.presence.status !== "offline";
-    const play = live && f.presence.game_name ? `<div class="fp-play">Playing ${esc(f.presence.game_name)}</div>` : "";
-    const when = f.member_since ? `member since ${fullDate.format(new Date(f.member_since))}` : "";
-    const loc = f.location || (f.country ? countryName(f.country) : "");
-    const listen = live && !f.presence.game_name ? listenText(f.presence) : "";
-    const statusHtml = listen
-      ? listenChip(listen, "status listen")
-      : `<span class="status"><span class="dot ${live ? esc(f.presence.status) : "offline"}"></span>${live ? "Online" : "Offline"}</span>`;
-    const meta = [statusHtml, when, loc && esc(loc)].filter(Boolean).join(" · ");
-    const bg = (f.top_games && f.top_games[0] && f.top_games[0].game_id) || "";
-    const nick = f.display_name || f.handle;
-    return panel("Featured profile", `<div class="featp"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}><div class="fp-l"><div class="fp-who">${avatar(f.avatar, 72)}<div>
-      <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(nick)}</a> <small>@${esc(f.handle)}</small></h3>
-      <div class="fp-st">${meta}</div>
-      ${play}
-      <div class="fp-go"><a class="btn" href="/u/${encodeURIComponent(f.handle)}">View ${esc(nick)}'s profile »</a></div>
-    </div></div></div><div class="fp-r"><div class="fp-card"><div class="fp-kpis"><div><span>Total hours</span><b>${nf.format(Math.round((f.total_min || 0) / 60))}</b></div><div><span>Past 7 days</span><b>${f.tenths_7d != null ? (f.tenths_7d / 10).toFixed(1) : hrsShort(f.minutes_7d)}</b></div><div><span>Games</span><b>${nf.format(f.games || 0)}</b></div></div>
-      ${(f.top_games || []).map(g => `<div class="fp-g">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="n">${hrsShort(g.minutes)} h</span></div>`).join("")}</div>
-      <div class="mut" style="margin-top:8px;font-size:11px">Profiles are public unless the player chooses otherwise.</div></div></div>`, ` <a class="more" href="/games">More profiles »</a>`);
-  })() : "";
-  const tops = (!u && h.top_players && h.top_players.length) ? panel("Top players this week", `<table class="topl2"><tbody>${h.top_players.slice(0, 8).map((r, i) => `<tr><td class="rk">${i + 1}</td><td class="who"><a href="/u/${encodeURIComponent(r.handle)}">${avatar(r.avatar, 22)}<span>${esc(r.display_name || r.handle)}</span></a></td><td class="gm">${r.top_game ? esc(r.top_game) : ""}</td><td class="n">${h1(r.tenths)}</td></tr>`).join("")}</tbody></table><div class="per" style="padding:6px 10px;font-size:11px;color:var(--dim)">Hours this week. Only players who opted in to Top players show up here. Sign up to join »</div>`, ` <a class="more" href="/games">Leaderboards »</a>`) : "";
-  const how = "";
-  const news = h.news.length ? panel(u ? "News" : "Latest news", h.news.slice(0, 3).map(n => `<div class="ni${n.image ? " has-img" : ""}">${n.image ? `<a class="nimg" href="${esc(n.url)}" tabindex="-1"><img src="${esc(n.image)}" alt="" loading="lazy"></a>` : ""}<div><h4><a href="${esc(n.url)}">${esc(n.title)}</a></h4><div class="d">${fullDate.format(new Date(n.at))}</div>${n.summary ? `<p class="sum">${esc(cleanSummary(n.summary))}</p>` : ""}<a class="rm" href="${esc(n.url)}">Read more »</a></div></div>`).join(""), ` <a class="more" href="/news">More news »</a>`) : "";
-  const pollP = panel("Quick poll", `<div class="poll2" id="poll42"><span class="dimt">Loading…</span></div>`);
-  const commP = panel("Community", `<div class="comm2"><div class="discord-box"><div class="dl"><img src="/assets/discord-symbol-white.svg" alt=""></div><div><a href="${DISCORD}" rel="noopener">Fraglink on Discord</a><small>Chat, feedback and release news</small></div></div><div class="more-links"><a href="/news">» News</a><br><a href="/download">» Download the app</a></div></div>`);
-  const two = `<div class="two" id="h42-two">${pollP}${commP}</div>`;
-  let rest = u ? (news + two) : (feat + `<div class="land-two"><div>${trend}</div><div>${tops}</div></div>` + `<div class="land-two"><div>${news}</div><div>${pollP}</div></div>`);
-  if (cs === "c2") {
-    const weekH = Math.round((s.minutes_7d || 0) / 60);
-    const hourLab = (s.minutes_7d || 0) >= 60 && weekH === 1 ? "Hour tracked this week" : "Hours tracked this week";
-    const c2 = panel("Community stats", `<table class="t2"><tbody>
-      <tr><td>${s.registered === 1 ? "Registered player" : "Registered players"}</td><td class="n">${nf.format(s.registered || 0)}</td></tr>
-      <tr><td><span class="dot online"></span>Online now</td><td class="n">${nf.format(s.online || 0)}</td></tr>
-      <tr><td>${s.in_game === 1 ? "Playing a game now" : "Playing games now"}</td><td class="n">${nf.format(s.in_game || 0)}</td></tr>
-      <tr><td>${hourLab}</td><td class="n">${hrsShort(s.minutes_7d)}</td></tr>
-    </tbody></table>`, "", "cst");
-    rest = `<div class="c2-body"><div class="c2-main">${trend}${how}${news}</div><div class="c2-side">${c2}${pollP}${commP}</div></div>`;
-  }
-  $("#h42-rest").innerHTML = rest;
-  if (!u) fillDownload();
-  loadPoll42();
-  // ---- bottom strip (Admin switch "Home page stats strip"): community total + joke estimates
-  if (h.stats_strip !== false && (s.minutes_total || 0) >= 60) {
-    const rawH = s.minutes_total / 60, est = per => Math.max(1, Math.round(rawH / per));
-    const jokes = [[2, "can of energy drink consumed", "cans of energy drink consumed"], [6, "pizza devoured", "pizzas devoured"], [10, "rage-quit", "rage-quits"], [3, "“one more game”", "“one more game”s"], [8, "headset hair day", "headset hair days"]]
-      .map(j => ({ n: est(j[0]), one: j[1], many: j[2] })).sort(() => Math.random() - .5).slice(0, 3);
-    $("#f2-strip").innerHTML = `<div class="fstat"><div class="wrap">Our members have tracked <b>${nf.format(Math.round(rawH))}</b> hours<div class="fun">${jokes.map(j => `~<b>${nf.format(j.n)}</b> ${j.n === 1 ? j.one : j.many}*`).join(" · ")}<small>*estimated, very scientifically</small></div><div class="fun">${nf.format(s.registered || 0)} registered player${s.registered === 1 ? "" : "s"} · ${nf.format(s.online || 0)} online now</div></div></div>`;
+  }));
+  const obHide = $("[data-ob-hide]", inn);
+  if (obHide) obHide.addEventListener("click", () => { localStorage.setItem("fl_ob_hide", "1"); const box = $(".onboard", inn); if (box) box.remove(); });
+  fillDownload();
+};
+
+pages.download = async () => {
+  fillDownload();
+  const box = $("[data-dl-notes]");
+  if (!box) return;
+  try {
+    const r = await fetch(API + "/changelog");
+    const d = r.ok ? await r.json() : { entries: [] };
+    const apps = (d.entries || []).filter(e => e.area === "App").slice(0, 2);
+    const sites = (d.entries || []).filter(e => e.area !== "App").slice(0, 1);
+    const notes = apps.concat(apps.length < 2 ? sites : []).slice(0, 2);
+    if (!notes.length) { box.innerHTML = `<article class="card note"><div class="nh"><b>Release notes</b></div><p class="empty">Release notes will show here when they are available. <a href="/changelog">View changelog</a>.</p></article>`; return; }
+    box.innerHTML = notes.map(e => {
+      const items = [].concat(e.new || [], e.changes || [], e.fixes || []).slice(0, 4);
+      return `<article class="card note"><div class="nh"><b>${esc(e.version || e.label || "App")}</b><span>${esc(e.label || e.date || "")}</span></div><ul>${items.map(i => `<li>${esc(String(i).replace(/^- /, ""))}</li>`).join("")}</ul></article>`;
+    }).join("");
+  } catch (e) {
+    box.innerHTML = `<article class="card note"><div class="nh"><b>Release notes</b></div><p class="empty">Couldn't load release notes. <a href="/changelog">View changelog</a>.</p></article>`;
   }
 };
-pages.download = () => fillDownload();
+
 pages.games = async () => {
   const root = document.querySelector(".games-page");
   if (!root) return;
-  const upd = root.querySelector("[data-updates]");
-  const box = root.querySelector(".g-search-box");
-  const q = root.querySelector("#games-q");
-  const hint = root.querySelector("[data-hint]");
-  const tryRow = root.querySelector("[data-try]");
-  const list = root.querySelector("[data-list]");
-  const none = root.querySelector("[data-none]");
-  const refine = root.querySelector("[data-refine]");
-  const suggest = root.querySelector("#games-suggest");
-  const form = root.querySelector("#games-req");
-  const askOut = root.querySelector(".g-ask-out");
-  const askLink = root.querySelector("[data-ask-in]");
-  const updDate = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric" });
+  const list = $("[data-list]", root), pager = $("[data-pager]", root);
+  const q = $("#games-q", root), genreSel = $("#games-genre", root), sortSel = $("#games-sort", root);
+  const form = $("#games-req", root), askOut = $(".g-ask-out", root);
+  const PER = 18;
+  let all = [], hours = {}, genres = {}, plats = {}, page = 1, view = "list";
+  const fold = s => (s || "").toLowerCase();
   try {
-    const u = await api("/games/updates");
-    const rows = u.updates || [];
-    upd.innerHTML = rows.length
-      ? `<ul class="g-upd">${rows.map(e => `<li><time>${updDate.format(new Date(e.at))}</time><span>${e.game_id ? gameLink(e.game_id, e.game_name || e.summary, null, esc(e.summary)) : esc(e.summary)}</span></li>`).join("")}</ul>`
-      : `<p class="empty">No catalogue updates yet.</p>`;
+    const [cat, tab] = await Promise.all([
+      fetch(API + "/games/catalogue").then(r => { if (!r.ok) throw new Error("Could not load the games list."); return r.json(); }),
+      api("/games/tab").catch(() => ({ most_played: [], ranked: [] }))
+    ]);
+    all = (cat.games || []).map(g => Array.isArray(g) ? { id: g[0], name: g[1], appid: g[2], slug: g[3], genre: genreLabel(g[4]), plat: platLabel(g[5]) } : { ...g, genre: genreLabel(g.genre), plat: platLabel(g.plat) });
+    (tab.ranked || tab.most_played || []).forEach(g => { hours[g.game_id] = g.minutes || 0; });
+    all.forEach(g => { if (g.genre && g.genre !== "—") genres[g.genre] = 1; });
+    const glist = Object.keys(genres).sort();
+    if (genreSel) genreSel.innerHTML = `<option value="">All genres</option>` + glist.map(g => `<option value="${esc(g)}">${esc(g)}</option>`).join("");
+    const gameTotal = all.length || cat.total || 0;
+    $$("[data-game-count]").forEach(el => { el.textContent = nf.format(gameTotal); });
+    if (q) q.placeholder = "Search " + nf.format(gameTotal) + " supported games";
   } catch (e) {
-    upd.innerHTML = `<p class="empty">${esc(e.message || "Could not load updates.")}</p>`;
+    list.innerHTML = `<p class="alert err" style="margin:18px">${esc(e.message)}</p>`;
+    return;
   }
+  await loadIcons(all.slice(0, 40).map(g => g.id));
 
-  const LIMIT = 50;
-  const SUGGEST = 8;
-  const MIN = 2;
-  const ALIASES = {
-    cs2: "counter strike 2",
-    gta: "grand theft auto",
-    wow: "world of warcraft",
-    pubg: "battlegrounds",
-    cod: "call of duty",
-    lol: "league of legends",
-    ff: "final fantasy",
-    r6: "rainbow six"
-  };
-  const TRIES = ["Call of Duty", "World of Warcraft", "Counter-Strike", "GTA", "Final Fantasy"];
-  const fold = s => (s || "").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[™®©]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-  const nameNorm = s => fold(s);
-  const romanVars = s => {
-    const out = new Set([s]);
-    [["iii", "3"], ["ii", "2"], ["iv", "4"]].forEach(([rom, num]) => {
-      if (new RegExp(`\\b${rom}\\b`).test(s)) out.add(s.replace(new RegExp(`\\b${rom}\\b`, "g"), num));
-      if (new RegExp(`\\b${num}\\b`).test(s)) out.add(s.replace(new RegExp(`\\b${num}\\b`, "g"), rom));
-    });
-    return [...out];
-  };
-  const expand = raw => {
-    const f = fold(raw);
-    const out = new Set(romanVars(f));
-    if (ALIASES[f]) romanVars(ALIASES[f]).forEach(v => out.add(v));
-    const swapped = f.split(" ").map(w => ALIASES[w] || w).join(" ");
-    if (swapped !== f) romanVars(swapped).forEach(v => out.add(v));
-    return [...out].filter(Boolean);
-  };
-  const dist = (a, b, max) => {
-    if (a === b) return 0;
-    if (Math.abs(a.length - b.length) > max) return max + 1;
-    const prev = new Array(b.length + 1);
-    for (let j = 0; j <= b.length; j++) prev[j] = j;
-    for (let i = 1; i <= a.length; i++) {
-      let last = prev[0], min = (prev[0] = i);
-      for (let j = 1; j <= b.length; j++) {
-        const cur = prev[j];
-        prev[j] = a[i - 1] === b[j - 1] ? last : 1 + Math.min(last, prev[j], prev[j - 1]);
-        last = cur;
-        if (prev[j] < min) min = prev[j];
-      }
-      if (min > max) return max + 1;
+  const filtered = () => {
+    const term = fold((q && q.value) || "");
+    const gen = genreSel && genreSel.value;
+    let rows = all.filter(g => (!term || fold(g.name).includes(term) || fold(g.id).includes(term)) && (!gen || (g.genre || "") === gen));
+    const sort = (sortSel && sortSel.value) || "week";
+    if (sort === "name") rows.sort((a, b) => a.name.localeCompare(b.name));
+    else {
+      const hot = rows.filter(g => (hours[g.id] || 0) > 0).sort((a, b) => (hours[b.id] || 0) - (hours[a.id] || 0) || a.name.localeCompare(b.name));
+      const cold = rows.filter(g => !(hours[g.id] > 0)).sort((a, b) => a.name.localeCompare(b.name));
+      rows = hot.concat(cold);
     }
-    return prev[b.length];
+    return rows;
   };
-  const fuzzy = (n, q) => {
-    if (q.length < 3) return false;
-    const max = q.length >= 6 ? 2 : 1;
-    if (n.length >= q.length && dist(n.slice(0, q.length), q, max) <= max) return true;
-    return n.split(" ").some(w => Math.abs(w.length - q.length) <= max && dist(w, q, max) <= max);
-  };
-  const startsWord = (n, q) => n.startsWith(q) && (n.length === q.length || n[q.length] === " ");
-  const wordStart = (n, q) => {
-    const qw = q.split(" ").filter(Boolean), nw = n.split(" ").filter(Boolean);
-    if (!qw.length) return false;
-    if (qw.length === 1) return nw.some(w => w.startsWith(qw[0]));
-    for (let i = 0; i <= nw.length - qw.length; i++) {
-      if (qw.every((w, k) => {
-        const nwWord = nw[i + k];
-        const last = k === qw.length - 1;
-        return last ? nwWord.startsWith(w) : startsWord(nwWord, w);
-      })) return true;
+  const render = async () => {
+    const rows = filtered();
+    const pagesN = Math.max(1, Math.ceil(rows.length / PER));
+    if (page > pagesN) page = pagesN;
+    const slice = rows.slice((page - 1) * PER, page * PER);
+    await loadIcons(slice.map(g => g.id));
+    const top = Math.max(1, ...rows.map(g => hours[g.id] || 0));
+    const weeklySort = ((sortSel && sortSel.value) || "week") === "week";
+    if (view === "grid") {
+      list.innerHTML = `<div class="ggrid">${slice.map(g => `<a class="gcard" href="${gameHref(g.id, g.name, g.slug)}"><div class="art" style="background-image:url(${gartUrl(g.id)})"></div><div class="bd"><b>${esc(g.name)}</b><span>${esc(g.genre || "Windows")} · ${hours[g.id] ? ((hours[g.id] / 60).toFixed(1) + " h · past 7 days") : "No hours in the past 7 days"}</span></div></a>`).join("") || `<p class="empty">No games match.</p>`}</div>`;
+    } else {
+      list.innerHTML = `<table class="ct gl"><thead><tr><th class="rk">#</th><th>Game</th><th class="gen">Genre</th><th class="plat">Platform</th><th class="bar">Relative activity</th><th class="n">Hours · past 7 days</th></tr></thead><tbody>
+        ${slice.map((g, i) => {
+          const idx = (page - 1) * PER + i;
+          const mins = hours[g.id] || 0;
+          const ranked = weeklySort && mins > 0;
+          const rank = ranked ? String(idx + 1).padStart(2, "0") : "";
+          return `<tr><td class="rk">${rank}</td><td class="g"><div class="gi">${icon(g.id, g.name, "ic")}${gameLink(g.id, g.name, g.slug)}</div></td><td class="gen">${esc(g.genre || "—")}</td><td class="plat">${esc(g.plat || "Windows")}</td><td class="bar"><div class="hb">${mins ? `<i class="${idx === 0 && ranked ? "top" : ""}" style="width:${Math.max(3, Math.round(mins / top * 100))}%"></i>` : ""}</div></td><td class="n${mins ? "" : " dim"}">${mins ? (mins / 60).toFixed(1) + " h" : "–"}</td></tr>`;
+        }).join("") || `<tr><td colspan="6" class="empty">No games match.</td></tr>`}
+      </tbody></table>`;
     }
-    return false;
+    const from = rows.length ? (page - 1) * PER + 1 : 0, to = Math.min(page * PER, rows.length);
+    pager.hidden = false;
+    pager.innerHTML = `<span class="pginfo">${nf.format(from)}–${nf.format(to)} of ${nf.format(rows.length)}</span><div class="pgs">
+      <button type="button" class="pg" data-p="${page - 1}" ${page <= 1 ? "disabled" : ""}>‹ Prev</button>
+      ${Array.from({ length: pagesN }, (_, i) => i + 1).filter(n => n === 1 || n === pagesN || Math.abs(n - page) <= 1).map((n, i, arr) => `${i && n - arr[i - 1] > 1 ? `<span class="pg dim">…</span>` : ""}<button type="button" class="pg${n === page ? " on" : ""}" data-p="${n}">${n}</button>`).join("")}
+      <button type="button" class="pg" data-p="${page + 1}" ${page >= pagesN ? "disabled" : ""}>Next ›</button></div>`;
   };
-  // 4 prefix, 3 word-start, 2 contains, 1 fuzzy, 0 none
-  const rank = (name, raw) => {
-    let best = 0;
-    const nVars = romanVars(fold(name));
-    for (const qv of expand(raw)) {
-      for (const n of nVars) {
-        if (startsWord(n, qv)) return 4;
-        if (wordStart(n, qv)) best = Math.max(best, 3);
-        else if (n.includes(qv)) best = Math.max(best, 2);
-        else if (fuzzy(n, qv)) best = Math.max(best, 1);
-      }
-    }
-    return best;
-  };
-  const highlight = (name, raw) => {
-    const qs = expand(raw).sort((a, b) => b.length - a.length);
-    const lower = name.toLowerCase();
-    for (const qv of qs) {
-      const i = lower.indexOf(qv);
-      if (i >= 0) return esc(name.slice(0, i)) + "<mark>" + esc(name.slice(i, i + qv.length)) + "</mark>" + esc(name.slice(i + qv.length));
-    }
-    // Folded match: walk the original and mark the span that folds to the first query variant.
-    const target = qs[0];
-    if (!target) return esc(name);
-    let built = "", fi = 0, start = -1, end = -1, acc = "";
-    for (let i = 0; i < name.length; i++) {
-      const f = fold(name[i]);
-      if (!f) continue;
-      if (start < 0 && target[fi] && f === target[fi]) { start = i; fi++; acc = f; if (fi === target.length) { end = i + 1; break; } }
-      else if (start >= 0) {
-        if (target[fi] && (acc + f) === target.slice(0, fi + 1)) { fi++; acc += f; if (fi === target.length) { end = i + 1; break; } }
-        else if (f === target[0]) { start = i; fi = 1; acc = f; }
-        else { start = -1; fi = 0; acc = ""; }
-      }
-    }
-    if (start >= 0 && end > start) return esc(name.slice(0, start)) + "<mark>" + esc(name.slice(start, end)) + "</mark>" + esc(name.slice(end));
-    return esc(name);
-  };
-  const letterOf = name => {
-    const ch = [...(name || "")].find(c => /\p{L}|\p{N}/u.test(c));
-    return (ch || "?").toUpperCase();
-  };
-  const thumbHtml = g => {
-    const app = g[2] ? ` data-appid="${esc(String(g[2]))}"` : "";
-    return `<span class="g-thumb" aria-hidden="true"${app} style="background:${artGrad(g[1])}"><span class="g-letter">${esc(letterOf(g[1]))}</span></span>`;
-  };
-  const paintThumbs = scope => {
-    requestAnimationFrame(() => {
-      $$(".g-row[data-id]", scope).forEach(row => {
-        const box = row.querySelector(".g-thumb");
-        if (!box || box.querySelector("img")) return;
-        const sources = [];
-        // The slot is a 92x43 capsule, so a known Steam header fills it first.
-        // The site's cached/curated icon is next; a 404 leaves the lettered tile.
-        if (row.dataset.appid) sources.push("/api/v1/art/" + encodeURIComponent(row.dataset.appid) + ".jpg");
-        sources.push("/icons/games/64/" + encodeURIComponent(row.dataset.id) + ".png");
-        const img = document.createElement("img");
-        img.width = 92; img.height = 43; img.alt = "";
-        img.loading = box.closest("#games-suggest") ? "eager" : "lazy";
-        img.decoding = "async";
-        let i = 0;
-        const next = () => {
-          if (i >= sources.length) { img.remove(); return; }
-          const u = sources[i++];
-          img.classList.toggle("sq", u.includes("/icons/games/"));
-          img.src = u;
-        };
-        img.addEventListener("error", next);
-        img.addEventListener("load", () => img.classList.add("on"), { once: true });
-        box.appendChild(img);
-        next();
-      });
-    });
-  };
-  const rowHtml = (g, raw, extra) =>
-    `<a class="g-row glink" href="${gameHref(g[0], g[1], g[3])}" title="${esc(g[1])}" data-id="${esc(g[0])}"${g[2] ? ` data-appid="${esc(String(g[2]))}"` : ""}>${thumbHtml(g)}<span class="g-name">${raw ? highlight(g[1], raw) : esc(g[1])}</span>${extra || ""}</a>`;
-
-  const readQuery = () => (new URLSearchParams(location.search).get("q") || "");
-  const setUrl = (term, push) => {
-    const url = term.trim() ? "/games?q=" + encodeURIComponent(term.trim()) : "/games";
-    history[push ? "pushState" : "replaceState"]({ q: term }, "", url);
-    if (askLink) askLink.setAttribute("href", "/login?next=" + encodeURIComponent(term.trim() ? "/games?q=" + term.trim() : "/games"));
-  };
-
-  let all = [];
-  let active = -1;
-  let suggestions = [];
-  let trendingIds = new Set();
-  const trendTag = id => trendingIds.has(id) ? `<span class="trend-tag">Trending</span>` : "";
-
-  const closeSuggest = () => {
-    suggest.hidden = true; suggest.innerHTML = ""; active = -1; suggestions = [];
-    q.setAttribute("aria-expanded", "false");
-    q.removeAttribute("aria-activedescendant");
-  };
-  const moveActive = dir => {
-    if (!suggestions.length) return;
-    active = (active + dir + suggestions.length) % suggestions.length;
-    $$("li", suggest).forEach((li, i) => li.setAttribute("aria-selected", i === active ? "true" : "false"));
-    const on = suggest.children[active];
-    if (on) { q.setAttribute("aria-activedescendant", on.id); on.scrollIntoView({ block: "nearest" }); }
-  };
-  const pickSuggestion = i => {
-    const g = suggestions[i]; if (!g) return;
-    const href = gameHref(g[0], g[1], g[3]);
-    if (href) { location.href = href; return; }
-    q.value = g[1];
-    closeSuggest();
-    setUrl(g[1], true);
-    render();
-  };
-  const showSuggest = (term, hits) => {
-    suggestions = hits.slice(0, SUGGEST);
-    if (!suggestions.length || fold(term).length < MIN) { closeSuggest(); return; }
-    suggest.innerHTML = suggestions.map((g, i) =>
-      `<li id="gsug-${i}" role="option" aria-selected="${i === 0 ? "true" : "false"}">${rowHtml(g, term, trendTag(g[0]))}</li>`
-    ).join("");
-    suggest.hidden = false;
-    active = 0;
-    q.setAttribute("aria-expanded", "true");
-    q.setAttribute("aria-activedescendant", "gsug-0");
-    paintThumbs(suggest);
-  };
-
-  const offerRequest = term => {
-    none.hidden = false;
-    none.innerHTML = `No games match “${esc(term)}”. You can request it below.`;
-    if (form) {
-      form.name.value = term.slice(0, 80);
-      form.name.dispatchEvent(new Event("input"));
-    }
-    root.querySelector(".g-ask")?.scrollIntoView({ block: "nearest" });
-  };
-
-  function render() {
-    const term = (q.value || "").trim();
-    const f = fold(term);
-    closeSuggest();
-    refine.hidden = true;
-    if (f.length < MIN) {
-      list.hidden = true; list.innerHTML = "";
-      none.hidden = true; none.textContent = "";
-      if (tryRow) tryRow.hidden = false;
-      setUrl("", false);
-      return;
-    }
-    if (tryRow) tryRow.hidden = true;
-    const scored = [];
-    for (const g of all) {
-      const r = rank(g[1], term);
-      if (r) scored.push([r, g]);
-    }
-    scored.sort((a, b) => b[0] - a[0] || a[1][1].localeCompare(b[1][1]));
-    const strong = scored.filter(x => x[0] >= 2);
-    const used = strong.length ? strong : scored;
-    const total = used.length;
-    if (!total) {
-      list.hidden = true; list.innerHTML = "";
-      offerRequest(term);
-      return;
-    }
-    none.hidden = true; none.textContent = "";
-    const shown = used.slice(0, LIMIT).map(x => x[1]);
-    list.hidden = false;
-    list.innerHTML = shown.map(g => rowHtml(g, term, trendTag(g[0]))).join("");
-    paintThumbs(list);
-    refine.hidden = total <= LIMIT;
-    if (total > LIMIT) refine.textContent = `Showing ${LIMIT} of ${total.toLocaleString("en")} matches. Refine your search to see more.`;
-  }
-
-  try {
-    const r = await fetch(API + "/games/catalogue", { headers: { Accept: "application/json" } });
-    if (!r.ok) throw new Error("Could not load the games list.");
-    const d = await r.json();
-    all = (d.games || []).map(g => Array.isArray(g) ? g : [g.id, g.name, g.steam_appid, g.slug]);
-    const n = d.total || all.length;
-    if (hint) hint.textContent = "Search " + n.toLocaleString("en") + " supported games";
-    if (tryRow) {
-      tryRow.hidden = false;
-      tryRow.innerHTML = "Try: " + TRIES.map(s => `<button type="button" data-try-q="${esc(s)}">${esc(s)}</button>`).join("");
-    }
-    const initial = readQuery();
-    if (initial) { q.value = initial; render(); }
-    else q.focus();
-    loadTabExtras();
-  } catch (e) {
-    if (hint) hint.textContent = e.message || "Could not load the games list.";
-  }
-
-  let timer;
-  const onType = () => {
-    const term = q.value;
-    setUrl(term, false);
-    const f = fold(term);
-    if (f.length < MIN) { render(); return; }
-    render();
-    // Re-open suggestions after render() closes them, from the same ranking.
-    const scored = [];
-    for (const g of all) {
-      const r = rank(g[1], term);
-      if (r) scored.push([r, g]);
-    }
-    scored.sort((a, b) => b[0] - a[0] || a[1][1].localeCompare(b[1][1]));
-    const strong = scored.filter(x => x[0] >= 2);
-    showSuggest(term, (strong.length ? strong : scored).map(x => x[1]));
-  };
-  q.addEventListener("input", () => { clearTimeout(timer); timer = setTimeout(onType, 60); });
-  q.addEventListener("keydown", e => {
-    if (e.key === "ArrowDown") { e.preventDefault(); if (suggest.hidden) onType(); else moveActive(1); }
-    else if (e.key === "ArrowUp") { e.preventDefault(); moveActive(-1); }
-    else if (e.key === "Enter") {
-      if (!suggest.hidden && active >= 0) { e.preventDefault(); pickSuggestion(active); }
-    } else if (e.key === "Escape") { if (!suggest.hidden) { e.preventDefault(); closeSuggest(); } }
-  });
-  suggest.addEventListener("mousedown", e => {
-    const li = e.target.closest("li"); if (!li) return;
-    e.preventDefault();
-    pickSuggestion([...suggest.children].indexOf(li));
-  });
-  document.addEventListener("click", e => { if (box && !box.contains(e.target)) closeSuggest(); });
-  tryRow.addEventListener("click", e => {
-    const b = e.target.closest("[data-try-q]"); if (!b) return;
-    q.value = b.dataset.tryQ;
-    setUrl(q.value, true);
-    render();
-    q.focus();
-  });
-  window.addEventListener("popstate", () => {
-    const term = readQuery();
-    if (q.value !== term) q.value = term;
-    render();
-  });
-
-
-  const artThumb = (id, name, appid) => {
-    const srcs = [];
-    if (appid) srcs.push("/api/v1/art/" + appid + ".jpg");
-    if (id) srcs.push("/api/v1/game-art/" + encodeURIComponent(id) + ".jpg");
-    const letter = `<span class="g-letter">${initial(name)}</span>`;
-    return `<div class="art">${srcs.length ? `<img src="${esc(srcs[0])}" alt="" loading="lazy" data-broken-remove>` : letter}`;
-  };
-  const tile = (g, i, hours, tag, ranked) => {
-    const href = gameHref(g.game_id, g.name, g.slug);
-    const img = artThumb(g.game_id, g.name, g.steam_appid);
-    const rk = ranked === false ? "" : `<span class="rk">#${i + 1}</span>`;
-    return `<a class="tile2" href="${href}">${img}${rk}${tag ? `<span class="trend-tag">Trending</span>` : ""}<span class="nmx">${esc(g.name)}</span></div>${hours != null ? `<div class="st"><b>${hrsShort(g.minutes)} h</b> this week</div>` : `<div class="st">New on the list</div>`}</a>`;
-  };
-  async function loadTabExtras() {
-    const mostEl = root.querySelector("[data-most-played]");
-    const newEl = root.querySelector("[data-new-list]");
-    let tab = null;
-    try { tab = await api("/games/tab"); } catch (e) { return; }
-    trendingIds = new Set(tab.trending || []);
-    const most = tab.most_played || [];
-    if (mostEl) {
-      if (!most.length) mostEl.hidden = true;
-      else {
-        mostEl.hidden = false;
-        root.querySelector("[data-most-body]").innerHTML = `<div class="tr">${most.map((g, i) => tile(g, i, g.minutes, trendingIds.has(g.game_id))).join("")}</div>`;
-      }
-    }
-    const fresh = tab.new_to_list || [];
-    if (newEl) {
-      if (!fresh.length) newEl.hidden = true;
-      else {
-        newEl.hidden = false;
-        root.querySelector("[data-new-body]").innerHTML = `<div class="tr">${fresh.map((g, i) => tile(g, i, null, trendingIds.has(g.game_id), false)).join("")}</div>`;
-      }
-    }
-  }
+  const reset = () => { page = 1; render(); };
+  if (q) q.addEventListener("input", reset);
+  if (genreSel) genreSel.addEventListener("change", reset);
+  if (sortSel) sortSel.addEventListener("change", reset);
+  $$("[data-view]", root).forEach(b => b.addEventListener("click", () => { view = b.dataset.view; $$("[data-view]", root).forEach(x => x.classList.toggle("on", x === b)); render(); }));
+  pager.addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (!b || b.disabled) return; page = Number(b.dataset.p); render(); window.scrollTo(0, 0); });
+  render();
 
   const signedIn = !!(token() && me());
   if (form) form.hidden = !signedIn;
@@ -1815,34 +1593,36 @@ pages.games = async () => {
     loadTurnstile();
     const listed = form.querySelector("[data-listed]");
     const msg = form.querySelector("[data-ask-msg]");
-    const nameIn = form.name;
-    const already = () => {
-      const n = nameNorm(nameIn.value);
-      const hit = n && all.find(([, name]) => nameNorm(name) === n);
-      if (hit) { listed.hidden = false; listed.innerHTML = "Already listed: " + gameLink(hit[0], hit[1], hit[3]); form.querySelector("[type=submit]").disabled = true; }
-      else { listed.hidden = true; listed.textContent = ""; form.querySelector("[type=submit]").disabled = false; }
-    };
-    nameIn.addEventListener("input", already);
     form.addEventListener("submit", async e => {
       e.preventDefault();
-      already();
-      if (form.querySelector("[type=submit]").disabled) return;
       const btn = form.querySelector("[type=submit]");
       btn.disabled = true; msg.hidden = true;
       try {
-        const r = await api("/games/requests", { method: "POST", body: {
-          name: form.name.value.trim(),
-          exe_or_link: form.exe_or_link.value.trim(),
-          note: form.note.value.trim(),
-          turnstile: turnstileToken(form)
-        }});
-        if (r.already_listed) { listed.hidden = false; listed.textContent = "Already listed: " + r.game.name; showOk(msg, "That game is already on the list."); }
+        const r = await api("/games/requests", { method: "POST", body: { name: form.name.value.trim(), exe_or_link: form.exe_or_link.value.trim(), note: form.note.value.trim(), turnstile: turnstileToken(form) } });
+        if (r.already_listed) showOk(msg, "That game is already on the list.");
         else if (r.already_requested) showOk(msg, "That's already on the request list. We've noted another report.");
         else { showOk(msg, "Thanks — we've got your request."); form.exe_or_link.value = ""; form.note.value = ""; }
       } catch (x) { showErr(msg, x); }
-      finally { btn.disabled = false; turnstileReset(); already(); }
+      finally { btn.disabled = false; turnstileReset(); }
     });
   }
+};
+
+pages.players = async () => {
+  const form = $("#players-find");
+  if (form) form.addEventListener("submit", e => {
+    e.preventDefault();
+    const q = (form.q.value || "").trim().replace(/^@/, "");
+    if (q) location.href = "/u/" + encodeURIComponent(q);
+  });
+  const box = $("[data-players-list]");
+  try {
+    const h = await api("/home?tz=" + encodeURIComponent(TZ));
+    const rows = h.top_players || [];
+    box.innerHTML = rows.length ? `<table class="ct"><thead><tr><th class="rk">#</th><th>Player</th><th>Top game</th><th class="n">Hours · past 7 days</th></tr></thead><tbody>
+      ${rows.map((r, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td><a href="/u/${encodeURIComponent(r.handle)}">${esc(r.display_name || r.handle)}</a></td><td>${esc(r.top_game || "—")}</td><td class="n">${h1(r.tenths)}</td></tr>`).join("")}
+      </tbody></table>` : `<p class="empty" style="padding:18px">No public players with hours in the past 7 days yet.</p>`;
+  } catch (e) { box.innerHTML = `<p class="alert err" style="margin:18px">${esc(e.message)}</p>`; }
 };
 
 
@@ -2202,6 +1982,11 @@ pages.profile = async () => {
       : `<div class="narrow alert err">${esc(e.message)}</div>`;
     return;
   }
+  let weekGames = [];
+  try {
+    const wr = await api("/users/" + encodeURIComponent(handle) + "/profile?show=games&sort=week&limit=8&tz=" + encodeURIComponent(TZ), { keepSession: true });
+    weekGames = (wr && wr.games) || [];
+  } catch (e) { weekGames = []; }
   // old username (renamed by staff): show the new address
   if (p.handle && p.handle.toLowerCase() !== String(handle).toLowerCase()) history.replaceState(null, "", "/u/" + encodeURIComponent(p.handle) + (wowDeep ? "/wow/" + bits[2] + "/" + encodeURIComponent(bits[3]) : wowAll ? "/wow" : msPage ? "/milestones" : "") + location.search + location.hash);
   if (p.private) {
@@ -2398,12 +2183,12 @@ pages.profile = async () => {
   const total = p.overall ? p.overall.total_min : 0;
 
   let actions = "";
-  if (p.relation === "none") actions = `<button class="btn blue" data-add>+ Add friend</button>`;
-  else if (p.relation === "outgoing") actions = `<span class="btn" aria-disabled="true">Friend request sent</span>`;
-  else if (p.relation === "incoming") actions = `<button class="btn dl" data-accept>Accept friend request</button>`;
-  else if (self) actions = `<a class="btn" href="/settings">Edit profile</a> <button class="btn" type="button" data-share>Share profile</button>`;
-  else if (p.relation === "friend") actions = `<span class="btn" aria-disabled="true">✓ Friends</span>`;
-  else if (p.relation === "public" && !token()) actions = `<a class="btn blue" href="/signup">Join Fraglink to add ${esc(p.handle)}</a>`;
+  if (p.relation === "none") actions = `<button class="btn pri" data-add>Add friend</button> <button class="btn" type="button" data-share>Share</button>`;
+  else if (p.relation === "outgoing") actions = `<span class="btn" aria-disabled="true">Request sent</span> <button class="btn" type="button" data-share>Share</button>`;
+  else if (p.relation === "incoming") actions = `<button class="btn pri" data-accept>Accept</button> <button class="btn" type="button" data-share>Share</button>`;
+  else if (self) actions = `<a class="btn" href="/settings">Edit profile</a> <button class="btn" type="button" data-share>Share</button>`;
+  else if (p.relation === "friend") actions = `<span class="btn" aria-disabled="true">Friends</span> <button class="btn" type="button" data-share>Share</button>`;
+  else if (p.relation === "public" && !token()) actions = `<a class="btn pri" href="/login?next=${encodeURIComponent(location.pathname)}">Add friend</a> <button class="btn" type="button" data-share>Share</button>`;
 
   const st = pres ? pres.status : null;
   const line = presenceLine(pres, true);
@@ -2415,14 +2200,31 @@ pages.profile = async () => {
     return l.url ? `<a class="lb" href="${esc(l.url)}" target="_blank" rel="noopener" style="--bc:${col}" data-tip="${tip}" aria-label="${tip}">${inner}</a>` : `<span class="lb" tabindex="0" style="--bc:${col}" data-tip="${tip}" aria-label="${tip}">${inner}</span>`;
   }).join("")}</div>` : "";
   const np = "";
-  const sec = (title, body, right, cls, id) => `<section class="panel sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><h2>${htab(title, right ? `<span class="more">${right}</span>` : "")}</h2>${body}</section>`;
+  const sec = (title, body, right, cls, id) => `<section class="card sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><div class="ch"><h2>${title}</h2>${right ? `<span class="more">${right}</span>` : ""}</div>${body}</section>`;
   const report = !self && token() ? `<div class="avlinks">${p.avatar && p.avatar.kind === "upload" ? `<a href="#" class="report" data-report>Report picture</a>` : ""}<a href="#" class="report flagit" data-report-profile>&#9873; Report this profile</a></div>` : "";
   const kpi = `<div class="kpi">${p.history_visible ? `<div><b>${total > 0 && total < 60 ? "&lt;1" : nf.format(Math.round(total / 60))}</b><span>Total hours</span></div><div${p.overall.week_label ? ` title="Tracked hours, ${esc(p.overall.week_label)}"` : ""}><b>${p.overall.tenths_7d != null ? (p.overall.tenths_7d / 10).toFixed(1) : hrsShort(p.overall.minutes_7d)}</b><span>Past 7 days</span></div>` : ""}${self || Array.isArray(p.friends) ? `<a href="${self ? "/friends" : "#friends"}" class="kf"><b>${p.friend_count}</b><span>Friends</span></a>` : `<div><b>${p.friend_count}</b><span>Friends</span></div>`}</div>`;
   const nick = p.display_name || p.handle, prevs = (p.previous_names || []).filter(n => n.toLowerCase() !== nick.toLowerCase() && n.toLowerCase() !== p.handle.toLowerCase());
-  const head = `<section class="ph${bannerG ? "" : " noart"}"${bannerG ? ` style="background:${artBg(bannerG.game_id, bannerG.name)}"` : ""}><div class="inr">
-      <div>${avatar(p.avatar, 184)}${report}</div>
-      <div class="who"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
-      <div class="sub hero-status">${sub}</div>${badges}<div class="acts">${actions}</div></div>${kpi}</div></section>`;
+  const loc = [p.location ? esc(p.location) : (p.country ? esc(countryName(p.country)) : ""), flag(p.country)].filter(Boolean).join(" ");
+  const links = (p.linked || []).filter(l => BRAND[l.provider]).map(l => `<span class="lk"><b>${esc(BRAND[l.provider][0])}</b> ${esc(linkedLabel(l))}</span>`).join("");
+  const head = `<section class="pbanner"><div class="art" style="background-image:url(${bannerG && gartUrl(bannerG.game_id) ? gartUrl(bannerG.game_id) : "/assets/hero-fraglink.webp"})"></div><div class="fd"></div><div class="grain"></div>
+    <div class="wrap"><div class="pid">
+      <div class="av big">${avatar(p.avatar, 132)}</div>
+      <div class="pinfo"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
+        <div class="status hero-status" title="${esc(line.title)}">${presenceMark(line, pres)}${line.html}</div>
+        <div class="meta">${[p.member_since ? "Member since " + fullDate.format(new Date(p.member_since)) : "", loc, p.friend_count != null ? p.friend_count + " friend" + (p.friend_count === 1 ? "" : "s") : ""].filter(Boolean).join(" · ")}</div>
+        ${links ? `<div class="links">${links}</div>` : ""}${report}
+      </div>
+      <div class="pright"><div class="pacts">${actions}</div>
+        <div class="pstats">${p.history_visible ? `<div><b>${total > 0 && total < 60 ? "&lt;1" : nf.format(Math.round(total / 60))}<small>hrs</small></b><span>Total hours</span></div><div><b>${p.overall.tenths_7d != null ? (p.overall.tenths_7d / 10).toFixed(1) : hrsShort(p.overall.minutes_7d)}</b><span>Past 7 days</span></div>` : ""}<div><b>${nf.format(p.games_total || (p.games || []).length)}</b><span>Games</span></div></div>
+      </div>
+    </div>
+    <nav class="stabs" aria-label="Profile sections">
+      <button type="button" class="on" data-ptab="overview">Overview</button>
+      <button type="button" data-ptab="games">Games</button>
+      <button type="button" data-ptab="milestones">Milestones</button>
+      <button type="button" data-ptab="activity">Activity</button>
+      <button type="button" data-ptab="friends">Friends</button>
+    </nav></div></section>`;
 
   const welcome = qs("welcome") && self ? `<div class="alert ok" style="margin-bottom:12px">Welcome to Fraglink. <a href="/download">Download the app</a> and sign in with the same account to start tracking. You can pick a picture in <a href="/settings">Settings</a>.${qs("sent") ? " We sent a link to confirm your email. Can't find it? Check your junk or spam folder." : ""}</div>` : "";
   const pendingDelete = self && p.delete_after ? `<div class="alert err" style="margin-bottom:12px">This account will be deleted on ${fullDate.format(new Date(p.delete_after))}. Sign in again to keep it.</div>` : "";
@@ -2441,16 +2243,26 @@ pages.profile = async () => {
 
   // Details: two-column grid. Status and friend count already live in the banner.
   const kv = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
-  const loc = [p.location ? esc(p.location) : (p.country ? esc(countryName(p.country)) : ""), flag(p.country)].filter(Boolean).join(" ");
   const regionVal = p.gaming_region ? esc(p.gaming_region) : (p.country ? `${esc(countryName(p.country))} ${flag(p.country)}` : "");
   const gpItems = [["Genres", p.favorite_genres ? esc(p.favorite_genres) : ""], ["Usually on", p.usually_on ? esc(p.usually_on) : ""], ["Voice chat", p.voice_chat ? esc(p.voice_chat) : ""], ["Region", regionVal]].filter(([, v]) => v);
   const gpref = gpItems.length
     ? `<div class="gpref"><h3>Gaming preferences</h3><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`
     : self ? `<div class="gpref"><h3>Gaming preferences</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
-  const details = sec("Details", `<div class="body"><div class="details-grid">
+  const details = sec("About " + esc(nick), `${p.about ? `<p class="bio">${esc(p.about)}</p>` : ""}<dl class="kv">
+      ${p.age != null ? `<div><dt>Age</dt><dd>${esc(String(p.age))}</dd></div>` : ""}
+      ${p.gaming_style ? `<div><dt>Style</dt><dd>${esc(p.gaming_style)}</dd></div>` : ""}
+      ${main ? `<div><dt>Main game</dt><dd>${gameLink(main.game_id, main.name)}</dd></div>` : ""}
+      ${loc ? `<div><dt>Location</dt><dd>${loc}</dd></div>` : ""}
+    </dl><div class="details-grid" hidden>
       <dl class="kv">${kv("Name", `${esc(nick)}${nick !== p.handle ? ` <span class="mut">(${esc(p.handle)})</span>` : ""}`)}${kv("Location", loc)}${kv("Age", p.age != null ? String(p.age) : "")}${kv("Gender", p.gender ? esc(p.gender) : "")}${kv("Real name", p.real_name ? esc(p.real_name) : "")}</dl>
       <dl class="kv">${kv("Style", p.gaming_style ? esc(p.gaming_style) : "")}${main ? kv("Main game", gameLink(main.game_id, main.name)) : ""}${kv("Member since", p.member_since ? fullDate.format(new Date(p.member_since)) : "")}</dl>
-    </div></div>${p.about ? `<div class="about"><h3>About me</h3><p>${esc(p.about)}</p></div>` : ""}${gpref}`);
+    </div>`, "", "about");
+  const gprefCard = gpItems.length
+    ? sec("Gaming preferences", `<dl class="kv">${gpItems.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl><div class="gpref" hidden><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`)
+    : self ? sec("Gaming preferences", `<div class="body"><p class="gpref-empty">Add your gaming preferences in Settings</p></div>`) : "";
+  const linkedCard = (p.linked || []).filter(l => BRAND[l.provider]).length
+    ? sec("Connected accounts", (p.linked || []).filter(l => BRAND[l.provider]).map(l => `<div class="acct"><span class="pn">${esc(BRAND[l.provider][0])}</span><span>${esc(linkedLabel(l))}</span><span class="ok">Linked</span></div>`).join(""))
+    : "";
   let games, gamesRow;
   if (!p.history_visible && !p.games_visible) {
     const why = p.relation === "friend" || p.relation === "public" ? `${esc(p.handle)} keeps their play history private.` : `Add ${esc(p.handle)} as a friend to see their games and hours.`;
@@ -2463,13 +2275,20 @@ pages.profile = async () => {
       <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm">${live && pres.game_id === g.game_id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(g.last_played_at)}</td></tr>`;
     const many = (p.games_total || p.games.length) > GPAGE;
     games = sec("Games", `
-      <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played this week</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
+      <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played in the past 7 days</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
       <table class="gt" style="width:100%;border-collapse:collapse"><thead><tr>${[["name", "Game", ""], ["week", "Past 7 days", "n"], ["total", "Total", "n"], ["recent", "Last played", "n hide-sm"]].map(([k, l, c]) => `<th class="${c} srt${k === "total" ? " on" : ""}" data-gs="${k}" tabindex="0" role="button" aria-sort="${k === "total" ? "descending" : "none"}" title="Sort by ${l.toLowerCase()}">${l}<i>${k === "total" ? " ▾" : ""}</i></th>`).join("")}</tr></thead>
       <tbody data-gbody>${p.games.map(row).join("")}</tbody>
       <tfoot><tr class="tot"><td>Overall hours</td><td class="n">${w7(p.overall)}</td><td class="n">${hours(p.overall.total_min)}</td><td class="hide-sm"></td></tr></tfoot></table>
       <div data-gpager>${many ? pagerHtml(0, GPAGE, p.games_total) : ""}</div>`, "", "", "games");
     gamesRow = row;
   }
+  const topGames = (p.games || []).slice(0, 8);
+  const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
+  const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt">
+      <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
+      <tbody>${topGames.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round((g.total_min || 0) / topMax * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${nf.format(Math.round((p.overall && p.overall.total_min || 0) / 60))} h</td><td></td></tr></tfoot>
+    </table>`, `<div class="seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="#" data-ptab="games">All ${nf.format(p.games_total || topGames.length)} games →</a>`);
 
   // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
   let wowc = "";
@@ -2487,7 +2306,8 @@ pages.profile = async () => {
   if (M && Array.isArray(M.items) && M.items.length) {
     const total = M.total || 46, earned = M.earned || M.items.length, pct = total ? Math.round(earned * 100 / total) : 0;
     const href = `/u/${encodeURIComponent(p.handle)}/milestones`;
-    ach = sec("Milestones", `<div class="ms-grid">${M.items.slice(0, 6).map((it, i) => `<div class="ms-tile"><div class="msi">${msCrest(it, i)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div><div class="ms-sum"><div class="ms-sum-l">${earned} of ${total} milestones earned<div class="bar"><i style="width:${pct}%"></i></div></div><a href="${href}">See what's next »</a></div>`, `<a href="${href}">All milestones (${earned} / ${total}) »</a>`);
+    const next = (M.catalog || []).find(x => x.closest) || (typeof M.closest === "object" ? M.closest : (M.catalog || []).find(x => x.key === M.closest));
+    ach = sec("Milestones", `<div class="msbar"><i style="width:${pct}%"></i></div><div class="msgrid">${M.items.slice(0, 6).map((it, i) => `<div class="ms">${geoEmblem(it.tier)}<div class="mt"><span class="tier ${esc((it.tier || "").toLowerCase())}">${esc(it.tier || "")}</span><b>${esc(it.title)}</b><span>${esc(it.line || it.detail || "")}</span></div></div>`).join("")}</div>${next ? `<div class="nextms"><span>Next up</span><b>${esc(next.title || "")}</b><span class="num">${esc(next.line || next.detail || "")}</span><div class="hb"><i style="width:${next.progress || 0}%"></i></div><span class="num">${next.progress || 0}%</span></div>` : `<div class="ms-sum"><div class="ms-sum-l">${earned} of ${total} milestones earned<div class="bar"><i style="width:${pct}%"></i></div></div><a href="${href}">All milestones →</a></div>`}`, `<span class="sub2"><b class="num">${earned}</b> of ${total} earned</span><a href="${href}">All milestones →</a>`);
   }
 
   // Mini activity: last 3 days, events + per-game daily totals
@@ -2495,7 +2315,7 @@ pages.profile = async () => {
   (p.events || []).forEach(e => {
     const at = new Date(e.at);
     if (e.kind === "friend") items.push({ at, html: `<span class="ev">&#128101;</span><span><b>${esc(p.display_name || p.handle)}</b> is now friends with <a href="/u/${encodeURIComponent(e.handle)}">${esc(e.display_name || e.handle)}</a></span>` });
-    if (e.kind === "first_play") { const g = e.name ? { game_id: e.game_id, name: e.name } : null; if (g) items.push({ at, html: `${iconLink(g.game_id, g.name)}<span>Played ${isUnlisted(g.game_id) ? "a game" : gameLink(g.game_id, g.name)}</span>` }); }
+    if (e.kind === "first_play") { const g = e.name ? { game_id: e.game_id, name: e.name } : null; if (g) items.push({ at, html: `${iconLink(g.game_id, g.name)}<span>Played <b>${isUnlisted(g.game_id) ? "a game" : gameLink(g.game_id, g.name)}</b></span>` }); }
   });
   const daysM = new Map();
   if (p.history_visible) (p.recent || []).forEach(r => {
@@ -2504,37 +2324,39 @@ pages.profile = async () => {
     const g = daysM.get(k).games, gk = r.game_id + "|" + r.game_name, cur = g.get(gk) || { id: r.game_id, name: r.game_name, secs: 0, at: d };
     cur.secs += r.duration_s || 0; if (d > cur.at) cur.at = d; g.set(gk, cur);
   });
-  daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played ${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)} for ${dur(g.secs)}</span>` })));
+  daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const ACT_CAP = 12;
-  let act = live ? `<div class="ma-day">Now</div><div class="ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing a game now" : `Playing ${gameLink(pres.game_id, pres.game_name)} now`}${pres.session_started_at ? ` <span class="ma-tm">for ${since(pres.session_started_at)}</span>` : ""}</span></div>` : "";
+  let act = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
   let lastDay = "", shown = live ? 1 : 0, extraAct = 0;
   items.forEach(it => {
     const lbl = dayLabel(it.at);
     const hide = shown >= ACT_CAP;
     if (hide) extraAct++;
     const extra = hide ? ` data-extra="1" hidden` : "";
-    act += (lbl !== lastDay ? `<div class="ma-day"${extra}>${lbl}</div>` : "") + `<div class="ma-row"${extra}>${it.html}</div>`;
+    act += (lbl !== lastDay ? `<div class="day ma-day"${extra}>${lbl}</div>` : "") + `<div class="ai ma-row"${extra}>${it.html}</div>`;
     lastDay = lbl;
     shown++;
   });
-  const moreAct = extraAct ? `<div class="seemore"><a href="#" data-actmore>See more »</a></div>` : "";
-  const mini = sec("Recent activity", `<div class="body mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`);
+  const mini = sec("Recent activity", `<div class="act mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}</div>`, extraAct ? `<a href="#" data-actmore>See more →</a>` : "");
 
-  const friendStatus = f => {
-    if (f.game_name) {
-      const ico = f.game_id ? iconLink(f.game_id, f.game_name) : `<span class="gi" title="${esc(f.game_name)}">${initial(f.game_name)}</span>`;
-      return `<div class="gm-st">${ico}<span class="gn" title="${esc(f.game_name)}">${esc(f.game_name)}</span></div>`;
+  const friendLine = f => {
+    const name = f.display_name || f.handle;
+    const href = `/u/${encodeURIComponent(f.handle)}`;
+    let label = "Offline", cls = "off", title = "";
+    if (f.game_name) { label = f.game_name; cls = "ingame"; }
+    else {
+      const listen = f.status !== "offline" ? listenOf(f) : "";
+      if (listen) { label = "Listening"; cls = "online"; title = "Listening to " + listen; }
+      else if (f.status === "online") { label = "Online"; cls = "online"; }
+      else if (f.status === "away") { label = "Away"; cls = "away"; }
     }
-    const listen = f.status !== "offline" ? listenOf(f) : "";
-    if (listen) return `<div class="gm-st listen" title="${esc("Listening to " + listen)}">${spotifyIco()}<span class="gn">${esc(listen)}</span></div>`;
-    const label = f.status === "online" ? "Online" : f.status === "away" ? "Away" : "Offline";
-    const cls = f.status === "online" ? "on" : f.status === "away" ? "away" : "off";
-    return `<div class="fstate ${cls}">${label}</div>`;
+    const badge = f.avatar && f.avatar.kind && f.avatar.kind !== "default" ? friendListAvatar(f.avatar, 30, f.handle, name) : `<span class="fav c${(name.length % 4) + 1}">${esc((name || "?").slice(0, 1).toUpperCase())}</span>`;
+    return `<div class="fr"><a href="${href}">${badge}</a><a href="${href}">${esc(name)}</a><span class="st ${cls}"${title ? ` title="${esc(title)}"` : ""}>${esc(label)}</span></div>`;
   };
-  const fr = Array.isArray(p.friends) ? sec("Friends", `<div class="body">${p.friends.length ? `<div class="flist">${p.friends.map(f => `<div class="fi"><a href="/u/${encodeURIComponent(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}</a><div class="who"><a class="nm" href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${friendStatus(f)}</div></div>`).join("")}</div>` : `<span class="empty">No friends yet.</span>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
+  const fr = Array.isArray(p.friends) ? sec("Friends", `<div>${p.friends.length ? p.friends.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
   const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
-  const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
+  const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
   wireWowPop();
   root.addEventListener("click", e => {
@@ -2545,19 +2367,45 @@ pages.profile = async () => {
     box.innerHTML = rows.slice(0, 6).map(c => wowCard(c)).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   });
-  root.innerHTML = `<div class="pv3">` + head + pendingDelete + welcome + `<div class="g2v"><div class="col">${details}${games}${wowc}${ach}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div>`;
+  const days = weekDays(p);
+  const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 110)}</div><div class="dl7">${days.map(d => `<span>${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`) : "";
+  root.innerHTML = `<div class="profile">` + head + `<div class="wrap">${pendingDelete}${welcome}</div><main class="wrap pbody" data-ptabs>
+    <div class="col-main" data-pane="overview">${mostPlayed}${weekCard}${wowc}${ach}${miniprofile}</div>
+    <aside class="col-side" data-pane="overview">${details}${gprefCard}${mini}${linkedCard}${fr}</aside>
+    <div class="col-main" data-pane="games" hidden>${games}</div>
+    <div class="col-main" data-pane="milestones" hidden>${ach}${miniprofile}</div>
+    <div class="col-main" data-pane="activity" hidden>${mini}</div>
+    <div class="col-main" data-pane="friends" hidden>${fr}</div>
+  </main>${rig ? `<section class="wrap rigbar card">${rig}</section>` : ""}</div>`;
+  $$("[data-ptab]", root).forEach(b => b.addEventListener("click", e => {
+    if (b.tagName === "A") e.preventDefault();
+    $$(".stabs [data-ptab]", root).forEach(x => x.classList.toggle("on", x.dataset.ptab === b.dataset.ptab));
+    const tab = b.dataset.ptab;
+    $$("[data-pane]", root).forEach(el => { el.hidden = tab === "overview" ? el.dataset.pane !== "overview" : el.dataset.pane !== tab; });
+    if (tab === "milestones") location.href = "/u/" + encodeURIComponent(p.handle) + "/milestones";
+  }));
+  $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
+    $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
+    const week = b.dataset.mp === "week";
+    const src = week && weekGames.length ? weekGames : (p.games || []);
+    const rows = src.slice().sort((a, c) => week ? ((c.tenths_7d || 0) - (a.tenths_7d || 0) || (c.total_min || 0) - (a.total_min || 0)) : ((c.total_min || 0) - (a.total_min || 0))).slice(0, 8);
+    const mx = Math.max(1, ...rows.map(g => week ? (g.tenths_7d || 0) : (g.total_min || 0)));
+    const tb = root.querySelector("[data-pane=overview] table.gt tbody");
+    if (!tb) return;
+    tb.innerHTML = rows.map((g, i) => `<tr><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}</td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n">${lastPlayed(g.last_played_at)}</td></tr>`).join("");
+  }));
   WOWAV.fill(root, p.handle);
   if (wowc) pullFreshWowCards();
   $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
-  const actMore = $("[data-actmore]", root);
-  if (actMore) actMore.addEventListener("click", e => {
+  $$("[data-actmore]", root).forEach(actMore => actMore.addEventListener("click", e => {
     e.preventDefault();
-    const box = actMore.closest(".mact"); if (!box) return;
+    const card = actMore.closest(".card");
+    const box = card && $(".mact", card); if (!box) return;
     const open = actMore.dataset.open === "1";
     $$("[data-extra]", box).forEach(el => { el.hidden = open; });
     actMore.dataset.open = open ? "0" : "1";
-    actMore.textContent = open ? "See more »" : "Show less";
-  });
+    actMore.textContent = open ? "See more →" : "Show less";
+  }));
   const rp = $("[data-report-profile]", root);
   if (rp) rp.addEventListener("click", async e => {
     e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;
@@ -2779,7 +2627,7 @@ pages.settings = async () => {
       ${row("Or pick a preset", `<div class="presets">${PRESET_GLYPHS.map((g, i) => `<button type="button" data-preset="${i}" class="${u.avatar.kind === "preset" && u.avatar.preset === i ? "on" : ""}" title="Preset ${i + 1}">${avatar({ kind: "preset", preset: i }, 48)}</button>`).join("")}</div>`, "Your default colour comes from your account.")}
     </div>
     <h3>${htab("Account")}</h3><form ${FA} data-f="name">${msg}<div class="frm">
-      ${row("Username", `<b>${esc(u.handle)}</b> <small style="color:#8a96a3">playfraglink.com/u/${esc(u.handle)}</small>`, "Your sign-in name and profile address. It's permanent; ask staff if it really needs changing.")}
+      ${row("Username", `<b>${esc(u.handle)}</b> <small style="color:#9A9CA0">playfraglink.com/u/${esc(u.handle)}</small>`, "Your sign-in name and profile address. It's permanent; ask staff if it really needs changing.")}
       ${row("Nickname", `<input class="t" name="display_name" maxlength="32" value="${esc(u.display_name || "")}">`, "The name everyone sees, in the app and on the site. Up to 32 characters, 3 changes a day. It can't be someone else's name or look like staff. Leave empty to use your username.")}
       ${row("Email", `${esc(u.email || "")} ${verified}`)}
       ${row("", `<button class="btn dl">Save</button>`)}</div></form>
@@ -3208,6 +3056,8 @@ const featuresReady = fetch(API + "/features", { cache: "no-store" }).then(r => 
 function applyFeatures() {
   document.body.classList.toggle("ff-no-friendreq", !FEATURES.friend_requests);
   document.body.classList.toggle("ff-no-search", !FEATURES.public_profiles);
+  document.body.classList.toggle("signedin", !!token() && document.body.dataset.page === "home");
+  document.body.classList.toggle("profile", document.body.dataset.page === "profile" || document.body.dataset.page === "u");
   const page = document.body.dataset.page, staff = !!(me() && me().staff_role);
   if (FEATURES.maintenance && !staff && page !== "login" && page !== "admin") {
     $("main").innerHTML = `<div class="maint panel"><div class="body"><h1>Down for maintenance</h1><p>We're doing some work on Fraglink. Back soon.</p><p class="muted">News and updates: <a href="https://discord.gg/QbaYRtvADj" rel="noopener">our Discord</a>.</p></div></div>`;

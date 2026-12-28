@@ -9,21 +9,26 @@ const css = fs.readFileSync(path.join(root, 'static', 'assets', 'site.css'), 'ut
 const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8');
 const layout = fs.readFileSync(path.join(root, 'layout.html'), 'utf8');
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
+const download = fs.readFileSync(path.join(root, 'pages', 'download.html'), 'utf8');
+const faq = fs.readFileSync(path.join(root, 'pages', 'faq.html'), 'utf8');
 const build = fs.readFileSync(path.join(root, 'build.py'), 'utf8');
 
-test('navbar logo is 34px and the BETA badge sits inline beside the wordmark', () => {
-  assert.match(layout, /width="160" height="34"/);
-  assert.match(css, /\.logo img\{height:34px;width:auto\}/);
-  assert.match(css, /\.logo \.beta\{position:static;transform:none;/);
-  assert.doesNotMatch(css, /\.logo \.beta\{position:absolute/);
-  const nav = layout.match(/<nav class="nav">[\s\S]*?<\/nav>/)[0];
+test('Option D tokens, self-hosted fonts and corner-bracket nav are in place', () => {
+  assert.match(css, /--bg:#101114/);
+  assert.match(css, /--or:#FF9418/);
+  assert.match(css, /Space Grotesk/);
+  assert.match(css, /IBM Plex Sans/);
+  assert.match(css, /IBM Plex Mono/);
+  assert.match(css, /\.nav a\.on::before/);
+  assert.match(layout, /width="160" height="28"/);
+  const nav = layout.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
   assert.doesNotMatch(nav, /Media/);
-  assert.doesNotMatch(app, /\["media", "\/media", "Media"\]/);
+  assert.doesNotMatch(nav, /Players/);
 });
 
 test('official slogan is Time well played. on the landing hero and in metadata', () => {
-  assert.match(home, /Time well played\./);
-  assert.match(home, /class="slogan-line"/);
+  assert.match(home, /Time well played/);
+  assert.match(home, /played<span class="dot">/);
   assert.match(build, /Time well played\./);
   assert.doesNotMatch(home, /PLAY\. CONNECT\. TRACK\./);
   assert.doesNotMatch(app, /PLAY\. CONNECT\. TRACK\./);
@@ -31,18 +36,27 @@ test('official slogan is Time well played. on the landing hero and in metadata',
 });
 
 test('signed-in home, new-user empty state and profile milestones use live labels', () => {
-  assert.match(app, /panel\("Your week"/);
-  assert.match(app, /Hours per day/);
-  assert.match(app, /Most played this week/);
-  assert.match(app, /Welcome to Fraglink,/);
-  assert.match(app, /Import from Steam/);
-  assert.match(app, /Link Battle\.net/);
-  assert.match(app, /Add your Gaming Rig/);
-  assert.match(app, /sec\("Milestones"/);
+  assert.match(app, /Past 7 days/);
+  assert.match(app, /HOURS PER DAY/);
+  assert.match(app, /Install Fraglink and start playing/);
+  assert.match(app, /Not connected/);
+  assert.match(app, /optional/);
+  assert.match(app, /Edit profile/);
   assert.match(app, /Member since/);
-  assert.match(app, /Played this week/);
   assert.doesNotMatch(app, /FIRST TIME/);
   assert.doesNotMatch(app, /xfire/i);
+  assert.doesNotMatch(app, /More profiles/);
+});
+
+test('download and FAQ copy avoid SmartScreen bypass instructions', () => {
+  assert.match(download, /Designed to avoid interfering with games/);
+  assert.match(download, /What Fraglink sends to its servers/);
+  assert.match(download, /playfraglink.com or the official GitHub Releases/);
+  assert.doesNotMatch(download, /More info/);
+  assert.doesNotMatch(download, /Run anyway/);
+  assert.doesNotMatch(download, /No anticheat risk/);
+  assert.doesNotMatch(faq, /More info → Run anyway/);
+  assert.doesNotMatch(faq, /More info → Run anyway/);
 });
 
 test('gaming preferences editor, profile layout and mockup copy are wired', () => {
@@ -66,38 +80,18 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)", "South Asia \(GMT\+5:30\)", "SEA \(GMT\+8\)"/);
   assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
   assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
-  assert.match(app, /<h3>About me<\/h3>/);
+  assert.match(app, /p\.about \? `<p class="bio">\$\{esc\(p\.about\)\}<\/p>`/);
+  assert.match(app, /About " \+ esc\(nick\)/);
+  assert.match(app, /overall\.days/);
+  assert.doesNotMatch(app, /<h3>About me<\/h3>/);
   assert.match(app, /Media &amp; signatures »/);
-  assert.match(app, /More profiles »/);
-  assert.match(app, /Hover a day for details/);
-  assert.match(app, /This week · /);
-  assert.match(app, /In game/);
   assert.match(app, /cleanSummary/);
-  assert.match(css, /\.nu \.card b\{[^}]*font-size:13px/);
-  assert.match(css, /\.nu \.card \.btn\{flex-shrink:0\}/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.match(app, /data-actmore>See more »/);
+  assert.match(app, /data-actmore>See more →/);
+  assert.doesNotMatch(app, /See more »/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);
   assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);
-  assert.match(css, /\.gpref-grid\{display:grid;grid-template-columns:1fr 1fr/);
-  assert.match(css, /\.gchips\{display:flex;flex-wrap:wrap/);
-  assert.match(css, /\.gtb \.btn\.sm\.on/);
-  assert.match(css, /\.land-two\{display:grid;grid-template-columns:1fr 1fr/);
-  assert.match(css, /\.rig dt\{color:#8395a8\}/);
-  assert.match(css, /\.ms-tile\{[^}]*border:1px solid #c9a227/);
-  assert.match(css, /\.home42 \.feat\.land h1\{font-size:21px/);
-  assert.match(app, /h\.most_played\.slice\(0, 4\)/);
-  assert.match(app, /class="tile2"/);
-  assert.match(app, /strip4/);
-  assert.match(app, /fp-play/);
-  assert.match(app, /<small>@\$\{esc\(f\.handle\)\}<\/small>/);
-  assert.match(app, /avatar\(r\.avatar, 22\)/);
-  assert.match(app, /td class="gm"/);
-  assert.doesNotMatch(app, /class="trend6"/);
-  assert.doesNotMatch(css, /\.trend6\{/);
-  assert.match(css, /\.featp \.fp-kpis>div\{display:flex;align-items:baseline/);
-  assert.match(css, /\.topl2 td\.who a\{display:flex;align-items:center/);
 });
 
 test('gaming preference helpers keep custom saved values', () => {

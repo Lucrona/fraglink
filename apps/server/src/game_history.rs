@@ -702,11 +702,27 @@ async fn catalogue(
         });
     }
     let total = games.len() as i64;
-    // Compact [id, name, steam_appid|null, slug] — no icon URLs, hours or user fields.
+    let meta: Vec<(String, Option<String>, Option<String>)> =
+        sqlx::query_as("SELECT game_id, genres, platforms FROM game_page_meta")
+            .fetch_all(&st.db)
+            .await
+            .unwrap_or_default();
+    let mut genres = std::collections::HashMap::new();
+    let mut plats = std::collections::HashMap::new();
+    for (id, g, p) in meta {
+        if let Some(v) = g.filter(|s| !s.trim().is_empty()) {
+            genres.insert(id.clone(), v);
+        }
+        if let Some(v) = p.filter(|s| !s.trim().is_empty()) {
+            plats.insert(id, v);
+        }
+    }
+    // Compact [id, name, steam_appid|null, slug, genre|null, platform|null].
+    // Extra fields are additive; older clients keep reading the first four.
     let payload = json!({
         "games": games
             .iter()
-            .map(|g| json!([g.id, g.name, g.steam_appid, g.slug]))
+            .map(|g| json!([g.id, g.name, g.steam_appid, g.slug, genres.get(&g.id), plats.get(&g.id)]))
             .collect::<Vec<_>>(),
         "total": total,
     });

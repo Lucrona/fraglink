@@ -1,17 +1,76 @@
 <!-- title: Download · Fraglink | page: download | desc: Download Fraglink for Windows: a small tray app that tracks your gaming hours and shows your friends what you're playing. -->
-<div class="mid wrap stack">
-  <section class="head"><div><h1>Download</h1><div class="sub">Free Windows tray app. Tracks your game hours and shows friends what you're playing.</div></div></section>
-  <section class="panel"><h2><span class="tab">Download Fraglink</span></h2><div class="body" style="text-align:center;padding:26px 12px">
-    <img src="/assets/mark.svg" alt="" width="64" height="64" style="margin:0 auto 14px;height:64px;width:auto">
-    <p><a class="btn dl big" data-dl href="/download/fraglink-setup.exe">Download for Windows</a></p>
-    <p class="hint" data-ver>Checking the latest version…</p>
-  </div></section>
-  <section class="panel"><h2><span class="tab">Getting started</span></h2><div class="body prose">
-    <ol>
-      <li>The file is called <b>fraglink-setup.exe</b>. Run it. Windows may show a SmartScreen notice for a new app: choose <b>More info → Run anyway</b>.</li>
-      <li>Fraglink starts in the tray (next to the clock). Click it and choose <b>Sign in</b> or <b>Create account</b>.</li>
-      <li>Add your mates by their Fraglink username. Then just play, your hours show up on your profile.</li>
-    </ol>
-    <p class="hint">It updates itself. It's still in beta so there'll be some rough edges, let us know on <a href="https://discord.gg/QbaYRtvADj" rel="noopener" data-link="link_discord">Discord</a>.</p>
-  </div></section>
-</div>
+<section class="dlhero">
+  <img class="bg" src="/assets/hero-fraglink.webp" alt="" data-hero="fraglink">
+  <div class="scrim"></div>
+  <div class="warm"></div>
+  <div class="grain"></div>
+  <div class="wrap">
+    <div class="dlcopy">
+      <div class="kicker">Windows tray app · Open beta</div>
+      <h1>Download Fraglink</h1>
+      <p class="lead">A small tray app that tracks your playtime across 10,000+ PC games and lets friends see what you're playing.</p>
+      <div class="cta"><a class="btn pri lg" data-dl href="/download/fraglink-setup.exe">Download for Windows</a></div>
+      <div class="dlmeta">
+        <span><b data-dl-ver>…</b></span>
+        <span data-dl-date>Checking the latest version…</span>
+        <span data-dl-file>fraglink-setup.exe</span>
+      </div>
+      <div class="sub">Windows 10 &amp; 11 (64-bit) · Free · No ads · No overlay</div>
+    </div>
+    <div class="dlshot">
+      <div class="appshot">
+        <div class="tb">FRAGLINK</div>
+        <img src="/assets/shot42-friends.png" alt="The Fraglink tray app showing friends online and what they are playing">
+      </div>
+    </div>
+  </div>
+</section>
+
+<section class="wrap dlsteps">
+  <div class="sh"><h2>Install &amp; setup</h2></div>
+  <ol class="steps">
+    <li><span class="n">1</span><div><b>Run fraglink-setup.exe</b><p>This open beta is not code-signed yet, so Windows may say the publisher is unknown. Download only from playfraglink.com or the official GitHub Releases page, then confirm the file name is fraglink-setup.exe before you open it.</p></div></li>
+    <li><span class="n">2</span><div><b>Sign in from the tray</b><p>Fraglink starts next to the clock. Click the tray icon and choose Sign in or Create account.</p></div></li>
+    <li><span class="n">3</span><div><b>Start playing</b><p>Launch a supported game and Fraglink will automatically track your hours. You can add friends anytime.</p></div></li>
+  </ol>
+</section>
+
+<main class="wrap dlgrid">
+  <section class="card">
+    <div class="ch"><h2>How tracking &amp; privacy work</h2></div>
+    <div class="priv">
+      <div><b>No overlay, no injection</b><p>Fraglink never draws over your game, never injects into it and never reads game memory.</p></div>
+      <div><b>Local process detection</b><p>Every few seconds it checks which programs are running and matches the exe name and folder against Fraglink's games list. It also reads which game Steam says is running.</p></div>
+      <div><b>Designed to avoid interfering with games</b><p>Fraglink watches which programs are running. It does not attach to the game or change how the game runs.</p></div>
+      <div><b>What Fraglink sends to its servers</b><p>While you are signed in, Fraglink sends playtime, whether you are online, and the game you are playing. If you turn on Spotify status or link Steam, Battle.net, Discord or Spotify, those optional connections send only what that feature needs. Folder scans stay on your PC.</p></div>
+    </div>
+  </section>
+  <section class="card">
+    <div class="ch"><h2>System requirements</h2></div>
+    <dl class="kv req">
+      <div><dt>Operating system</dt><dd>Windows 10 or Windows 11, 64-bit</dd></div>
+      <div><dt>Installer</dt><dd data-dl-file>fraglink-setup.exe</dd></div>
+      <div><dt>Runs as</dt><dd>Background tray app</dd></div>
+      <div><dt>Internet</dt><dd>Needed while playing so hours are counted</dd></div>
+      <div><dt>Updates</dt><dd>Automatic</dd></div>
+      <div><dt>Account</dt><dd>Free Fraglink account, age 13+</dd></div>
+    </dl>
+  </section>
+</main>
+
+<section class="wrap dlnotes">
+  <div class="sh"><h2>Recent release notes</h2><a class="more" href="/changelog">View changelog →</a></div>
+  <div class="notes" data-dl-notes>
+    <article class="card note"><div class="nh"><b>Release notes</b><span>Loading…</span></div><p class="empty">Loading the latest notes…</p></article>
+  </div>
+</section>
+
+<section class="wrap dlfaq">
+  <div class="sh"><h2>Troubleshooting</h2><a class="more" href="/faq">Full FAQ →</a></div>
+  <div class="faqgrid card">
+    <div><b>Windows says the app is unrecognised</b><p>Fraglink's open beta isn't code-signed yet. Download the installer only from playfraglink.com or our official GitHub Releases page. If you're unsure about the warning, don't run the installer.</p></div>
+    <div><b>My game isn't detected</b><p>If an unknown program runs full screen for 5 minutes, Fraglink asks “Playing X? Add it!”. You can also add the exe in Options › Games.</p></div>
+    <div><b>Hours didn't count</b><p>Hours only count while the app is signed in and connected. Offline play isn't uploaded later, and sessions under 30 seconds aren't kept.</p></div>
+    <div><b>Does it update itself?</b><p>Yes. Installed betas update automatically.</p></div>
+  </div>
+</section>

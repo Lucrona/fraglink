@@ -531,6 +531,10 @@ async fn profile_week_matches_home_headline(pool: PgPool) {
         assert_eq!(n(&o["tenths_7d"]), n(&w["tenths"]), "{tz}: {o} vs {w}");
         assert_eq!(n(&o["minutes_7d"]), n(&w["minutes"]), "{tz}");
         assert_eq!(o["week_label"], w["label"], "{tz}");
+        let days = o["days"].as_array().expect("profile overall.days");
+        assert_eq!(days.len(), 7, "{tz}: {o}");
+        let day_tenths: i64 = days.iter().map(|d| n(&d["tenths"])).sum();
+        assert_eq!(day_tenths, n(&o["tenths_7d"]), "{tz}: daily tenths add up");
         let games = p["games"].as_array().unwrap();
         let gt: i64 = games.iter().map(|g| n(&g["tenths_7d"])).sum();
         let gm: i64 = games.iter().map(|g| n(&g["minutes_7d"])).sum();
@@ -839,4 +843,47 @@ async fn every_week_figure_matches_home_headline(pool: PgPool) {
         .unwrap()
         .unwrap();
     assert!(card.line2.starts_with(&wh(mins(visible))), "{}", card.line2);
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn home_most_played_includes_catalog_metadata_when_present(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let a = signup(&app, "meta@example.com", "meta").await;
+    sqlx::query(
+        "INSERT INTO games (id, name, verified) VALUES ('roblox', 'ROBLOX', true)
+         ON CONFLICT (id) DO UPDATE SET name = excluded.name, verified = true",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO game_page_meta (game_id, genres, developer, release_date)
+         VALUES ('roblox', 'Sandbox · MMO', 'Roblox Corporation', '2006')
+         ON CONFLICT (game_id) DO UPDATE SET genres = excluded.genres, developer = excluded.developer, release_date = excluded.release_date",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sess(
+        &pool,
+        "meta",
+        "roblox",
+        "2026-12-27T02:00:00Z",
+        "2026-12-27T03:00:00Z",
+        3600,
+    )
+    .await;
+    let h = api(&app, "GET", "/api/v1/home", Some(&a), None).await;
+    assert_eq!(h.status, 200, "{}", h.text);
+    let h = h.json();
+    let row = h["most_played"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|g| g["game_id"] == "roblox")
+        .expect("roblox in most_played");
+    assert_eq!(row["genre"], "Sandbox · MMO");
+    assert_eq!(row["developer"], "Roblox Corporation");
+    assert_eq!(row["release_date"], "2006");
+    assert!(row.get("icon_path").is_some());
 }

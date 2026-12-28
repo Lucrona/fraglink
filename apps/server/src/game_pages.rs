@@ -442,12 +442,14 @@ async fn build_tab(st: &AppState) -> ApiResult<Value> {
     let min = min_players(st);
     maybe_refresh_feeds(st);
     let most = most_played(st, &index, &this_w, min).await?;
+    let ranked = ranked_played(st, &index, &this_w, min).await?;
     let trending = trending_ids(st, &this_w, &prev_w, min).await?;
     let new_to_list = new_to_list(st, &index).await?;
     Ok(json!({
         "week_tz": st.cfg.public_week_tz,
         "min_players": min,
         "most_played": most,
+        "ranked": ranked,
         "trending": trending,
         "new_to_list": new_to_list,
     }))
@@ -478,6 +480,41 @@ async fn most_played(
         .bind(MOST_PLAYED)
         .fetch_all(&st.db)
         .await?;
+    played_rows(st, index, rows).await
+}
+
+/// Every game with public weekly hours, same ranking rules as [`most_played`].
+async fn ranked_played(
+    st: &AppState,
+    index: &SlugIndex,
+    w: &week::Window,
+    min: i64,
+) -> ApiResult<Vec<Value>> {
+    let secs = week::secs_sql("$2", "$3");
+    let inw = week::in_window_sql("$2", "$3");
+    let sql = format!(
+        "SELECT s.game_id, sum({secs})::bigint AS secs, count(DISTINCT s.user_id)::bigint AS n
+         FROM play_sessions s JOIN users u ON u.id = s.user_id
+         WHERE {inw} AND {counted} AND s.game_id IS NOT NULL AND s.game_id <> ''
+         GROUP BY s.game_id
+         HAVING count(DISTINCT s.user_id) >= $1 AND sum({secs}) >= 30
+         ORDER BY secs DESC, s.game_id",
+        counted = COUNTED_USERS,
+    );
+    let rows: Vec<(String, i64, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(min)
+        .bind(w.bounds[0])
+        .bind(w.bounds[week::DAYS])
+        .fetch_all(&st.db)
+        .await?;
+    played_rows(st, index, rows).await
+}
+
+async fn played_rows(
+    st: &AppState,
+    index: &SlugIndex,
+    rows: Vec<(String, i64, i64)>,
+) -> ApiResult<Vec<Value>> {
     let names = names_for(st, rows.iter().map(|(id, _, _)| id.as_str())).await?;
     Ok(rows
         .into_iter()

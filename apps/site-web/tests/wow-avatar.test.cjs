@@ -50,7 +50,7 @@ test('profile, gallery, manager and popup all use the shared portrait helper',()
 });
 
 test('initial profile hydrates only after the profile cards are mounted',()=>{
- const mount=source.indexOf('root.innerHTML = `<div class="pv3">`');
+ const mount=source.indexOf('root.innerHTML = `<div class="profile">`');
  const hydrate=source.indexOf('WOWAV.fill(root, p.handle)',mount);
  assert.ok(mount>0 && hydrate>mount);
  assert.ok(hydrate<source.indexOf('const rp =',mount));

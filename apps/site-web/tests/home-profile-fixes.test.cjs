@@ -8,9 +8,8 @@ const root = path.join(__dirname, '..', 'static', 'assets');
 const css = fs.readFileSync(path.join(root, 'site.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
 
-test('signed-in Your week puts Playing under the username and greys hrs this week', () => {
-  assert.match(app, /class="wm-tx"/);
-  assert.match(app, /yw-who[\s\S]*wm-tx[\s\S]*yw-st/);
+test('signed-in home uses the rolling past-7-days window and presence line', () => {
+  assert.match(app, /hrs · past 7 days/);
   assert.match(app, /presenceLine\(pres\)/);
   assert.match(app, /function presenceLine\(p, withDur\)/);
   assert.equal((app.match(/function presenceLine\(/g) || []).length, 1);
@@ -18,79 +17,49 @@ test('signed-in Your week puts Playing under the username and greys hrs this wee
   assert.match(app, /presenceMark\(line, pres\)/);
   assert.doesNotMatch(app, /Listening to \$\{spotifyIco\(\)\}/);
   assert.doesNotMatch(app, /Online · Playing/);
-  assert.match(css, /\.yw \.yw-hrs span\{[^}]*color:#dfe8f1/);
-  assert.match(css, /\.yw \.yw-hrs\{[^}]*color:#f0a040/);
-  assert.match(css, /\.yw \.yw-st \.status\{[^}]*white-space:nowrap/);
-  assert.match(css, /\.yw \.yw-st \.st-txt\{[^}]*text-overflow:ellipsis/);
-  assert.match(css, /\.yw \.yw-st \.sp-ico\{[^}]*width:14px/);
-  assert.match(css, /\.ph \.sub\{[^}]*font-size:13px/);
-  assert.match(css, /\.yw \.yw-bg:after\{/);
+  assert.match(css, /\.yw \.hrs/);
 });
 
-test('recent games shows 4 titles, wide thumbnails, and a collage for other games', () => {
-  assert.match(app, /g\.slice\(0, 4\), rest = g\.slice\(4\)/);
-  assert.match(app, /class="a collage n\$\{n\}"/);
-  assert.doesNotMatch(app, /artGrad\("other"\)"><\/span><div class="w"><b>\$\{rest\.length\} other games/);
-  assert.match(css, /\.home42 \.rg span\.a\{[^}]*width:96px;height:44px/);
-  assert.match(css, /\.home42 \.rg span\.a\{[^}]*border:1px solid #202c3a/);
-  assert.match(css, /\.home42 \.rg span\.a\.collage\.n4\{grid-template-columns:1fr 1fr/);
-});
-
-test('Friends online is one continuous list without an OFFLINE heading', () => {
-  assert.match(app, /\/friends\/page\?limit=30/);
-  assert.match(app, /one continuous list, In-game → Online → Away → Offline/);
-  assert.doesNotMatch(app, /fr-offh">OFFLINE/);
-  assert.match(app, /Last seen Yesterday/);
-  assert.match(app, /off\.slice\(0, 6\)/);
-  assert.match(app, /listenText\(p\)/);
-  assert.match(css, /\.home42 \.fr42 \.gm\.listen\{/);
-});
-
-test('Friends activity groups multi-session rows and uses a live playing now marker', () => {
-  assert.match(app, /across \$\{g\.parts\.length\} sessions/);
-  assert.match(app, /\+ \$\{g\.parts\.length\} sessions/);
-  assert.match(app, /class="pnow"><i class="sd playing"><\/i> playing now/);
-  assert.match(app, /aria-expanded/);
-  assert.match(app, /panel\("Friends' activity"[\s\S]*View all »/);
-  assert.equal((app.match(/Friends' activity[\s\S]{0,220}View all »/g) || []).length, 1);
-  assert.match(css, /\.home42 \.gfeed \.cnt\{[^}]*color:#f0b429/);
-  assert.match(css, /\.home42 \.gfeed \.pnow\{[^}]*border:0/);
+test('recent games and friends stay on the signed-in home', () => {
+  assert.match(app, /Your recent games/);
+  assert.match(app, /data-ff="all"/);
+  assert.match(app, /data-ff="online"/);
+  assert.match(app, /data-ff="game"/);
+  assert.match(app, /Add friend/);
+  assert.match(app, /Latest news/);
+  assert.match(app, /Quick actions/);
 });
 
 test('profile friends, featured profile, and /friends show Spotify listening', () => {
-  assert.match(app, /class="gm-st listen"/);
-  assert.match(app, /listenChip\(listen, "status listen"\)/);
+  assert.match(app, /if \(listen\) \{ label = "Listening"; cls = "online"; title = "Listening to " \+ listen; \}/);
   assert.match(app, /function listenOf\(f\)/);
-  assert.match(css, /\.flist \.gm-st\.listen\{color:#1db954\}/);
-  assert.match(css, /\.featp \.fp-st \.status\.listen\{[^}]*color:#1db954/);
+  assert.match(app, /function listenText/);
+  assert.match(app, /Listening to /);
 });
 
-test('profile hero uses a flush Playing line and platform icons below it', () => {
+test('profile hero keeps friend actions, share, and privacy-aware hours', () => {
   assert.match(app, /presenceLine\(pres, true\)/);
-  assert.doesNotMatch(app, /class="playing-badge"/);
-  assert.match(app, /\$\{badges\}<div class="acts">/);
-  assert.match(css, /\.ph \.who,.ph h1,.ph \.sub,.ph \.lbadges,.ph \.acts\{margin-left:0;padding-left:0\}/);
-  assert.match(css, /\.pv3 a\.lb,.pv3 \.lbadges \.lb\{[^}]*color:#aab6c3/);
-  assert.match(css, /\.pv3 a\.lb:hover,.pv3 a\.lb:focus-visible\{color:var\(--bc\)/);
-  assert.match(css, /@media\(max-width:640px\)\{\s*\.ph \.inr\{flex-wrap:wrap/);
-  assert.match(css, /\.ph \.av\{width:96px!important;height:96px!important\}/);
+  assert.match(app, /Edit profile/);
+  assert.match(app, /data-share>Share/);
+  assert.match(app, /data-add>Add friend/);
+  assert.match(app, /Request sent/);
+  assert.match(app, /data-accept>Accept/);
+  assert.match(app, />Friends</);
   assert.match(app, /bnet: \["Battle\.net", "#00aeff"/);
   assert.match(app, /spotify: \["Spotify", "#1db954"/);
+  assert.match(css, /\.pbanner/);
+  assert.match(css, /\.stabs/);
 });
 
 test('profile recent activity is capped at 12 with See more, and milestones link out', () => {
   assert.match(app, /const ACT_CAP = 12/);
-  assert.match(app, /data-actmore>See more »/);
+  assert.match(app, /data-actmore>See more →/);
+  assert.doesNotMatch(app, /See more »/);
   assert.match(app, /Show less/);
-  assert.match(app, /svg class="crest" viewBox="0 0 48 56"/);
-  assert.match(app, /All milestones \(\$\{earned\} \/ \$\{total\}\) »/);
-  assert.match(app, /See what's next »/);
-  assert.match(app, /class="ms-sum"><div class="ms-sum-l">/);
+  assert.match(app, /geoEmblem/);
   assert.match(app, /LOCKED · NEXT UP/);
   assert.match(app, /✓ EARNED/);
   assert.match(app, /hero-status/);
-  assert.match(css, /\.ms-sum\{display:flex;align-items:flex-end;justify-content:space-between/);
-  assert.match(css, /\.ph \.sub\.hero-status/);
   assert.match(app, /\/milestones/);
   assert.match(app, /msPage/);
   assert.match(app, /« Back to profile/);
