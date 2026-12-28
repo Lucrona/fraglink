@@ -12,8 +12,8 @@ const css = fs.readFileSync(path.join(root, 'static/assets/site.css'), 'utf8');
 
 test('locked nav is Home Games Download FAQ when signed out, and Home Profile Games Download when signed in', () => {
   assert.match(layout, /<nav class="nav" id="site-nav"><a href="\/">Home<\/a><a href="\/games">Games<\/a><a href="\/download">Download<\/a><a href="\/faq">FAQ<\/a><\/nav>/);
-  assert.match(layout, /Log in/);
-  assert.match(layout, /Sign up/);
+  assert.match(layout, /Sign in/);
+  assert.match(layout, /Get Fraglink/);
   assert.doesNotMatch(layout, />Players</);
   const start = app.indexOf('function renderHeader');
   const hdr = app.slice(start, app.indexOf('async function logout'));

@@ -307,13 +307,57 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
     let apps = appids(st, &ids).await?;
+    let meta_ids: Vec<String> = rows
+        .iter()
+        .filter(|r| named.contains_key(&r.0))
+        .take(10)
+        .map(|r| r.0.clone())
+        .collect();
+    let meta_rows: Vec<(String, Option<String>, Option<String>, Option<String>)> = if meta_ids
+        .is_empty()
+    {
+        Vec::new()
+    } else {
+        sqlx::query_as(
+            "SELECT game_id, genres, developer, release_date FROM game_page_meta WHERE game_id = ANY($1)",
+        )
+        .bind(&meta_ids)
+        .fetch_all(&st.db)
+        .await?
+    };
+    let mut meta = HashMap::new();
+    for (id, genres, developer, release_date) in meta_rows {
+        meta.insert(id, (genres, developer, release_date));
+    }
     let most: Vec<Value> = rows
         .iter()
         .filter(|r| named.contains_key(&r.0))
         .take(10)
         .map(|(id, min)| {
-            json!({ "game_id": id, "name": named[id], "minutes": min,
-                    "steam_appid": apps.get(id), "icon_path": crate::icons::icon_path(id, 64) })
+            let mut row = json!({ "game_id": id, "name": named[id], "minutes": min,
+                    "steam_appid": apps.get(id), "icon_path": crate::icons::icon_path(id, 64) });
+            if let Some((genres, developer, release_date)) = meta.get(id) {
+                let obj = row.as_object_mut().unwrap();
+                if let Some(g) = genres.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    obj.insert("genre".into(), json!(g));
+                    obj.insert("genres".into(), json!(g));
+                }
+                if let Some(d) = developer
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    obj.insert("developer".into(), json!(d));
+                }
+                if let Some(r) = release_date
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    obj.insert("release_date".into(), json!(r));
+                }
+            }
+            row
         })
         .collect();
 

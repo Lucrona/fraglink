@@ -253,7 +253,7 @@ async function loadIcons(ids) {
 }
 function icon(id, name, cls) {
   const src = iconCache[id];
-  if (src) return `<img class="${cls || ""}" src="${esc(src)}" alt="" loading="lazy" width="20" height="20" data-icon-fallback="${esc(name || "?")}">`;
+  if (src) return `<img class="${cls || ""}" src="${esc(src)}" alt="" loading="eager" width="20" height="20" data-icon-fallback="${esc(name || "?")}">`;
   return `<span class="gi ${cls || ""}">${isUnlisted(id) ? "?" : initial(name)}</span>`;
 }
 function slugifyGame(s) {
@@ -274,6 +274,10 @@ function gameLink(id, name, slug, inner) {
   const body = inner != null ? inner : esc(name || "");
   const tip = name ? ` title="${esc(name)}"` : "";
   return href ? `<a class="glink" href="${href}"${tip}>${body}</a>` : body;
+}
+function gameMetaHtml(g) {
+  const rows = [["Genre", g && (g.genre || g.genres)], ["Developer", g && g.developer], ["Released", g && g.release_date]].filter(([, v]) => v && String(v).trim());
+  return `<dl class="gmeta" id="ap-meta"${rows.length ? "" : " hidden"}>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(String(v).trim())}</dd></div>`).join("")}</dl>`;
 }
 function iconLink(id, name, cls, slug) {
   const inner = icon(id, name, cls);
@@ -442,7 +446,7 @@ function renderHeader() {
       if (q) location.href = "/u/" + encodeURIComponent(q);
     });
   } else {
-    right.innerHTML = `<a class="btn" href="/login${page === "login" ? "" : "?next=" + encodeURIComponent(location.pathname)}">Log in</a><a class="btn pri" href="/signup">Sign up</a>`;
+    right.innerHTML = `<a class="btn" href="/login${page === "login" ? "" : "?next=" + encodeURIComponent(location.pathname)}">Sign in</a><a class="btn pri" href="/download">Get Fraglink</a>`;
   }
 }
 async function logout() {
@@ -1277,6 +1281,7 @@ pages.home = async () => {
     if (f && f.handle) {
       try { featProf = await api("/users/" + encodeURIComponent(f.handle) + "/profile?limit=8&tz=" + encodeURIComponent(TZ), { keepSession: true }); } catch (e) {}
     }
+    (h.most_played || []).forEach(g => { if (g.game_id && g.icon_path && !(g.game_id in iconCache)) iconCache[g.game_id] = g.icon_path; });
     const ids = [].concat((h.most_played || []).map(g => g.game_id), f && f.top_games ? f.top_games.map(g => g.game_id) : []);
     await loadIcons(ids);
     const days = featProf ? weekDays(featProf) : [];
@@ -1307,7 +1312,7 @@ pages.home = async () => {
         <tfoot><tr><td colspan="4">Hours played by Fraglink members over the past 7 days${range ? " · " + esc(range) : ""}</td></tr></tfoot>
       </table></div>
       <div class="art-panel" id="artpanel"><div class="pic"><img id="ap-img" src="${gartUrl(mp[0].game_id)}" alt=""><span class="rk" id="ap-rk">#1 · PAST 7 DAYS</span><div class="nm" id="ap-nm">${esc(mp[0].name)}</div></div>
-        <div class="info"><div class="nums"><div><b><span id="ap-nhrs">${((mp[0].minutes || 0) / 60).toFixed(1)}</span><small>h</small></b><span>Past 7 days</span></div><div><b id="ap-share">#1</b><span>Rank</span></div></div>
+        <div class="info">${gameMetaHtml(mp[0])}<div class="nums"><div><b><span id="ap-nhrs">${((mp[0].minutes || 0) / 60).toFixed(1)}</span><small>h</small></b><span>Past 7 days</span></div><div><b id="ap-share">#1</b><span>Rank</span></div></div>
         <a class="vg" id="ap-link" href="${gameHref(mp[0].game_id, mp[0].name, mp[0].slug)}">View game →</a></div></div></div></section>` : "";
     const n0 = news[0], restN = news.slice(1, 3);
     const newsHtml = news.length ? `<section class="blk"><div class="sh"><h2>Latest news</h2><a class="more" href="/news">More news →</a></div>
@@ -1324,6 +1329,8 @@ pages.home = async () => {
       $("#ap-nhrs").textContent = tr.dataset.hours;
       $("#ap-share").textContent = "#" + tr.dataset.rank;
       $("#ap-link").href = gameHref(tr.dataset.id, tr.dataset.name, tr.dataset.slug);
+      const meta = $("#ap-meta");
+      if (meta) meta.outerHTML = gameMetaHtml(mp.find(g => g.game_id === tr.dataset.id) || {});
     };
     rows.forEach(r => { r.addEventListener("mouseenter", () => show(r)); r.addEventListener("click", () => { show(r); const href = gameHref(r.dataset.id, r.dataset.name, r.dataset.slug); if (href) location.href = href; }); });
     fillDownload();
@@ -1340,20 +1347,32 @@ pages.home = async () => {
     api("/me/sessions").catch(() => null)
   ]);
   ms = mineP && mineP.milestones;
-  const ids = [].concat((h.most_played || []).map(g => g.game_id), wk && wk.games ? wk.games.map(g => g.game_id) : [], mineP && mineP.games ? mineP.games.map(g => g.game_id) : []);
+  (h.most_played || []).forEach(g => { if (g.game_id && g.icon_path && !(g.game_id in iconCache)) iconCache[g.game_id] = g.icon_path; });
+  const ids = [].concat(
+    (h.most_played || []).map(g => g.game_id),
+    wk && wk.games ? wk.games.map(g => g.game_id) : [],
+    mineP && mineP.games ? mineP.games.map(g => g.game_id) : [],
+    recentP && recentP.games ? recentP.games.map(g => g.game_id) : [],
+    mineP && mineP.recent ? mineP.recent.map(r => r.game_id) : []
+  );
   await loadIcons(ids);
   const totalMin = (h.me && h.me.total_min) || (mineP && mineP.overall && mineP.overall.total_min) || 0;
   const newUser = !totalMin;
   if (newUser && (wk && wk.seconds)) { /* tracking started */ }
-  const tracking = !!(totalMin || (wk && wk.seconds) || (mineP && mineP.recent && mineP.recent.length));
-  if (tracking) localStorage.setItem("fl_ob_hide", "1");
-  const hideOb = tracking || localStorage.getItem("fl_ob_hide") === "1";
-  const deviceOn = !!(sess && (sess.sessions || []).some(x => x.kind === "device"));
-  const profileDays = mineP && mineP.overall && Array.isArray(mineP.overall.days) && mineP.overall.days.length ? weekDays(mineP) : null;
-  const days = profileDays || ((wk && wk.days) || []);
-  const weekTenths = profileDays && mineP.overall.tenths_7d != null ? mineP.overall.tenths_7d : (wk ? wk.tenths : 0);
-  const range = (profileDays && mineP.overall.week_label) || (wk && wk.label) || (mineP && mineP.overall && mineP.overall.week_label) || "";
-  const pres = mineP && mineP.presence;
+  const played = !!(totalMin || (wk && wk.seconds) || (mineP && mineP.recent && mineP.recent.length));
+  const deviceSession = sess && (sess.sessions || []).find(x => x.kind === "device");
+  const deviceOn = !!deviceSession;
+  if (played || deviceOn) localStorage.setItem("fl_ob_hide", "1");
+  const hideOb = played || deviceOn || localStorage.getItem("fl_ob_hide") === "1";
+  const presNow = mineP && mineP.presence;
+  const clientLive = !!(presNow && presNow.status && presNow.status !== "offline");
+  const tracking = deviceOn && (clientLive || !presNow);
+  const weekReady = !!(wk && Array.isArray(wk.days) && wk.days.length);
+  const profileDays = !weekReady && mineP && mineP.overall && Array.isArray(mineP.overall.days) && mineP.overall.days.length ? weekDays(mineP) : null;
+  const days = weekReady ? wk.days : (profileDays || []);
+  const weekTenths = weekReady && wk.tenths != null ? wk.tenths : (mineP && mineP.overall && mineP.overall.tenths_7d != null ? mineP.overall.tenths_7d : 0);
+  const range = (weekReady && wk.label) || (mineP && mineP.overall && mineP.overall.week_label) || "";
+  const pres = presNow;
   const line = presenceLine(pres);
   const friends = (fl && fl.friends) || [];
   const nFriends = (fl && (fl.all || friends.length)) || 0;
@@ -1400,7 +1419,7 @@ pages.home = async () => {
         <div class="status"><i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i><span>${newUser ? "Not tracking yet" : ((line && line.html) || "Online")}</span></div>
         <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
         <div class="wl">${esc(range)}</div>
-        ${wk && wk.prev_tenths != null && (weekTenths || 0) > 0 && (wk.tenths || 0) !== (wk.prev_tenths || 0) ? `<div class="wow">${((wk.tenths || 0) - (wk.prev_tenths || 0)) >= 0 ? "↑" : "↓"} ${Math.abs(((wk.tenths || 0) - (wk.prev_tenths || 0)) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
+        ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
       </div></div>
       <div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
         <div class="bars">${barsHtml(days, 70)}</div>
@@ -1408,7 +1427,7 @@ pages.home = async () => {
       </div>
       <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
         ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
-        <div class="appstat"><i class="sdot${deviceOn || tracking ? "" : " off"}"></i><span>Desktop app${(deviceOn || tracking) && latestRel && latestRel.version ? ` <b>v${esc(latestRel.version)}</b>` : ""}</span><span class="trk${deviceOn || tracking ? "" : " off"}">${deviceOn || tracking ? "Tracking" : "Not connected"}</span></div>
+        <div class="appstat"><i class="sdot${tracking ? "" : " off"}"></i><span>Desktop app${tracking && latestRel && latestRel.version ? ` <b>v${esc(latestRel.version)}</b>` : ""}</span><span class="trk${tracking ? "" : " off"}">${tracking ? "Tracking" : "Not connected"}</span></div>
       </div>
     </div></section>`;
 
@@ -1447,7 +1466,7 @@ pages.home = async () => {
         ${(ms && ms.items || []).slice(0, 3).map(it => `<div class="earned"><span class="tier ${esc((it.tier || "").toLowerCase())}">${esc(it.tier || "")}</span><b>${esc(it.title)}</b></div>`).join("")}
         </div></section>
       <section class="card"><div class="ch"><h2>Quick actions</h2></div><div class="qa">
-        ${tracking ? "" : `<a href="/download"><span>Download${latestRel && latestRel.version ? " v" + esc(latestRel.version) : ""}<span class="s">Windows 10 &amp; 11</span></span><span class="ar">→</span></a>`}
+        ${played || deviceOn ? "" : `<a href="/download"><span>Download${latestRel && latestRel.version ? " v" + esc(latestRel.version) : ""}<span class="s">Windows 10 &amp; 11</span></span><span class="ar">→</span></a>`}
         <a href="/u/${encodeURIComponent(u.handle)}"><span>View profile<span class="s">See your public profile</span></span><span class="ar">→</span></a>
         <a href="/connect/wow"><span>Import WoW /played<span class="s">Bring your World of Warcraft hours in</span></span><span class="ar">→</span></a>
         <a href="/settings"><span>Edit profile<span class="s">Details, preferences and gaming rig</span></span><span class="ar">→</span></a>
