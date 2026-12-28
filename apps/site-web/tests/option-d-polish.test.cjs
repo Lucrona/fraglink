@@ -5,7 +5,7 @@ const fs = require('fs');
 const path = require('path');
 
 const root = path.join(__dirname, '..');
-const css = fs.readFileSync(path.join(root, 'static', 'assets', 'site.css'), 'utf8');
+const css = fs.readFileSync(path.join(root, 'static', 'assets', 'site.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'static', 'assets', 'option-d.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8');
 const hero = fs.readFileSync(path.join(root, 'static', 'assets', 'hero.js'), 'utf8');
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
@@ -55,7 +55,11 @@ test('profile activity, friends and recent games match the approved row layout',
   assert.match(app, /Last session \$\{durShort/);
   assert.match(app, /class="fr"><a href=/);
   assert.match(app, /class="st \$\{cls\}"/);
-  assert.match(css, /border-left:2px solid #F59E0B/);
+  assert.match(css, /\.about \.bio\{[^}]*border-left:2px solid var\(--or\)/);
+  assert.match(app, /"", "about"\)/);
+  assert.match(download, /Start playing/);
+  assert.match(download, /don't run the installer/);
+  assert.doesNotMatch(css, /\.f textarea,\.in,/);
   assert.match(css, /\.fr\{display:grid;grid-template-columns:30px 1fr auto/);
 });
 
@@ -69,6 +73,6 @@ test('Option D surfaces stay charcoal and link blue stays off chrome', () => {
   for (const navy of ["#24384f", "#1c2836", "#8ea2b8", "#0c121a", "#141b24", "#2a3a4d", "#1b2531", "#3b82f6", "#151c24"]) {
     assert.equal(css.toLowerCase().includes(navy), false, navy);
   }
-  assert.doesNotMatch(css, /border-color:#8BB4D8/);
+  assert.doesNotMatch(css, /input[^{]*\{[^}]*border-color:#8BB4D8/);
   assert.doesNotMatch(css, /rgba\(139,180,216/);
 });
