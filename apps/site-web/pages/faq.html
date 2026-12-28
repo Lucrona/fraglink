@@ -6,10 +6,10 @@
 <details><summary>What can I do with it?</summary><ul>
 <li>See which friends are online and what they're playing, with a pop-up when someone comes online or starts a game.</li>
 <li>Build a profile with your games, hours, recent activity, WoW characters and gaming rig.</li>
-<li>Climb the leaderboards: top players and most played this week, plus a board for each game.</li>
+<li>Climb the leaderboards: top players and most played over the past 7 days, plus a board for each game.</li>
 <li>Look up any game on <a href="/games">Games</a>: info, news, and who's playing it on Fraglink.</li>
 <li>Share your stats with a signature image or a miniprofile card (public profiles).</li></ul></details>
-<details><summary>How do I install it?</summary><p>Grab <b>fraglink-setup.exe</b> from <a href="/download">Download</a> and run it. Fraglink isn't code-signed yet, so Windows may show a SmartScreen notice: choose <b>More info → Run anyway</b>. It then sits in your tray, next to the clock. Sign in or create an account from there.</p></details>
+<details><summary>How do I install it?</summary><p>Grab <b>fraglink-setup.exe</b> from <a href="/download">Download</a> and run it. Fraglink's open beta isn't code-signed yet, so Windows may say the publisher is unknown. Download only from playfraglink.com or the official GitHub Releases page, and check the file name before you open it. It then sits in your tray, next to the clock. Sign in or create an account from there.</p></details>
 <details><summary>Does it update itself?</summary><p>Yes. Installed betas update automatically.</p></details>
 <details><summary>How old do I need to be?</summary><p>13 or older. Profiles of under-18s start private, and they can switch to public after a confirm.</p></details>
 </div></section>
@@ -17,7 +17,7 @@
 <section class="panel"><h2><span class="tab">Tracking &amp; hours</span></h2><div class="body">
 <details><summary>How does it count hours?</summary><p>As long as the app's signed in and connected, every game it recognises gets tracked live on our server. Idle and away time still counts. Anything under 30 seconds isn't kept.</p></details>
 <details><summary>Do I get hours if I play offline?</summary><p>No. Hours only count while the app's connected, and offline play doesn't get uploaded later.</p></details>
-<details><summary>How does it know what I'm playing?</summary><p>Every few seconds it checks which programs are running and matches them against a games list, using the exe name and its folder. It also reads which game Steam says is running. Admin fixes to the list reach everyone without an app update.</p></details>
+<details><summary>How does it know what I'm playing?</summary><p>Every few seconds it checks which programs are running and matches them against Fraglink's games list, using the exe name and its folder. It also reads which game Steam says is running. Admin fixes to the list reach everyone without an app update.</p></details>
 <details><summary>Does it touch my games?</summary><p>Nope. No overlay, no injection, and it never reads game memory. It just looks at what programs are running.</p></details>
 <details><summary>My game isn't detected. What now?</summary><p>If an unknown program runs full screen for 5 minutes, Fraglink asks <b>"Playing X? Add it!"</b>. Choose <b>Add it!</b> or <b>Not a game</b>. Missed it? Open <b>Options › Games</b>: unanswered ones wait under <b>Detected, not added</b>, and <b>Not seeing your game? Add it!</b> lets you pick the exe yourself. <b>Scan for games</b> searches your game folders. Anything you add is sent to us for review. Until then, the name you gave it is what friends and your profile show.</p></details>
 <details><summary>Can I bring my existing hours?</summary><p>Yes, from Steam, and World of Warcraft /played (Retail and Forever) with the Fraglink /played addon. Link Battle.net so your Retail characters count. Link Steam in <a href="/settings#connections">Settings › Connections</a> or in the app under <b>Options › Connections</b>. Your playtime is imported once (press Import hours again any time to refresh it), and hours Fraglink tracks after that add on top. The same goes for WoW /played, and time the app tracks in WoW's menus and loading screens (which /played leaves out) is kept when you upload again. Your Steam game details need to be public.</p></details>
@@ -29,7 +29,7 @@
 <section class="panel"><h2><span class="tab">Privacy</span></h2><div class="body">
 <details><summary>What can other people see?</summary><p>With a public profile, anyone with the link sees your nickname, @username, picture and the parts of your profile you leave switched on: games and hours, now playing, rig, about me, location, gaming style, real name, gender, age, achievements, name history, WoW characters, leaderboard spots and linked account names. Public profiles can also appear on the home page, game pages and in search engines.</p></details>
 <details><summary>Can I keep things private?</summary><p>Yes. Each of those has its own switch in <a href="/settings#privacy">Settings › Privacy</a> (the same switches are in the app under <b>Options › Privacy</b>). Turn off the public profile to make it friends-only. Age is hidden by default.</p></details>
-<details><summary>What does Fraglink collect from my PC?</summary><p>Just what game you're playing and when. Scan for games looks through your folders, but that all stays on your PC. Details are in the <a href="/privacy">Privacy Policy</a>.</p></details>
+<details><summary>What does Fraglink collect from my PC?</summary><p>Playtime, presence, and the optional Spotify or linked-account details you turn on. Scan for games looks through your folders, but that all stays on your PC. Details are in the <a href="/privacy">Privacy Policy</a>.</p></details>
 <details><summary>How do I get my data or delete my account?</summary><p>In <a href="/settings#account">Settings › Account &amp; profile</a>. <b>Download my data</b> gives you a zip (JSON and CSV), once an hour. <b>Delete my account</b> signs you out everywhere and deletes everything after 7 days. Signing in during those 7 days cancels it.</p></details>
 </div></section>
 
@@ -41,7 +41,7 @@
 </div></section>
 
 <section class="panel"><h2><span class="tab">Troubleshooting</span></h2><div class="body">
-<details><summary>Windows says "Windows protected your PC".</summary><p>That's SmartScreen, because the installer isn't code-signed yet. Choose <b>More info → Run anyway</b>.</p></details>
+<details><summary>Windows says "Windows protected your PC".</summary><p>That's SmartScreen, because the open beta installer isn't code-signed yet. Download Fraglink only from playfraglink.com or the official GitHub Releases page, confirm the file is fraglink-setup.exe, and only run a copy you got from those pages.</p></details>
 <details><summary>My hours aren't showing up.</summary><p>Make sure the app is signed in and connected while you play, and that the game is detected (it shows as your status). For Steam hours, check your Steam game details are public, then press Import hours again.</p></details>
 <details><summary>I forgot my password.</summary><p>Use <a href="/forgot">Forgot password</a> to get a reset link by email.</p></details>
 <details><summary>I lost my authenticator and backup codes.</summary><p>Email <a href="mailto:support@playfraglink.com">support@playfraglink.com</a> from your account's email address.</p></details>
