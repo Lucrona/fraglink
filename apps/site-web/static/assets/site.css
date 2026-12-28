@@ -631,7 +631,7 @@ body.cp-lock{overflow:hidden}
   .pstats div{padding:12px}
   .rig2 div{grid-template-columns:1fr}
   .hero h1,.dlcopy h1{font-size:42px}
-  .hero,.dlhero,.player,.trend,.news,.spec,.homegrid,.pbody{max-width:100%;overflow-x:hidden}
+  .hero,.dlhero,.player,.trend,.news,.spec,.homegrid,.pbody{max-width:100%}
   .strip .wrap,.hero .wrap,.dlhero .wrap{width:calc(100% - 24px)}
   .appshot,.dlshot .appshot{width:100%;max-width:100%}
   .msgrid,.wgrid,.ggrid,.notes,.priv,.faqgrid,.rig2,.mgrid,.details-grid,.gpref-grid,.cp-gear{grid-template-columns:1fr}
@@ -666,7 +666,7 @@ body.cp-lock{overflow:hidden}
   .search,.find .search{width:140px}
   .dlgrid,.dlhero .wrap,.priv,.faqgrid,.notes,.steps{grid-template-columns:1fr}
   .dlmeta,.speclist div,.req div{grid-template-columns:1fr;gap:4px}
-  .glist,.gpage,.dlhero,.wrap{max-width:100%;overflow-x:hidden}
+  .glist,.gpage,.dlhero,.wrap{max-width:100%}
 }/* Compatibility: settings, admin, WoW, friends, game pages *//* uploaded pictures keep transparency: dark backdrop instead of the default colour */
 
 

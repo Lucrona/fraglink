@@ -15,7 +15,7 @@ test('locked nav is Home Games Download FAQ when signed out, and Home Profile Ga
   assert.match(layout, /Sign in/);
   assert.match(layout, /Get Fraglink/);
   assert.doesNotMatch(layout, />Players</);
-  const start = app.indexOf('function renderHeader');
+  const start = app.indexOf('function navItems');
   const hdr = app.slice(start, app.indexOf('async function logout'));
   assert.match(hdr, /\["profile", "\/u\/" \+ encodeURIComponent\(u\.handle\), "Profile"\]/);
   assert.match(hdr, /\["faq", "\/faq", "FAQ"\]/);

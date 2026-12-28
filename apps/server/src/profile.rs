@@ -705,6 +705,9 @@ async fn profile(
                 }
                 json!({ "provider": prov, "display": if raw { None } else { display }, "verified": true,
                         "url": format!("https://steamcommunity.com/profiles/{puid}") })
+            } else if prov == "discord" {
+                json!({ "provider": prov, "display": display, "verified": true,
+                        "url": format!("https://discord.com/users/{puid}") })
             } else {
                 json!({ "provider": prov, "display": display, "verified": true })
             }
@@ -717,9 +720,9 @@ async fn profile(
     if let Some(url) = spotify.filter(|u| !u.is_empty()) {
         let user = url.rsplit('/').next().unwrap_or("").to_string();
         linked.push(if names {
-            json!({ "provider": "spotify", "display": user, "verified": true, "url": url })
+            json!({ "provider": "spotify", "display": user, "verified": false, "url": url })
         } else {
-            json!({ "provider": "spotify", "display": null, "verified": true })
+            json!({ "provider": "spotify", "display": null, "verified": false })
         });
     }
     let linked = Value::Array(linked);
