@@ -31,9 +31,10 @@ test('recent games and friends stay on the signed-in home', () => {
 });
 
 test('profile friends, featured profile, and /friends show Spotify listening', () => {
-  assert.match(app, /class="gm-st listen"/);
+  assert.match(app, /if \(listen\) \{ label = "Listening"; cls = "online"; title = "Listening to " \+ listen; \}/);
   assert.match(app, /function listenOf\(f\)/);
   assert.match(app, /function listenText/);
+  assert.match(app, /Listening to /);
 });
 
 test('profile hero keeps friend actions, share, and privacy-aware hours', () => {

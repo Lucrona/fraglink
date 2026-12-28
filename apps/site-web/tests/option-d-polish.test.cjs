@@ -20,7 +20,10 @@ test('signed-out hero uses the fraglink fallback, rotation keys, and directional
   assert.match(css, /rgba\(13,14,16,\.88\)/);
   assert.match(css, /rgba\(13,14,16,\.38\)/);
   assert.match(css, /rgba\(13,14,16,\.56\)/);
-  assert.match(css, /brightness\(1\.35\)/);
+  assert.match(css, /brightness\(1\.35\) saturate\(0\.82\)/);
+  assert.match(css, /\.hero \.warm,\.dlhero \.warm/);
+  assert.match(home, /class="warm"/);
+  assert.match(download, /class="warm"/);
   assert.match(css, /object-position:38% center/);
   assert.match(download, /hero-fraglink\.webp/);
   assert.doesNotMatch(home, /hero-art-static\.jpg/);
@@ -44,4 +47,28 @@ test('polish pass removes duplicate copy and keeps profile status and rank styli
   assert.match(css, /#22C55E/);
   assert.match(css, /#F59E0B/);
   assert.match(css, /\.mss \.msbar/);
+});
+
+test('profile activity, friends and recent games match the approved row layout', () => {
+  assert.match(app, /Played <b>/);
+  assert.match(app, /class="t num">\$\{durShort/);
+  assert.match(app, /Last session \$\{durShort/);
+  assert.match(app, /class="fr"><a href=/);
+  assert.match(app, /class="st \$\{cls\}"/);
+  assert.match(css, /border-left:2px solid #F59E0B/);
+  assert.match(css, /\.fr\{display:grid;grid-template-columns:30px 1fr auto/);
+});
+
+test('Option D surfaces stay charcoal and link blue stays off chrome', () => {
+  assert.match(css, /--bg:#101114/);
+  assert.match(css, /--bg2:#15171b/);
+  assert.match(css, /--panel:#1b1d22/);
+  assert.match(css, /--elev:#22252a/);
+  assert.match(css, /--ln:#8BB4D8/);
+  assert.match(css, /background:#0e0f12/);
+  for (const navy of ["#24384f", "#1c2836", "#8ea2b8", "#0c121a", "#141b24", "#2a3a4d", "#1b2531", "#3b82f6", "#151c24"]) {
+    assert.equal(css.toLowerCase().includes(navy), false, navy);
+  }
+  assert.doesNotMatch(css, /border-color:#8BB4D8/);
+  assert.doesNotMatch(css, /rgba\(139,180,216/);
 });
