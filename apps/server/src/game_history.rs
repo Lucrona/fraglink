@@ -19,6 +19,8 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::{
@@ -460,7 +462,71 @@ pub async fn record_list_sync(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/games/catalogue", get(catalogue))
+        .route("/api/v1/games/count", get(catalogue_count))
         .route("/api/v1/games/updates", get(public_updates))
+}
+
+/// In-memory copy of the unfiltered public catalogue response.
+#[derive(Clone)]
+pub struct CatalogueCache {
+    pub at: Instant,
+    pub etag: String,
+    pub json: Arc<Vec<u8>>,
+    pub gz: Option<Arc<Vec<u8>>>,
+    pub total: i64,
+}
+
+const CATALOGUE_TTL: Duration = Duration::from_secs(300);
+const CATALOGUE_CACHE_CONTROL: &str = "public, max-age=300";
+
+fn cache_fresh(at: Instant) -> bool {
+    at.elapsed() < CATALOGUE_TTL
+}
+
+fn cached_catalogue(st: &AppState) -> Option<CatalogueCache> {
+    st.catalogue_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|c| cache_fresh(c.at))
+        .cloned()
+}
+
+fn cached_count(st: &AppState) -> Option<i64> {
+    if let Some(c) = cached_catalogue(st) {
+        return Some(c.total);
+    }
+    st.catalogue_count
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(t, _)| cache_fresh(*t))
+        .map(|(_, n)| *n)
+}
+
+fn remember_count(st: &AppState, n: i64) {
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), n));
+}
+
+/// Drop the built catalogue response so the next request rebuilds it.
+pub fn invalidate_catalogue(st: &AppState) {
+    *st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Supported games on the public Games page. Uses the cached catalogue total
+/// when it is fresh; otherwise counts the public list without building JSON.
+pub async fn public_game_count(st: &AppState) -> ApiResult<i64> {
+    if let Some(n) = cached_count(st) {
+        return Ok(n);
+    }
+    let n = public_catalogue(st).await?.len() as i64;
+    remember_count(st, n);
+    Ok(n)
+}
+
+async fn catalogue_count(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "total": public_game_count(&st).await? })))
 }
 
 pub fn admin_routes() -> Router<AppState> {
@@ -695,43 +761,75 @@ async fn catalogue(
     Query(q): Query<CatQ>,
 ) -> ApiResult<Response> {
     let term = q.q.as_deref().unwrap_or("").trim().to_lowercase();
-    let mut games = public_catalogue(&st).await?;
+    if term.is_empty() {
+        if let Some(c) = cached_catalogue(&st) {
+            return Ok(serve_catalogue(&headers, &c));
+        }
+        let _guard = st.catalogue_build.lock().await;
+        if let Some(c) = cached_catalogue(&st) {
+            return Ok(serve_catalogue(&headers, &c));
+        }
+        let built = build_catalogue_payload(&st, "").await?;
+        remember_catalogue(&st, built.clone());
+        return Ok(serve_catalogue(&headers, &built));
+    }
+    let built = build_catalogue_payload(&st, &term).await?;
+    Ok(serve_catalogue_search(&built))
+}
+
+fn serve_catalogue(headers: &HeaderMap, c: &CatalogueCache) -> Response {
+    crate::games::respond_with(
+        headers,
+        &c.etag,
+        &c.json,
+        c.gz.as_deref().map(|g| g.as_slice()),
+        CATALOGUE_CACHE_CONTROL,
+    )
+}
+
+fn serve_catalogue_search(c: &CatalogueCache) -> Response {
+    Json(serde_json::from_slice::<Value>(&c.json).unwrap_or(Value::Null)).into_response()
+}
+
+fn remember_catalogue(st: &AppState, c: CatalogueCache) {
+    remember_count(st, c.total);
+    *st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
+}
+
+async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<CatalogueCache> {
+    let mut games = public_catalogue(st).await?;
     if !term.is_empty() {
-        games.retain(|g| {
-            g.name.to_lowercase().contains(&term) || g.id.to_lowercase().contains(&term)
-        });
+        games
+            .retain(|g| g.name.to_lowercase().contains(term) || g.id.to_lowercase().contains(term));
     }
     let total = games.len() as i64;
     let ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
-    let resolved = match crate::game_meta::resolve_many(&st.db, &ids).await {
+    let resolved = match crate::game_meta::resolve_catalogue_fields(&st.db, &ids).await {
         Ok(m) => m,
         Err(e) => {
             tracing::error!(error = ?e, "catalogue game metadata lookup failed");
             std::collections::HashMap::new()
         }
     };
-    let mut genres = std::collections::HashMap::new();
-    let mut plats = std::collections::HashMap::new();
-    for (id, meta) in resolved {
-        if let Some(v) = meta.genres.filter(|s| !s.trim().is_empty()) {
-            genres.insert(id.clone(), v);
-        }
-        if let Some(v) = meta.platforms.filter(|s| !s.trim().is_empty()) {
-            plats.insert(id, v);
-        }
-    }
     // Compact [id, name, steam_appid|null, slug, genre|null, platform|null].
     // Extra fields are additive; older clients keep reading the first four.
     let payload = json!({
         "games": games
             .iter()
-            .map(|g| json!([g.id, g.name, g.steam_appid, g.slug, genres.get(&g.id), plats.get(&g.id)]))
+            .map(|g| {
+                let meta = resolved.get(&g.id);
+                json!([
+                    g.id,
+                    g.name,
+                    g.steam_appid,
+                    g.slug,
+                    meta.and_then(|m| m.0.as_ref()),
+                    meta.and_then(|m| m.1.as_ref())
+                ])
+            })
             .collect::<Vec<_>>(),
         "total": total,
     });
-    if !term.is_empty() {
-        return Ok(Json(payload).into_response());
-    }
     let body = serde_json::to_vec(&payload).map_err(|e| {
         AppError::new(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -740,8 +838,14 @@ async fn catalogue(
         )
     })?;
     let etag = crate::games::etag_of(&body);
-    let gz = crate::games::gzip(&body).ok();
-    Ok(crate::games::respond(&headers, &etag, &body, gz.as_deref()))
+    let gz = crate::games::gzip(&body).ok().map(Arc::new);
+    Ok(CatalogueCache {
+        at: Instant::now(),
+        etag,
+        json: Arc::new(body),
+        gz,
+        total,
+    })
 }
 
 /// One public catalogue row. `steam_appid` is omitted from the JSON when unknown.

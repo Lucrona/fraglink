@@ -38,6 +38,11 @@ test('games directory defaults to list view with search, genre, sort, pagination
   assert.match(app, /pages\.games = async/);
   assert.match(app, /\/games\/catalogue/);
   assert.match(app, /\/games\/tab/);
+  const home = app.slice(app.indexOf('pages.home = async'), app.indexOf('pages.games = async'));
+  assert.match(home, /h\.game_count/);
+  assert.match(home, /\/games\/count/);
+  assert.doesNotMatch(home, /await fetch\(API \+ "\/games\/catalogue"\)/);
+  assert.doesNotMatch(home, /\/games\/catalogue/);
   assert.match(app, /Most played · past 7 days/);
   assert.match(app, /cold = rows\.filter/);
   assert.match(app, /\/games\/requests/);

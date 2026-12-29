@@ -9,6 +9,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Fixes
+- The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
 - Leaderboards leave out people you blocked and people who blocked you.
 - A program that isn't an approved game shows as "a game" to everyone except you. Staff can still review suggestions.

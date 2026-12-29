@@ -108,6 +108,12 @@ pub struct AppState {
     pub home_public: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
     /// Public `GET /api/v1/games/tab` response, shared for 5 minutes (see `game_pages`).
     pub games_tab: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
+    /// Built `GET /api/v1/games/catalogue` body (JSON + gzip + ETag), 5 minutes.
+    pub catalogue_cache: Arc<Mutex<Option<crate::game_history::CatalogueCache>>>,
+    /// Last public supported-game count, filled with the catalogue cache.
+    pub catalogue_count: Arc<Mutex<Option<(std::time::Instant, i64)>>>,
+    /// One catalogue rebuild at a time.
+    pub catalogue_build: Arc<tokio::sync::Mutex<()>>,
     /// beta.5: user -> (`exe:` id, their own name for it) while they play an unapproved
     /// program. In memory (resent every heartbeat); shown only to that user.
     pub own_names: Arc<std::sync::Mutex<HashMap<uuid::Uuid, (String, String)>>>,
@@ -140,6 +146,9 @@ impl AppState {
             realms: Arc::new(realms::RealmCache::default()),
             home_public: Arc::new(std::sync::Mutex::new(None)),
             games_tab: Arc::new(std::sync::Mutex::new(None)),
+            catalogue_cache: Arc::new(Mutex::new(None)),
+            catalogue_count: Arc::new(Mutex::new(None)),
+            catalogue_build: Arc::new(tokio::sync::Mutex::new(())),
             own_names: Arc::new(std::sync::Mutex::new(HashMap::new())),
             art_appids: Arc::new(Mutex::new(crate::home::ArtAppids::default())),
             game_slugs: Arc::new(Mutex::new(crate::game_pages::SlugIndex::default())),

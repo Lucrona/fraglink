@@ -1440,10 +1440,12 @@ pages.home = async () => {
     return;
   }
   const news = await loadNewsBundle(h);
-  try {
-    const cat = await fetch(API + "/games/catalogue").then(r => r.ok ? r.json() : null);
-    if (cat && (cat.games || cat.total)) $$("[data-game-count]").forEach(el => { el.textContent = nf.format((cat.games && cat.games.length) || cat.total); });
-  } catch (e) {}
+  const showGameCount = n => {
+    if (n == null || n === "") return;
+    $$("[data-game-count]").forEach(el => { el.textContent = nf.format(n); });
+  };
+  if (h.game_count != null) showGameCount(h.game_count);
+  else fetch(API + "/games/count").then(r => r.ok ? r.json() : null).then(d => { if (d && d.total != null) showGameCount(d.total); }).catch(() => {});
 
   if (!u) {
     const main = $("#home-out-main");

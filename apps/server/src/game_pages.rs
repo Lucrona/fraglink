@@ -2447,6 +2447,7 @@ async fn admin_save_page(
             .collect::<Vec<_>>(),
     )
     .await;
+    crate::game_history::invalidate_catalogue(&st);
     admin_get_page(State(st), s, Path(id)).await
 }
 

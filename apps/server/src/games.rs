@@ -364,6 +364,7 @@ pub async fn refresh_loop(st: AppState) {
                         b.etag
                     );
                     st.games.install(b);
+                    crate::game_history::invalidate_catalogue(&st);
                     loaded = true;
                     // first-seen dates and Admin's list of what changed
                     crate::all_games::track_list(&st).await;
@@ -399,9 +400,19 @@ pub(crate) fn respond(
     json: &[u8],
     gz: Option<&[u8]>,
 ) -> Response<Body> {
+    respond_with(headers, etag, json, gz, "public, max-age=3600")
+}
+
+pub(crate) fn respond_with(
+    headers: &HeaderMap,
+    etag: &str,
+    json: &[u8],
+    gz: Option<&[u8]>,
+    cache_control: &'static str,
+) -> Response<Body> {
     let mut b = Response::builder()
         .header(header::ETAG, etag)
-        .header(header::CACHE_CONTROL, "public, max-age=3600")
+        .header(header::CACHE_CONTROL, cache_control)
         .header(header::VARY, "Accept-Encoding");
     if not_modified(headers, etag) {
         return b
