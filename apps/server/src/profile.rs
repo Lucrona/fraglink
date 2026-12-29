@@ -170,6 +170,48 @@ async fn set_display_name(
     })))
 }
 
+/// The game whose art a signed-out visitor gets as the profile banner, or `None` for
+/// the default picture. Mirrors app.js `bannerG`: the game being played, else the top
+/// named game, under the same switches and hidden games as the signed-out profile API.
+///
+/// Only call this for a profile [`crate::seo::profile_seo`] found indexable: it does not
+/// check whether the profile may be seen at all.
+pub async fn public_banner_game(st: &AppState, handle: &str) -> ApiResult<Option<String>> {
+    let row: Option<(Uuid, Value)> =
+        sqlx::query_as("SELECT id, privacy FROM users WHERE lower(handle) = lower($1)")
+            .bind(handle)
+            .fetch_optional(&st.db)
+            .await?;
+    let Some((id, privacy)) = row else {
+        return Ok(None);
+    };
+    let hidden = crate::account::hidden_games(st, id).await?;
+    if crate::account::shows(&privacy, "now_playing") {
+        let v = presence::presence_for_others(st, id).await?;
+        let playing = v.status != "offline" && v.game_name.is_some();
+        if let Some(g) = v.game_id.filter(|_| playing) {
+            if g != names::UNLISTED_ID && !hidden.contains(&g) {
+                return Ok(Some(g));
+            }
+        }
+    }
+    if !crate::account::shows(&privacy, "games") {
+        return Ok(None);
+    }
+    // the first page of the games table (app.js GPAGE), in the API's order
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT game_id FROM user_game_stats
+         WHERE user_id = $1 AND display_min > 0 AND NOT (game_id = ANY($2))
+         ORDER BY display_min DESC, name LIMIT 15",
+    )
+    .bind(id)
+    .bind(&hidden)
+    .fetch_all(&st.db)
+    .await?;
+    let named = names::public_names(st, &ids).await?;
+    Ok(ids.into_iter().find(|g| named.contains_key(g)))
+}
+
 /// Up to 5 earlier nicknames, newest first, without the current one or repeats.
 pub async fn previous_names(st: &AppState, user: Uuid, current: &str) -> ApiResult<Vec<String>> {
     let rows: Vec<String> = sqlx::query_scalar(

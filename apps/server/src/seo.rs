@@ -10,7 +10,7 @@
 use crate::web::esc;
 use crate::AppState;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -270,9 +270,50 @@ fn profile_subpath_ok(rest: &str) -> bool {
     }
 }
 
+/// The profile views that draw the banner (not Milestones or the WoW gallery).
+fn draws_banner(rest: &str) -> bool {
+    let bits: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
+    matches!(
+        bits.as_slice(),
+        [_] | [_, "games" | "activity" | "friends" | "media"] | [_, "wow", "retail" | "forever", _]
+    )
+}
+
+/// JavaScript's `encodeURIComponent`, so the preload is exactly the URL app.js asks for.
+fn encode_component(s: &str) -> String {
+    s.bytes()
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
+        .collect()
+}
+
+/// Start the banner download with the page, not after the script and the API answer, and
+/// paint it behind the loading skeleton. `url` needs no CSS escaping: it is either fixed
+/// text or `encode_component` output, which has no quote, backslash or angle bracket.
+fn banner_preload(game: Option<&str>) -> String {
+    let url = match game {
+        Some(id) => format!("/api/v1/game-art/{}.jpg", encode_component(id)),
+        None => "/assets/hero-fraglink.webp".to_string(),
+    };
+    format!(
+        "\n<link rel=\"preload\" as=\"image\" href=\"{}\" fetchpriority=\"high\">\n\
+         <style>.skel .pbanner .art{{background-image:url(\"{url}\")!important}}</style>",
+        esc(&url)
+    )
+}
+
 /// `GET /u/<name>`: the website's profile page (`u.html` from the site files) with the right
 /// robots header and head tags. The page itself is still drawn by the site's script.
-async fn profile_page(State(st): State<AppState>, Path(rest): Path<String>) -> Response {
+async fn profile_page(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(rest): Path<String>,
+) -> Response {
     if !profile_subpath_ok(&rest) {
         let page = std::fs::read_to_string(st.cfg.site_dir.join("404.html"))
             .unwrap_or_else(|_| "Not found".into());
@@ -290,6 +331,26 @@ async fn profile_page(State(st): State<AppState>, Path(rest): Path<String>) -> R
     let mut seo = match profile_seo(&st, name).await {
         Ok(s) => s,
         Err(e) => return e.into_response(),
+    };
+    // The HTML request carries no sign-in, so the preload is what a signed-out visitor
+    // sees, and only for indexable profiles. Over the limit, the page just goes without.
+    let preload = match &seo {
+        ProfileSeo::Index { handle, .. }
+            if draws_banner(&rest)
+                && st
+                    .rate_limit(
+                        format!("banner:{}", crate::limit_ip(&crate::client_ip(&headers))),
+                        240,
+                        std::time::Duration::from_secs(600),
+                    )
+                    .is_ok() =>
+        {
+            crate::profile::public_banner_game(&st, handle)
+                .await
+                .ok()
+                .map(|g| banner_preload(g.as_deref()))
+        }
+        _ => None,
     };
     // Only anonymous/public visibility may contribute character-specific tags.
     // Hidden/private/unknown ids all get the same generic profile response.
@@ -314,7 +375,8 @@ async fn profile_page(State(st): State<AppState>, Path(rest): Path<String>) -> R
         Ok(p) => p,
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let head = character_head.unwrap_or_else(|| profile_head(base(&st), &seo));
+    let mut head = character_head.unwrap_or_else(|| profile_head(base(&st), &seo));
+    head.push_str(preload.as_deref().unwrap_or(""));
     let html = match (page.find(SEO_START), page.find(SEO_END)) {
         (Some(a), Some(z)) if a < z => {
             format!("{}{head}{}", &page[..a], &page[z + SEO_END.len()..])

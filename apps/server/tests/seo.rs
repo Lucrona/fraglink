@@ -18,6 +18,77 @@ async fn set(pool: &PgPool, sql: &'static str) {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn banner_preload_never_says_more_than_the_public_profile(pool: PgPool) {
+    let app = app_with_site(pool.clone(), "banner");
+    signup(&app, "banner@example.com", "banneruser").await;
+    set(
+        &pool,
+        "UPDATE users SET public_profile = true WHERE handle = 'banneruser'",
+    )
+    .await;
+    set(
+        &pool,
+        "INSERT INTO games (id, name, verified) VALUES ('top quest', 'Top Quest', true), ('next_quest', 'Next Quest', true)",
+    )
+    .await;
+    set(
+        &pool,
+        "INSERT INTO sessions (id, user_id, game_id, started_at, ended_at, duration_s)
+         SELECT gen_random_uuid(), u.id, g.id, now() - interval '5 hours', now() - interval '1 hour', g.s
+         FROM users u, (VALUES ('top quest', 7200), ('next_quest', 3600)) AS g(id, s)
+         WHERE u.handle = 'banneruser'",
+    )
+    .await;
+    const TOP: &str = "rel=\"preload\" as=\"image\" href=\"/api/v1/game-art/top%20quest.jpg\"";
+    const NEXT: &str = "/api/v1/game-art/next_quest.jpg";
+    const HERO: &str = "rel=\"preload\" as=\"image\" href=\"/assets/hero-fraglink.webp\"";
+
+    for path in ["/u/banneruser", "/u/banneruser/games"] {
+        let r = page(&app, path, None).await;
+        assert!(r.text.contains(TOP), "{path}: {}", r.text);
+        // the loading skeleton paints the same picture
+        assert!(
+            r.text.contains("url(\"/api/v1/game-art/top%20quest.jpg\")"),
+            "{}",
+            r.text
+        );
+    }
+    // these views have no banner
+    for path in ["/u/banneruser/milestones", "/u/banneruser/wow"] {
+        let r = page(&app, path, None).await;
+        assert!(!r.text.contains("preload"), "{path}: {}", r.text);
+    }
+    // a hidden game is never named
+    set(
+        &pool,
+        "INSERT INTO hidden_games (user_id, game_id) SELECT id, 'top quest' FROM users WHERE handle = 'banneruser'",
+    )
+    .await;
+    let r = page(&app, "/u/banneruser", None).await;
+    assert!(r.text.contains(NEXT) && !r.text.contains("top%20quest"));
+    // games switched off: the default picture
+    set(
+        &pool,
+        "UPDATE users SET privacy = '{\"games\": false}' WHERE handle = 'banneruser'",
+    )
+    .await;
+    let r = page(&app, "/u/banneruser", None).await;
+    assert!(r.text.contains(HERO) && !r.text.contains("game-art"));
+    // private profile: nothing at all
+    set(
+        &pool,
+        "UPDATE users SET privacy = '{}', public_profile = false WHERE handle = 'banneruser'",
+    )
+    .await;
+    let r = page(&app, "/u/banneruser", None).await;
+    assert!(
+        !r.text.contains("preload") && !r.text.contains("quest"),
+        "{}",
+        r.text
+    );
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn only_public_adult_or_opted_in_profiles_are_indexed(pool: PgPool) {
     let app = app_with_site(pool.clone(), "idx");
     for h in [
