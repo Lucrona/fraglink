@@ -180,7 +180,7 @@ fn bad_code() -> AppError {
 // ------------------------------------------------------------------ sign-in
 
 /// A completed sign-in cancels a scheduled account deletion.
-async fn cancel_deletion(st: &AppState, user: Uuid) -> ApiResult<bool> {
+pub(crate) async fn cancel_deletion(st: &AppState, user: Uuid) -> ApiResult<bool> {
     Ok(sqlx::query(
         "UPDATE users SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL",
     )

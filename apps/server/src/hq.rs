@@ -444,7 +444,13 @@ async fn login(
     .bind(TICKET_MINUTES as i32)
     .execute(&st.db)
     .await?;
-    Ok(Json(json!({ "mfa_required": true, "mfa_token": ticket })).into_response())
+    // the password alone doesn't undo a deletion; the second step does
+    Ok(Json(json!({
+        "mfa_required": true,
+        "mfa_token": ticket,
+        "deletion_cancelled": false
+    }))
+    .into_response())
 }
 
 #[derive(Deserialize)]
@@ -494,6 +500,8 @@ async fn finish_hq_session(
     if ctx.user_agent.is_none() {
         ctx.user_agent = ticket_ua;
     }
+    // Same as ordinary MFA sign-in: the password step does not undo a deletion.
+    let cancelled = crate::mfa::cancel_deletion(st, uid).await?;
     let (token, token_hash) = auth::new_token();
     let (csrf, csrf_hash) = auth::new_token();
     let id = Uuid::new_v4();
@@ -510,6 +518,7 @@ async fn finish_hq_session(
     .bind(&ctx.user_agent)
     .execute(&st.db)
     .await?;
+    crate::mfa::new_signin_notice(st, &user, &ctx).await;
     audit_hq(
         st,
         HqAudit {
@@ -518,7 +527,7 @@ async fn finish_hq_session(
             action: "hq.login",
             target: &format!("user:{}", user.handle),
             before: Value::Null,
-            after: json!({ "role": role.as_str() }),
+            after: json!({ "role": role.as_str(), "deletion_cancelled": cancelled }),
         },
         &ctx,
     )
@@ -530,6 +539,7 @@ async fn finish_hq_session(
         "display_name": user.display_name,
         "role": role.as_str(),
         "step_up": false,
+        "deletion_cancelled": cancelled,
     }));
     Ok(with_cookie(
         body.into_response(),

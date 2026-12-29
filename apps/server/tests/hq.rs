@@ -1202,3 +1202,79 @@ async fn hq_sessions_revoked_when_two_step_is_enabled(pool: PgPool) {
     .unwrap();
     assert_eq!(live, 0, "enabling two-step must revoke HQ sessions");
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_sign_in_cancels_pending_account_deletion(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    sqlx::query(
+        "UPDATE users SET delete_after = now() + interval '7 days' WHERE handle = 'hqadmin'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let password = hq(
+        &app,
+        HqCall {
+            method: "POST",
+            path: "/api/v1/hq/login",
+            cookie: None,
+            csrf: None,
+            hq: false,
+            origin: Some(ORIGIN),
+            body: Some(json!({"email": "hqadmin", "password": PW})),
+        },
+    )
+    .await;
+    assert_eq!(password.status, StatusCode::OK, "{}", password.text);
+    assert_eq!(password.json()["mfa_required"], true);
+    assert_eq!(password.json()["deletion_cancelled"], false);
+    let pending: bool =
+        sqlx::query_scalar("SELECT delete_after IS NOT NULL FROM users WHERE handle = 'hqadmin'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(pending, "the HQ password step must not cancel deletion");
+
+    let ticket = password.json()["mfa_token"].as_str().unwrap().to_string();
+    let done = hq(
+        &app,
+        HqCall {
+            method: "POST",
+            path: "/api/v1/hq/mfa",
+            cookie: None,
+            csrf: None,
+            hq: false,
+            origin: Some(ORIGIN),
+            body: Some(json!({"mfa_token": ticket, "code": codes[0]})),
+        },
+    )
+    .await;
+    assert_eq!(done.status, StatusCode::OK, "{}", done.text);
+    assert_eq!(done.json()["deletion_cancelled"], true);
+    let pending: bool =
+        sqlx::query_scalar("SELECT delete_after IS NOT NULL FROM users WHERE handle = 'hqadmin'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(!pending, "a completed HQ sign-in must cancel deletion");
+
+    let cookie = hq_cookie(&done);
+    let sess = hq(
+        &app,
+        HqCall {
+            method: "GET",
+            path: "/api/v1/hq/session",
+            cookie: Some(&cookie),
+            csrf: None,
+            hq: false,
+            origin: None,
+            body: None,
+        },
+    )
+    .await;
+    assert_eq!(sess.status, StatusCode::OK, "{}", sess.text);
+}
