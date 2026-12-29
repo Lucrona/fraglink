@@ -20,6 +20,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Download page release notes are shorter summaries, with a link to the full changelog.
 
 ### Fixes
+- The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
 - The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
 - Leaderboards leave out people you blocked and people who blocked you.

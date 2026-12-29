@@ -2637,18 +2637,24 @@ pages.profile = async () => {
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const ACT_CAP = matchMedia("(max-width:768px)").matches ? 4 : 6;
-  let act = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
-  let lastDay = "", shown = live ? 1 : 0, extraAct = 0;
-  items.forEach(it => {
-    const lbl = dayLabel(it.at);
-    const hide = shown >= ACT_CAP;
-    if (hide) extraAct++;
-    const extra = hide ? ` data-extra="1" hidden` : "";
-    act += (lbl !== lastDay ? `<div class="day ma-day"${extra}>${lbl}</div>` : "") + `<div class="ai ma-row"${extra}>${it.html}</div>`;
-    lastDay = lbl;
-    shown++;
-  });
-  const mini = sec("Recent activity", `<div class="act mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}</div>`, `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>`, "activity");
+  const activityRows = cap => {
+    let html = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
+    let lastDay = "", shown = live ? 1 : 0;
+    items.forEach(it => {
+      if (cap != null && shown >= cap) return;
+      const lbl = dayLabel(it.at);
+      html += (lbl !== lastDay ? `<div class="day ma-day">${lbl}</div>` : "") + `<div class="ai ma-row">${it.html}</div>`;
+      lastDay = lbl;
+      shown++;
+    });
+    return html;
+  };
+  const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
+  const actPreview = activityRows(ACT_CAP);
+  const actAll = activityRows(null);
+  const actMore = (live ? 1 : 0) + items.length > ACT_CAP;
+  const mini = sec("Recent activity", `<div class="act mact">${actPreview || actEmpty}</div>`, actMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
+  const actFull = sec("Recent activity", `<div class="act mact">${actAll || actEmpty}</div>`, "", "activity");
 
   const friendLine = f => {
     const name = f.display_name || f.handle;
@@ -2665,7 +2671,10 @@ pages.profile = async () => {
     return `<div class="fr"><a href="${href}">${badge}</a><a href="${href}">${esc(name)}</a><span class="st ${cls}"${title ? ` title="${esc(title)}"` : ""}>${raw ? label : esc(label)}</span></div>`;
   };
   const friendCap = matchMedia("(max-width:768px)").matches ? 5 : 8;
-  const fr = Array.isArray(p.friends) ? sec("Friends", `<div>${p.friends.length ? p.friends.slice(0, friendCap).map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
+  const friendBody = list => `<div>${list.length ? list.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`;
+  const friendHead = self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`;
+  const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap)), friendHead, "", "friends") : "";
+  const frFull = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends), friendHead, "", "friends") : "";
   const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
   const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
@@ -2686,8 +2695,8 @@ pages.profile = async () => {
     <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${mini}${fr}</aside>
     <div class="col-main" data-pane="games"${pane !== "games" ? " hidden" : ""}>${games}</div>
     <div class="col-main" data-pane="milestones" hidden>${ach}</div>
-    <div class="col-main" data-pane="activity"${pane !== "activity" ? " hidden" : ""}>${mini}</div>
-    <div class="col-main" data-pane="friends"${pane !== "friends" ? " hidden" : ""}>${fr}</div>
+    <div class="col-main" data-pane="activity"${pane !== "activity" ? " hidden" : ""}>${actFull}</div>
+    <div class="col-main" data-pane="friends"${pane !== "friends" ? " hidden" : ""}>${frFull}</div>
     <div class="col-main" data-pane="media"${pane !== "media" ? " hidden" : ""}>${pane === "media" ? miniprofile : ""}</div>
   </main>${rig && pane === "overview" ? `<section class="wrap rigbar card" data-rig>${rig}</section>` : ""}</div>`;
   $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
@@ -2707,15 +2716,6 @@ pages.profile = async () => {
   if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
   if (wowc) pullFreshWowCards();
   $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
-  $$("[data-actmore]", root).forEach(actMore => actMore.addEventListener("click", e => {
-    e.preventDefault();
-    const card = actMore.closest(".card");
-    const box = card && $(".mact", card); if (!box) return;
-    const open = actMore.dataset.open === "1";
-    $$("[data-extra]", box).forEach(el => { el.hidden = open; });
-    actMore.dataset.open = open ? "0" : "1";
-    actMore.textContent = open ? "See more →" : "Show less";
-  }));
   const rp = $("[data-report-profile]", root);
   if (rp) rp.addEventListener("click", async e => {
     e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;
