@@ -1280,6 +1280,7 @@ function wireMerge(id) {
 // Edit game > Pictures: pick where the icon and the banner art come from.
 async function renderMedia(id, g) {
   const box = $("#media"), gid = "/admin/games/" + encodeURIComponent(id), t = "?t=" + Date.now();
+  if (!can.games) { box.innerHTML = ""; return; }
   let m;
   try { m = await api(gid + "/media"); } catch (x) { box.innerHTML = `<div class="alert">${esc(x.message)}</div>`; return; }
   const own = { icon: g.icon64 + t, art: `/api/v1/game-art/${encodeURIComponent(id)}.jpg${t}` };

@@ -860,12 +860,13 @@ async fn my_games(
     let hidden = hidden_games(&st, a.user.id).await?;
     let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
     let named = crate::names::public_names(&st, &ids).await?;
+    let own = crate::presence::own_names_for(&st, a.user.id, &ids).await?;
     let games: Vec<Value> = rows
         .into_iter()
         .filter(|g| g.display_min > 0 || g.minutes_7d > 0)
         .map(|g| {
             json!({
-                "game_id": g.game_id, "name": named.get(&g.game_id).cloned().unwrap_or(g.name),
+                "game_id": g.game_id, "name": named.get(&g.game_id).or_else(|| own.get(&g.game_id)).cloned().unwrap_or(g.name),
                 "total_min": g.display_min, "minutes_7d": g.minutes_7d, "tenths_7d": g.tenths_7d, "last_played_at": g.last_played_at,
                 "hidden": hidden.contains(&g.game_id),
             })
@@ -922,6 +923,7 @@ async fn hide_game(
             .execute(&st.db)
             .await?;
     }
+    crate::presence::push_to_friends(&st, a.user.id, &a.user.handle).await?;
     Ok(Json(json!({ "game_id": id, "hidden": r.hidden })))
 }
 

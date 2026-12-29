@@ -86,7 +86,7 @@ Verified linked accounts can show on your profile with their name and icon. If y
 
 ## Email
 
-- **Emails we send** are account emails only: confirming your email, password resets and new sign-in alerts. They go out from no-reply@playfraglink.com through **Cloudflare Email Sending**.
+- **Emails we send** are account emails only: confirming your email, password resets, new sign-in alerts, and a notice to your old address when the email on the account is changed. They go out from no-reply@playfraglink.com through **Cloudflare Email Sending**.
 - **Emails you send us** at support@playfraglink.com (or hello@) are received and stored in **Google Workspace**.
 - Our own admin alerts (for example about new reports or game suggestions) also go to that mailbox. We keep a log of which alerts were sent, with their recipient and subject.
 

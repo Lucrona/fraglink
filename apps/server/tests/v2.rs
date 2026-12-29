@@ -1057,7 +1057,7 @@ async fn profile_details_events_achievements_report(pool: PgPool) {
     let p = api(&app, "GET", "/api/v1/users/pda/profile", Some(&b), None)
         .await
         .json();
-    assert!(p["age"].is_null() && p["achievements"].is_null());
+    assert!(p["age"].is_null() && p["achievements"].is_null() && p["milestones"].is_null());
     // report
     let r = api(
         &app,

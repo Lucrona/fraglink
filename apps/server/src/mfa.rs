@@ -464,6 +464,16 @@ async fn enable(
     let codes = new_backup_codes(&st, a.user.id).await?;
     // any half-finished sign-in starts again under the new setting
     auth::revoke_pending(&st, a.user.id).await?;
+    // every other browser and app sign-in ends; this session stays
+    sqlx::query(
+        "UPDATE auth_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(a.user.id)
+    .bind(a.token_id)
+    .execute(&st.db)
+    .await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     tracing::info!(user = %a.user.id, "two-step sign-in enabled");
     Ok(Json(json!({ "enabled": true, "backup_codes": codes })))
 }

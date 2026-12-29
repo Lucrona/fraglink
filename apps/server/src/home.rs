@@ -436,7 +436,8 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     .fetch_all(&st.db)
     .await?;
     let cids: Vec<Uuid> = cand.iter().map(|c| c.0).collect();
-    let pres = presence::visible_presence_many(st, &cids).await?;
+    let mut pres = presence::visible_presence_many(st, &cids).await?;
+    presence::hide_hidden_games(st, &mut pres).await?;
     let mut live_ids = vec![];
     for (id, _, _) in &cand {
         if let Some(gid) = pres.get(id).and_then(|p| p.game_id.clone()) {
@@ -452,12 +453,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         let Some(gid) = p.game_id.as_ref() else {
             continue;
         };
-        // beta.6: a program they added comes with the name they gave it
-        let own = gid
-            .starts_with("exe:")
-            .then_some(())
-            .and(p.game_name.as_ref());
-        let Some(gname) = lnamed.get(gid).or(own) else {
+        let Some(gname) = lnamed.get(gid) else {
             continue;
         };
         now_playing.push(json!({
@@ -487,11 +483,13 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
                 (array_agg(w.game_id ORDER BY w.secs DESC, w.game_id))[1]
          FROM w JOIN users u ON u.id = w.user_id
          WHERE {LIVE_USER} AND {share}
+           AND ($3::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $3) OR (b.blocker = $3 AND b.blocked = u.id)))
          GROUP BY u.id, u.handle, u.display_name HAVING sum(w.secs) >= 570
          ORDER BY secs DESC, u.handle LIMIT 8"
     )))
     .bind(wa)
     .bind(wb)
+    .bind(viewer)
     .fetch_all(&st.db)
     .await?;
     let tids: Vec<Uuid> = tops.iter().map(|t| t.0).collect();
@@ -543,7 +541,8 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
                 .or(Some(names::UNLISTED_TITLE.to_string())),
             None => None,
         };
-        let fp = presence::visible_presence_many(st, &friend_ids).await?;
+        let mut fp = presence::visible_presence_many(st, &friend_ids).await?;
+        presence::hide_hidden_games(st, &mut fp).await?;
         let fonline = fp.values().filter(|p| p.status != "offline").count();
         let fgame = fp
             .values()
@@ -641,10 +640,7 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
     let wk = crate::week::for_user(st, id, &tz, false)
         .await?
         .shown(|g| !hidden.iter().any(|h| h == g));
-    let mut pres = presence::visible_presence_many(st, &[id]).await?;
-    let mut pv = pres
-        .remove(&id)
-        .unwrap_or_else(presence::PresenceView::offline);
+    let mut pv = presence::presence_for_others(st, id).await?;
     if !show_game
         || pv
             .game_id

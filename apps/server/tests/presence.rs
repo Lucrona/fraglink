@@ -346,11 +346,16 @@ async fn silent_client_times_out_to_offline(pool: PgPool) {
         .await;
     assert_eq!(cb.expect("presence").await["status"], "online");
     // bob keeps pinging, alice goes silent (a hung or killed client that never closed its socket)
+    // Ping more often than the 2 s idle limit: Client::next waits up to 3 s, which would
+    // otherwise drop bob's own socket before alice's offline update arrives.
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut went_offline = false;
     while std::time::Instant::now() < deadline {
         cb.send(json!({ "type": "ping" })).await;
-        if let Some(m) = cb.next().await {
+        if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t)))) =
+            tokio::time::timeout(Duration::from_millis(400), cb.ws.next()).await
+        {
+            let m: Value = serde_json::from_str(&t).unwrap_or(json!({}));
             if m["type"] == "presence" && m["handle"] == "alice" && m["status"] == "offline" {
                 went_offline = true;
                 break;
@@ -405,16 +410,17 @@ async fn server_names_and_live_sessions(pool: PgPool) {
     );
     backdate(10).await;
 
-    // a program the player added, nobody approved: beta.6 shows friends the name the
-    // player gave it (like Discord)
+    // a program the player added, nobody approved: friends see "a game"
     ca.presence("online", Some(("exe:MyThing.exe", "My Own Label")))
         .await;
     let m = cb.expect("presence").await;
-    assert_eq!(m["game_name"].as_str(), Some("My Own Label"), "{m}");
+    assert_eq!(m["game_name"].as_str(), Some("a game"), "{m}");
+    assert_eq!(m["game_id"].as_str(), Some("unlisted"), "{m}");
     let l = api(&app, "GET", "/api/v1/friends", Some(&b), None)
         .await
         .json();
-    assert_eq!(l["friends"][0]["presence"]["game_name"], "My Own Label");
+    assert_eq!(l["friends"][0]["presence"]["game_name"], "a game");
+    assert!(!l.to_string().contains("My Own Label"), "{l}");
     // switching games closed the WoW session the server saw (~10 minutes)
     let rows: Vec<(String, i32, String)> =
         sqlx::query_as("SELECT game_id, duration_s, source FROM sessions ORDER BY started_at")

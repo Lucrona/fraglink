@@ -543,6 +543,13 @@ async fn change_email(
     }
     // a reset link sent to the old address must not work any more
     auth::revoke_reset_links(&st, a.user.id).await?;
+    if !a.user.email.is_empty() {
+        crate::mailer::send_email(
+            &st,
+            &a.user.email,
+            &crate::emails::email_changed(&a.user.display_name, "support@playfraglink.com"),
+        );
+    }
     tracing::info!(user = %a.user.id, "email changed");
     Ok(Json(
         json!({ "ok": true, "email": email, "email_verified": false }),
@@ -858,7 +865,16 @@ async fn stats(
     Query(wq): Query<crate::home::WeekQuery>,
 ) -> ApiResult<Json<Value>> {
     let tz = crate::week::zone(&st, Some(a.user.id), wq.tz.as_deref()).await;
-    let games = game_stats(&st, a.user.id, &tz).await?;
+    let mut games = game_stats(&st, a.user.id, &tz).await?;
+    let ids: Vec<String> = games.iter().map(|g| g.game_id.clone()).collect();
+    let own = crate::presence::own_names_for(&st, a.user.id, &ids).await?;
+    for g in &mut games {
+        if let Some(n) = own.get(&g.game_id) {
+            if g.name == crate::names::UNLISTED_TITLE {
+                g.name = n.clone();
+            }
+        }
+    }
     let verified: i64 = games.iter().map(|g| g.display_min).sum();
     let minutes_7d: i64 = games.iter().map(|g| g.minutes_7d).sum();
     let tenths_7d: i64 = games.iter().map(|g| g.tenths_7d).sum();
@@ -903,7 +919,8 @@ async fn leaderboard(
     let who = format!(
         "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
          AND u.age_review_at IS NULL AND u.public_profile AND {} AND {}
-         AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)",
+         AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)
+         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $viewer) OR (b.blocker = $viewer AND b.blocked = u.id))",
         crate::account::sql_shows("games"),
         crate::account::sql_shows("leaderboards")
     );
@@ -919,11 +936,13 @@ async fn leaderboard(
                  ORDER BY s DESC, u.handle LIMIT 50",
                 secs = crate::week::secs_sql("$2", "$3"),
                 inw = crate::week::in_window_sql("$2", "$3"),
+                who = who.replace("$viewer", "$4"),
             );
             let r: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&game_id)
                 .bind(w.bounds[0])
                 .bind(w.bounds[crate::week::DAYS])
+                .bind(a.user.id)
                 .fetch_all(&st.db)
                 .await?;
             r.into_iter()
@@ -934,10 +953,12 @@ async fn leaderboard(
             let sql = format!(
                 "SELECT u.handle, g.board_min FROM user_game_stats g JOIN users u ON u.id = g.user_id
                  WHERE g.game_id = $1 AND g.board_min > 0 AND {who}
-                 ORDER BY g.board_min DESC, u.handle LIMIT 50"
+                 ORDER BY g.board_min DESC, u.handle LIMIT 50",
+                who = who.replace("$viewer", "$2"),
             );
             let r: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&game_id)
+                .bind(a.user.id)
                 .fetch_all(&st.db)
                 .await?;
             r.into_iter().map(|(h, m)| (h, m, None)).collect()
