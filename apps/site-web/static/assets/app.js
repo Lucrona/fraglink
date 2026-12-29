@@ -1635,12 +1635,12 @@ pages.home = async () => {
     </div>
     <aside class="hcol">
       <section class="card"><div class="ch"><h2>Latest news</h2><a class="more" href="/news">More news →</a></div><div class="nside">${newsSide || `<p class="empty" style="padding:16px">No news yet.</p>`}</div></section>
-      <section class="card"><div class="ch"><h2>Milestones</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}/milestones">All milestones →</a></div>
+      ${ms ? `<section class="card"><div class="ch"><h2>Milestones</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}/milestones">All milestones →</a></div>
         <div class="mss"><div class="milestone-summary__heading"><span><b>${earned}</b> of ${mtotal} earned</span><span>${pct}%</span></div>
         <div class="msbar"><i style="width:${pct}%"></i></div>
         ${closest ? `<div class="nx"><span>Next up</span><b>${esc(closest.title || "")}</b></div><div class="hb"><i style="width:${closest.progress || 0}%"></i></div><div class="row"><span class="num">${esc(closest.line || closest.detail || "")}</span><span class="num">${closest.progress || 0}%</span></div>` : ""}
-        ${(ms && ms.items || []).slice(0, 3).map(it => `<div class="milestone-summary__earned"><span class="tier ${esc((it.tier || "").toLowerCase())}">${esc(it.tier || "")}</span><b>${esc(it.title)}</b></div>`).join("")}
-        </div></section>
+        ${(ms.items || []).slice(0, 3).map(it => `<div class="milestone-summary__earned"><span class="tier ${esc((it.tier || "").toLowerCase())}">${esc(it.tier || "")}</span><b>${esc(it.title)}</b></div>`).join("")}
+        </div></section>` : ""}
       <section class="card"><div class="ch"><h2>Quick actions</h2></div><div class="qa">
         ${played || deviceOn ? "" : `<a href="/download"><span>Download${latestRel && latestRel.version ? " v" + esc(latestRel.version) : ""}<span class="s">Windows 10 &amp; 11</span></span><span class="ar">→</span></a>`}
         <a href="/u/${encodeURIComponent(u.handle)}"><span>View profile<span class="s">See your public profile</span></span><span class="ar">→</span></a>
@@ -2312,7 +2312,11 @@ pages.profile = async () => {
   if (msPage) {
     document.title = "Milestones · " + (p.display_name || p.handle);
     window.flCrumb([[p.display_name || p.handle, "/u/" + encodeURIComponent(p.handle)], ["Milestones"]]);
-    const M = p.milestones || {};
+    if (!p.milestones) {
+      root.innerHTML = `<div class="wrap"><p>This player isn't sharing milestones.</p><p><a href="/u/${encodeURIComponent(p.handle)}">Back to profile</a></p></div>`;
+      return;
+    }
+    const M = p.milestones;
     const catalog = Array.isArray(M.catalog) ? M.catalog : [];
     const earned = M.earned || 0, total = M.total || 46;
     const pct = total ? Math.round(earned * 100 / total) : 0;
@@ -2430,7 +2434,7 @@ pages.profile = async () => {
     <nav class="stabs" aria-label="Profile sections">
       <a href="/u/${encodeURIComponent(p.handle)}" class="${!subPath ? "on" : ""}" data-ptab="overview">Overview</a>
       <a href="/u/${encodeURIComponent(p.handle)}/games" class="${subPath === "games" ? "on" : ""}" data-ptab="games">Games</a>
-      <a href="/u/${encodeURIComponent(p.handle)}/milestones" class="${subPath === "milestones" ? "on" : ""}" data-ptab="milestones">Milestones</a>
+      ${p.milestones ? `<a href="/u/${encodeURIComponent(p.handle)}/milestones" class="${subPath === "milestones" ? "on" : ""}" data-ptab="milestones">Milestones</a>` : ""}
       <a href="/u/${encodeURIComponent(p.handle)}/activity" class="${subPath === "activity" ? "on" : ""}" data-ptab="activity">Activity</a>
       <a href="/u/${encodeURIComponent(p.handle)}/friends" class="${subPath === "friends" ? "on" : ""}" data-ptab="friends">Friends</a>
       <a href="/u/${encodeURIComponent(p.handle)}/media" class="${subPath === "media" ? "on" : ""}" data-ptab="media">Media</a>

@@ -488,9 +488,69 @@ pub fn sanitize_listening(v: Option<ListeningTo>) -> Option<ListeningTo> {
     })
 }
 
-/// An unapproved program the user added shows the name they gave it instead of "A game".
-/// beta.6: kept in `own_game_names` (survives a restart) and shown to everyone, like
-/// Discord. Staff renames/approvals still win: an approved game is listed, not unlisted.
+/// Clear the current game so friends see the player as online or away, not in a game.
+pub fn strip_game(v: &mut PresenceView) {
+    v.game_id = None;
+    v.game_name = None;
+    v.game_detail = None;
+    v.session_started_at = None;
+}
+
+/// Hide games on each player's hidden-games list. Uses the stored presence id, so an
+/// unlisted program that was hidden is cleared even after it is shown as "a game".
+pub async fn hide_hidden_games(
+    st: &AppState,
+    views: &mut HashMap<Uuid, PresenceView>,
+) -> ApiResult<()> {
+    let ids: Vec<Uuid> = views.keys().copied().collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let live: Vec<(Uuid, Option<String>)> =
+        sqlx::query_as("SELECT user_id, game_id FROM presence WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
+    let hidden: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, game_id FROM hidden_games WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
+    for (uid, gid) in live {
+        let Some(gid) = gid else { continue };
+        if hidden.iter().any(|(u, h)| *u == uid && h == &gid) {
+            if let Some(v) = views.get_mut(&uid) {
+                strip_game(v);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What friends may see of `user` right now: hidden games are cleared.
+pub async fn presence_for_others(st: &AppState, user: Uuid) -> ApiResult<PresenceView> {
+    let mut one = HashMap::from([(
+        user,
+        visible_presence(st, user)
+            .await?
+            .unwrap_or_else(PresenceView::offline),
+    )]);
+    hide_hidden_games(st, &mut one).await?;
+    Ok(one.remove(&user).unwrap_or_else(PresenceView::offline))
+}
+
+/// Push the friends-visible presence of `user` to every friend (hide/unhide, etc.).
+pub async fn push_to_friends(st: &AppState, user: Uuid, handle: &str) -> ApiResult<()> {
+    let p = presence_for_others(st, user).await?;
+    let msg = ServerMsg::Presence(p.with_handle(handle, false));
+    for f in friends::friend_ids(st, user).await? {
+        st.hub.send(f, msg.clone());
+    }
+    Ok(())
+}
+
+/// An unapproved program the user added: the name they gave it, for their own view only.
+/// Staff approvals still win: an approved game is listed, not unlisted.
 pub async fn apply_own_name(st: &AppState, user: Uuid, v: &mut PresenceView) -> ApiResult<()> {
     if v.game_id.as_deref() != Some(crate::names::UNLISTED_ID) {
         return Ok(());
@@ -519,7 +579,7 @@ pub async fn apply_own_name(st: &AppState, user: Uuid, v: &mut PresenceView) -> 
     Ok(())
 }
 
-/// The player's own names for `ids` (programs they added). beta.6: shown to everyone.
+/// The player's own names for `ids` (programs they added). Shown only to the owner.
 pub async fn own_names_for(
     st: &AppState,
     user: Uuid,
@@ -545,8 +605,7 @@ pub async fn visible_presence(st: &AppState, user: Uuid) -> ApiResult<Option<Pre
         .bind(user)
         .fetch_optional(&st.db)
         .await?;
-    let mut v = r.map(to_view).unwrap_or_else(PresenceView::offline);
-    apply_own_name(st, user, &mut v).await?;
+    let v = r.map(to_view).unwrap_or_else(PresenceView::offline);
     let mut one = HashMap::from([(user, v)]);
     hide_spotify_if_disabled(st, &mut one).await?;
     Ok(one.remove(&user))
@@ -599,28 +658,6 @@ pub async fn visible_presence_many(
         );
     }
     hide_spotify_if_disabled(st, &mut m).await?;
-    // beta.6: a program someone added shows the name they gave it, to everyone (like Discord)
-    let unlisted: Vec<Uuid> = m
-        .iter()
-        .filter(|(_, v)| v.game_id.as_deref() == Some(crate::names::UNLISTED_ID))
-        .map(|(u, _)| *u)
-        .collect();
-    if !unlisted.is_empty() {
-        let own: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT p.user_id, o.game_id, o.name FROM presence p
-             JOIN own_game_names o ON o.user_id = p.user_id AND o.game_id = p.game_id
-             WHERE p.user_id = ANY($1)",
-        )
-        .bind(&unlisted)
-        .fetch_all(&st.db)
-        .await?;
-        for (u, id, n) in own {
-            if let Some(v) = m.get_mut(&u) {
-                v.game_id = Some(id);
-                v.game_name = Some(n);
-            }
-        }
-    }
     Ok(m)
 }
 
@@ -787,9 +824,7 @@ pub async fn set_from_with(
         None => None,
     };
     let now = Utc::now();
-    let before = visible_presence(st, user)
-        .await?
-        .unwrap_or_else(PresenceView::offline);
+    let before = presence_for_others(st, user).await?;
     let prev: Option<(
         Option<String>,
         Option<DateTime<Utc>>,
@@ -924,9 +959,7 @@ pub async fn set_from_with(
     .bind(listening_to.as_ref().and_then(|v| v.as_ref()).map(|l| l.source.clone()))
     .execute(&st.db)
     .await?;
-    let after = visible_presence(st, user)
-        .await?
-        .unwrap_or_else(PresenceView::offline);
+    let after = presence_for_others(st, user).await?;
     if after != before {
         let started = after.game_id.is_some() && after.game_id != before.game_id;
         let msg = ServerMsg::Presence(after.with_handle(handle, started));

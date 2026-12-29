@@ -277,18 +277,16 @@ async fn accept(st: &AppState, me: &Person, other: &Person) -> ApiResult<()> {
             handle: other.handle.clone(),
         },
     );
-    if let Some(p) = presence::visible_presence(st, me.id).await? {
-        st.hub.send(
-            other.id,
-            ServerMsg::Presence(p.with_handle(&me.handle, false)),
-        );
-    }
-    if let Some(p) = presence::visible_presence(st, other.id).await? {
-        st.hub.send(
-            me.id,
-            ServerMsg::Presence(p.with_handle(&other.handle, false)),
-        );
-    }
+    let p = presence::presence_for_others(st, me.id).await?;
+    st.hub.send(
+        other.id,
+        ServerMsg::Presence(p.with_handle(&me.handle, false)),
+    );
+    let p = presence::presence_for_others(st, other.id).await?;
+    st.hub.send(
+        me.id,
+        ServerMsg::Presence(p.with_handle(&other.handle, false)),
+    );
     Ok(())
 }
 
@@ -437,7 +435,8 @@ pub async fn list(st: &AppState, me: Uuid) -> ApiResult<FriendsList> {
         .filter(|r| r.3 == "accepted")
         .map(|r| r.0)
         .collect();
-    let pres = presence::visible_presence_many(st, &ids).await?;
+    let mut pres = presence::visible_presence_many(st, &ids).await?;
+    presence::hide_hidden_games(st, &mut pres).await?;
     let all: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
     let avs = crate::avatars::many(st, &all).await?;
     let av = |id: &Uuid| {
