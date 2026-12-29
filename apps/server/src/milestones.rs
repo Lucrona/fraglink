@@ -11,7 +11,20 @@ use uuid::Uuid;
 const TOTAL: usize = 46;
 
 fn hours_of(min: i64) -> i64 {
-    min.max(0) / 60
+    ((min.max(0) as f64) / 60.0).round() as i64
+}
+
+fn commas(n: i64) -> String {
+    let sign = if n < 0 { "-" } else { "" };
+    let digits = n.abs().to_string();
+    let mut out = String::new();
+    for (i, c) in digits.chars().enumerate() {
+        if i > 0 && (digits.len() - i) % 3 == 0 {
+            out.push(',');
+        }
+        out.push(c);
+    }
+    format!("{sign}{out}")
 }
 
 fn current_streak(days: &[NaiveDate], today: NaiveDate) -> i64 {
@@ -173,15 +186,15 @@ fn push_tier(
         category,
         title: title(target),
         line: if earned {
-            format!("{current} {unit}")
+            format!("{} {unit}", commas(current))
         } else {
-            format!("{current} / {target} {unit}")
+            format!("{} / {} {unit}", commas(current), commas(target))
         },
         detail: if earned {
             at.map(|t| format!("Earned {}", t.format("%-d %b %Y")))
                 .unwrap_or_default()
         } else {
-            format!("{} to go", (target - current).max(0))
+            format!("{} to go", commas((target - current).max(0)))
         },
         current,
         target,

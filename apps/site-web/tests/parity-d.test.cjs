@@ -18,10 +18,12 @@ function helpers() {
     'const isUnlisted = () => false;',
     'const icon = () => "";',
     'const playMins = () => "";',
+    'const nf = { format: n => String(n) };',
     app.slice(app.indexOf('function listenText'), app.indexOf('function qs(')),
+    app.slice(app.indexOf('const GENRE_SHORT'), app.indexOf('function platLabel')),
     app.slice(app.indexOf('function genreParts'), app.indexOf('function dayStamp')),
   ].join('\n');
-  return vm.runInNewContext(src + '; ({ listenStatusHtml, presenceLine, genreMatches, genreParts, obKey })');
+  return vm.runInNewContext(src + '; ({ listenStatusHtml, presenceLine, genreMatches, genreParts, obKey, genreLabel })');
 }
 
 test('Spotify listening renderer keeps icon and green text on one line', () => {

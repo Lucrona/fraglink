@@ -133,7 +133,14 @@ async fn auto_hides_adult_and_demo_keeps_normal_and_hours(pool: PgPool) {
         .await
         .json();
     let ids = ids_in(&cat);
-    assert!(ids.contains(&"stardew_valley".into()), "{ids:?}");
+    assert!(
+        ids.contains(&"stardew_valley".into()) || ids.contains(&"stardew".into()),
+        "{ids:?}"
+    );
+    assert!(
+        !(ids.contains(&"stardew_valley".into()) && ids.contains(&"stardew".into())),
+        "Stardew Valley listed twice: {ids:?}"
+    );
     assert!(
         ids.contains(&"cs2".into()),
         "violence/mature must stay, got {ids:?}"
@@ -270,7 +277,7 @@ async fn staff_can_force_show_or_hide(pool: PgPool) {
         "force-show failed: {ids:?}"
     );
     assert!(
-        !ids.contains(&"stardew_valley".into()),
+        !ids.contains(&"stardew_valley".into()) && !ids.contains(&"stardew".into()),
         "force-hide failed: {ids:?}"
     );
 

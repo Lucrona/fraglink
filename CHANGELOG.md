@@ -8,6 +8,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### New
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
+### Changed
+- Profile location and country flag now show in About, and only when you have set them.
+- The profile Miniprofile, signature image and embed codes now live on the Media tab.
+- Profile connection icons keep their square badges and show a verified tick.
+- World of Warcraft character portraits are larger, with outlined PvP badges.
+- Home page Friends is more compact, and friend search opens when you ask for it.
+- A single news story on the home page sits beside its artwork instead of stretching across the page.
+- Games list uses short genre names, and Request a missing game stays behind a button.
+- Playtime under an hour shows in minutes.
+- Download page release notes are shorter summaries, with a link to the full changelog.
+
 ### Fixes
 - The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
