@@ -149,3 +149,78 @@ async fn catalogue_is_cached_with_etag_and_304(pool: PgPool) {
     let count = api(&app, "GET", "/api/v1/games/count", None, None).await;
     assert_eq!(count.json()["total"], fresh.json()["total"]);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn stale_rebuild_cannot_repopulate_after_invalidate(pool: PgPool) {
+    seed_game(&pool, "gen_quest", "Gen Quest").await;
+    let st = state(pool.clone());
+    let app = fraglink_server::router(st.clone());
+
+    let first = api(&app, "GET", "/api/v1/games/catalogue", None, None).await;
+    assert_eq!(first.status, StatusCode::OK, "{}", first.text);
+    let started_gen = fraglink_server::game_history::catalogue_build_generation(&st);
+
+    fraglink_server::game_history::invalidate_catalogue(&st);
+    let stale = fraglink_server::game_history::CatalogueCache {
+        at: std::time::Instant::now(),
+        etag: "\"stale-build\"".into(),
+        json: std::sync::Arc::new(br#"{"games":[],"total":0}"#.to_vec()),
+        gz: None,
+        total: 0,
+    };
+    assert!(
+        !fraglink_server::game_history::store_catalogue_if_current(&st, started_gen, stale),
+        "a rebuild that started before invalidation must not store its result"
+    );
+
+    let fresh = api(&app, "GET", "/api/v1/games/catalogue", None, None).await;
+    assert_eq!(fresh.status, StatusCode::OK, "{}", fresh.text);
+    assert_ne!(
+        fresh
+            .headers
+            .get(header::ETAG)
+            .and_then(|v| v.to_str().ok()),
+        Some("\"stale-build\"")
+    );
+    assert!(ids_in(&fresh.json()).contains(&"gen_quest".into()));
+    assert_ne!(fresh.json()["total"], 0);
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn home_game_count_drops_after_admin_hide(pool: PgPool) {
+    seed_game(&pool, "home_hide_quest", "Home Hide Quest").await;
+    let app = fraglink_server::router(state(pool.clone()));
+
+    let home_before = api(&app, "GET", "/api/v1/home", None, None).await;
+    assert_eq!(home_before.status, StatusCode::OK, "{}", home_before.text);
+    let before = home_before.json()["game_count"].as_i64().unwrap();
+    let cat_before = api(&app, "GET", "/api/v1/games/catalogue", None, None).await;
+    assert_eq!(cat_before.json()["total"].as_i64().unwrap(), before);
+    assert!(ids_in(&cat_before.json()).contains(&"home_hide_quest".into()));
+
+    let tok = signup(&app, "hide@example.com", "hider").await;
+    sqlx::query("UPDATE users SET role = 'admin' WHERE handle = 'hider'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let hide = api(
+        &app,
+        "POST",
+        "/api/v1/admin/games/home_hide_quest",
+        Some(&tok),
+        Some(json!({ "hidden": true })),
+    )
+    .await;
+    assert_eq!(hide.status, StatusCode::OK, "{}", hide.text);
+
+    let home_after = api(&app, "GET", "/api/v1/home", None, None).await;
+    let cat_after = api(&app, "GET", "/api/v1/games/catalogue", None, None).await;
+    let count_after = api(&app, "GET", "/api/v1/games/count", None, None).await;
+    assert_eq!(home_after.json()["game_count"], cat_after.json()["total"]);
+    assert_eq!(count_after.json()["total"], cat_after.json()["total"]);
+    assert_eq!(
+        home_after.json()["game_count"].as_i64().unwrap(),
+        before - 1
+    );
+    assert!(!ids_in(&cat_after.json()).contains(&"home_hide_quest".into()));
+}

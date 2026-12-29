@@ -19,6 +19,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
+use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
@@ -504,14 +505,46 @@ fn cached_count(st: &AppState) -> Option<i64> {
         .map(|(_, n)| *n)
 }
 
-fn remember_count(st: &AppState, n: i64) {
+fn catalogue_generation(st: &AppState) -> u64 {
+    st.catalogue_gen.load(Ordering::Acquire)
+}
+
+fn remember_count(st: &AppState, started_gen: u64, n: i64) {
+    let _cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return;
+    }
     *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), n));
 }
 
 /// Drop the built catalogue response so the next request rebuilds it.
+/// Bumps the generation first so a rebuild that started earlier cannot store
+/// its stale result after this returns. Also drops the signed-out home cache,
+/// which includes `game_count`.
 pub fn invalidate_catalogue(st: &AppState) {
-    *st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    let mut cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    st.catalogue_gen.fetch_add(1, Ordering::AcqRel);
+    *cache = None;
     *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Store a finished rebuild only if no invalidation happened since `started_gen`.
+/// Returns whether the cache was updated.
+pub fn store_catalogue_if_current(st: &AppState, started_gen: u64, c: CatalogueCache) -> bool {
+    let mut cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return false;
+    }
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), c.total));
+    *cache = Some(c);
+    true
+}
+
+/// Current invalidation generation. Tests use this to simulate a rebuild that
+/// started before an admin edit.
+pub fn catalogue_build_generation(st: &AppState) -> u64 {
+    catalogue_generation(st)
 }
 
 /// Supported games on the public Games page. Uses the cached catalogue total
@@ -520,8 +553,13 @@ pub async fn public_game_count(st: &AppState) -> ApiResult<i64> {
     if let Some(n) = cached_count(st) {
         return Ok(n);
     }
+    let _guard = st.catalogue_build.lock().await;
+    if let Some(n) = cached_count(st) {
+        return Ok(n);
+    }
+    let started_gen = catalogue_generation(st);
     let n = public_catalogue(st).await?.len() as i64;
-    remember_count(st, n);
+    remember_count(st, started_gen, n);
     Ok(n)
 }
 
@@ -769,8 +807,17 @@ async fn catalogue(
         if let Some(c) = cached_catalogue(&st) {
             return Ok(serve_catalogue(&headers, &c));
         }
-        let built = build_catalogue_payload(&st, "").await?;
-        remember_catalogue(&st, built.clone());
+        let mut built = None;
+        for _ in 0..3 {
+            let started_gen = catalogue_generation(&st);
+            let next = build_catalogue_payload(&st, "").await?;
+            let stored = store_catalogue_if_current(&st, started_gen, next.clone());
+            built = Some(next);
+            if stored {
+                break;
+            }
+        }
+        let built = built.expect("catalogue rebuild");
         return Ok(serve_catalogue(&headers, &built));
     }
     let built = build_catalogue_payload(&st, &term).await?;
@@ -789,11 +836,6 @@ fn serve_catalogue(headers: &HeaderMap, c: &CatalogueCache) -> Response {
 
 fn serve_catalogue_search(c: &CatalogueCache) -> Response {
     Json(serde_json::from_slice::<Value>(&c.json).unwrap_or(Value::Null)).into_response()
-}
-
-fn remember_catalogue(st: &AppState, c: CatalogueCache) {
-    remember_count(st, c.total);
-    *st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner()) = Some(c);
 }
 
 async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<CatalogueCache> {

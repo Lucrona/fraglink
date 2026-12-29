@@ -463,6 +463,7 @@ async fn undo_suggestion(
     let id = format!("exe:{exe}");
     let before = game_row(&st, &id).await?;
     names::unapprove(&st.db, &exe).await?;
+    crate::game_history::invalidate_catalogue(&st);
     sqlx::query("UPDATE game_suggestions SET status = 'new' WHERE lower(exe) = $1")
         .bind(&exe)
         .execute(&st.db)
@@ -3459,6 +3460,7 @@ async fn unknown_approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
