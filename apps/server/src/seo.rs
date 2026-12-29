@@ -36,7 +36,7 @@ pub const PAGES: &[&str] = &[
 /// queries stay `&'static str`).
 macro_rules! indexable {
     () => {
-        "u.public_profile AND NOT u.is_test AND u.deleted_at IS NULL AND u.banned_at IS NULL
+        "u.public_profile AND NOT u.is_test AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
          AND u.delete_after IS NULL AND u.age_review_at IS NULL"
     };
 }
@@ -154,7 +154,7 @@ pub async fn profile_seo(st: &AppState, name: &str) -> Result<ProfileSeo, crate:
         " FROM users u
           WHERE (lower(u.handle) = lower($1)
                  OR u.id = (SELECT user_id FROM handle_redirects WHERE old_handle = lower($1)))
-            AND u.deleted_at IS NULL AND u.banned_at IS NULL
+            AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
           ORDER BY lower(u.handle) = lower($1) DESC LIMIT 1"
     ))
     .bind(h)

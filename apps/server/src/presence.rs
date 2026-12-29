@@ -41,7 +41,8 @@ async fn token_live(db: &sqlx::PgPool, token: Uuid) -> bool {
         "SELECT EXISTS(SELECT 1 FROM auth_tokens t JOIN users u ON u.id = t.user_id
           WHERE t.id = $1 AND t.revoked_at IS NULL
             AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.deleted_at IS NULL
-            AND u.banned_at IS NULL AND u.age_review_at IS NULL)",
+            AND u.banned_at IS NULL AND u.age_review_at IS NULL
+            AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())))",
     )
     .bind(token)
     .fetch_one(db)

@@ -319,7 +319,8 @@ async fn second_step(
         .await?;
     let user: User = sqlx::query_as(
         "SELECT id, email, handle, display_name FROM users
-         WHERE id = $1 AND deleted_at IS NULL AND banned_at IS NULL AND age_review_at IS NULL",
+         WHERE id = $1 AND deleted_at IS NULL AND banned_at IS NULL AND age_review_at IS NULL
+           AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(uid)
     .fetch_optional(&st.db)
@@ -495,6 +496,7 @@ async fn disable(
         .execute(&st.db)
         .await?;
     auth::revoke_pending(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
     tracing::info!(user = %a.user.id, "two-step sign-in disabled");
     Ok(Json(json!({ "enabled": false })))
 }
@@ -530,6 +532,7 @@ pub async fn reset(st: &AppState, user: Uuid) -> ApiResult<bool> {
         .bind(user)
         .execute(&st.db)
         .await?;
+    crate::hq::revoke_user(st, user).await?;
     Ok(n > 0)
 }
 

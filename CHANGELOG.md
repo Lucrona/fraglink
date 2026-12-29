@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### New
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
+- HQ admin sessions for owners and admins (`/api/v1/hq/*`, `fl_hq` cookie) and temporary account suspension. Website `/admin` bearer access for moderators is unchanged.
 
 ### Fixes
 - Syncing a second WoW account right after the first no longer jumps your hours. The total stays at the hours already counted.
