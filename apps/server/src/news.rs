@@ -398,7 +398,8 @@ fn clean_link(l: &str) -> ApiResult<Option<String>> {
     }
     let ok = (l.starts_with("https://") || (l.starts_with('/') && !l.starts_with("//")))
         && l.len() <= 300
-        && !l.chars().any(|c| c.is_whitespace() || c.is_control());
+        // browsers read "/\host" as "//host"
+        && !l.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
     if !ok {
         return Err(bad("invalid_link", "Links start with https:// or /."));
     }

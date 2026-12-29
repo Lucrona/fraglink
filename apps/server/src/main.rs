@@ -46,7 +46,9 @@ async fn main() -> anyhow::Result<()> {
     // tokio::spawn(fraglink_server::realms::refresh_loop(state.clone()));
     // Steam hours are imported by hand only (Oct 2026): imports are one-off, and play the app
     // tracks afterwards adds on top (see migration 0045). No scheduled Steam refresh.
-    axum::serve(listener, router(state))
+    // The peer address decides whether forwarding headers are believed (see `hardening`).
+    let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })

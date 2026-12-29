@@ -304,6 +304,7 @@ const COUNTED_USERS: &str =
 
 const PUBLIC_BOARD: &str =
     "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+         AND u.age_review_at IS NULL
          AND u.public_profile AND coalesce((u.privacy->>'games')::boolean, true)
          AND coalesce((u.privacy->>'leaderboards')::boolean, true)
          AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)";
@@ -1198,7 +1199,16 @@ async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Optio
         .unwrap_or_default();
     // Cached rows fetched before the English-only filter can still hold
     // Russian (and other) posts, so filter again on the way out.
-    let items = english_news(items);
+    // Third-party feeds choose these links: only web addresses become an href.
+    let items: Vec<Value> = english_news(items)
+        .into_iter()
+        .map(|mut it| {
+            if !it["url"].as_str().is_some_and(is_web_link) {
+                it["url"] = json!("");
+            }
+            it
+        })
+        .collect();
     if items.is_empty() {
         return Ok((Vec::new(), None));
     }
@@ -1968,7 +1978,12 @@ fn feed_client(follow: bool) -> anyhow::Result<reqwest::Client> {
     } else {
         reqwest::redirect::Policy::none()
     };
-    Ok(reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    // the followed (staff- or third-party-chosen) addresses must also resolve publicly
+    if follow {
+        builder = builder.dns_resolver(std::sync::Arc::new(PublicDns));
+    }
+    Ok(builder
         .timeout(Duration::from_secs(15))
         .redirect(redirect)
         .user_agent(FEED_UA)
@@ -2013,20 +2028,52 @@ pub fn parse_public_http_url(raw: &str) -> Option<Url> {
     if u.username() != "" || u.password().is_some() {
         return None;
     }
-    let host = u.host_str()?.to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
-        return None;
-    }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !ip_is_public(ip) {
-            return None;
+    // `host()`, not `host_str()`: the latter keeps the brackets round an IPv6 address
+    match u.host()? {
+        url::Host::Ipv4(ip) if !ip_is_public(ip.into()) => return None,
+        url::Host::Ipv6(ip) if !ip_is_public(ip.into()) => return None,
+        url::Host::Domain(d) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            if d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local") {
+                return None;
+            }
         }
+        _ => {}
     }
     Some(u)
 }
 
+/// An absolute http(s) link, safe to put in an `href`.
+fn is_web_link(s: &str) -> bool {
+    Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+}
+
+/// Refuses names that resolve to loopback, private or link-local addresses.
+pub(crate) struct PublicDns;
+
+impl reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(public_addrs(name.as_str().to_string()))
+    }
+}
+
+async fn public_addrs(
+    host: String,
+) -> Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>> {
+    let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+        .await?
+        .filter(|a| ip_is_public(a.ip()))
+        .collect();
+    if found.is_empty() {
+        return Err("that name has no public address".into());
+    }
+    let addrs: reqwest::dns::Addrs = Box::new(found.into_iter());
+    Ok(addrs)
+}
+
 pub fn ip_is_public(ip: IpAddr) -> bool {
-    match ip {
+    // `::ffff:127.0.0.1` is loopback too
+    match ip.to_canonical() {
         IpAddr::V4(v) => {
             let o = v.octets();
             !(v.is_loopback()
@@ -2687,6 +2734,13 @@ mod tests {
         assert!(parse_public_http_url("https://127.0.0.1/secret").is_none());
         assert!(parse_public_http_url("https://10.0.0.4/x").is_none());
         assert!(parse_public_http_url("https://localhost/x").is_none());
+        assert!(parse_public_http_url("https://localhost./x").is_none());
+        assert!(parse_public_http_url("http://[::1]:8787/").is_none());
+        assert!(parse_public_http_url("http://[::ffff:127.0.0.1]/").is_none());
+        assert!(parse_public_http_url("http://[fd00::1]/").is_none());
+        assert!(is_web_link("https://example.com/a"));
+        assert!(!is_web_link("javascript:alert(1)"));
+        assert!(!is_web_link("data:text/html,x"));
         assert!(parse_public_http_url("file:///etc/passwd").is_none());
         assert!(parse_public_http_url("https://user:pass@example.com/x").is_none());
     }

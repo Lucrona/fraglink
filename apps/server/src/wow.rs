@@ -336,7 +336,27 @@ pub async fn add_armory_character(
     }))
 }
 
+/// The Armory URL for a typed character. The region picks the host that receives our
+/// Battle.net app token, so only the known ones are accepted.
+fn armory_profile_url(region: &str, realm: &str, name: &str) -> ApiResult<String> {
+    let region = armory_region(region)
+        .ok_or_else(|| AppError::bad_request("invalid_region", "Choose US, EU, KR, or TW."))?;
+    let (slug, name) = (realm_slug(realm), name.trim().to_lowercase());
+    // nothing that could change which API path is asked for
+    let odd = |s: &str| s.contains(['/', '\\', '?', '#', '%']) || s == "." || s == "..";
+    if odd(&slug) || odd(&name) {
+        return Err(AppError::bad_request(
+            "invalid_character",
+            "Enter the character's realm and name.",
+        ));
+    }
+    Ok(format!(
+        "https://{region}.api.blizzard.com/profile/wow/character/{slug}/{name}?namespace=profile-{region}&locale=en_US"
+    ))
+}
+
 async fn fetch_armory_profile(region: &str, realm: &str, name: &str) -> ApiResult<Value> {
+    let url = armory_profile_url(region, realm, name)?;
     let Some(tok) = app_token().await else {
         return Err(AppError::new(
             StatusCode::SERVICE_UNAVAILABLE,
@@ -351,13 +371,6 @@ async fn fetch_armory_profile(region: &str, realm: &str, name: &str) -> ApiResul
             "Armory lookup isn't available right now.",
         ));
     };
-    let url = format!(
-        "https://{}.api.blizzard.com/profile/wow/character/{}/{}?namespace=profile-{}&locale=en_US",
-        region.trim().to_lowercase(),
-        realm_slug(realm),
-        name.trim().to_lowercase(),
-        region.trim().to_lowercase(),
-    );
     let resp = http.get(&url).bearer_auth(tok).send().await.map_err(|_| {
         AppError::new(
             StatusCode::BAD_GATEWAY,
@@ -859,7 +872,11 @@ async fn fetch_forever_profile(st: &AppState, id: Uuid, e: &CharEntry) -> bool {
         return false;
     };
     let Some(http) = http() else { return false };
-    let url = forever_profile_url(&e.region, &e.first, &e.surname);
+    // the region comes from the uploaded file and names the host that gets our token
+    let Some(region) = armory_region(&e.region) else {
+        return false;
+    };
+    let url = forever_profile_url(region, &e.first, &e.surname);
     let Ok(resp) = http.get(&url).bearer_auth(tok).send().await else {
         return false;
     };
@@ -1583,6 +1600,8 @@ pub(crate) fn forever_profile_url(region: &str, first: &str, surname: &str) -> S
 /// Namespace for generic realm-based Retail requests. Forever must use its
 /// dedicated realmless account/profile helpers, never this path.
 pub(crate) fn namespace(game: &str, region: &str) -> Option<String> {
+    // callers put `region` in the host name: only Blizzard's regions, written plainly
+    armory_region(region).filter(|r| r.eq_ignore_ascii_case(region))?;
     match game {
         "wow" => Some(format!("profile-{region}")),
         _ => None,
@@ -2595,6 +2614,10 @@ pub async fn refresh_character_profile(
     slug: &str,
     name: &str,
 ) -> bool {
+    // stored rows may predate region checks on upload
+    let Some(region) = armory_region(region) else {
+        return false;
+    };
     let url = if game == "wow_forever" {
         if !forever_lookup_enabled() {
             return false;
@@ -2906,6 +2929,21 @@ mod tests {
         assert_eq!(namespace("wow", "us").as_deref(), Some("profile-us"));
         assert!(namespace("wow_forever", "us").is_none());
         assert!(namespace("wow_forever", "eu").is_none());
+    }
+
+    #[test]
+    fn the_armory_token_only_goes_to_blizzard() {
+        let url = armory_profile_url(" US ", "Area 52", "Name").unwrap_or_default();
+        let expected = "https://us.api.blizzard.com/profile/wow/character/area-52/name?";
+        assert!(url.starts_with(expected), "{url}");
+        for region in ["attacker.example/", "us.attacker.example", "a.co/", ""] {
+            assert!(
+                armory_profile_url(region, "Area 52", "Name").is_err(),
+                "{region}"
+            );
+            assert!(namespace("wow", region).is_none(), "{region}");
+        }
+        assert!(armory_profile_url("us", "Area 52", "../../data").is_err());
     }
 
     #[test]

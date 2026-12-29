@@ -34,6 +34,7 @@ code, approve).
 | `DATABASE_URL` | (required) | Postgres connection string |
 | `FRAGLINK_BIND` | `127.0.0.1:8787` | Listen address |
 | `FRAGLINK_PUBLIC_URL` | `http://localhost:8787` | How browsers reach the server (pairing links, OpenID return URL, cookie `Secure` flag when https) |
+| `FRAGLINK_TRUSTED_PROXIES` | unset | Comma-separated IPs of reverse proxies not on loopback (e.g. a Docker bridge gateway) whose `X-Forwarded-For` is believed. Loopback is always trusted |
 | `STEAM_API_KEY` | unset | Steam Web API key. Without it, linking works but importing is disabled |
 | `STEAM_API_BASE` / `STEAM_OPENID_URL` | Steam's | Only for tests/mocks |
 | `RUST_LOG` | `info,sqlx=warn` | Log level |

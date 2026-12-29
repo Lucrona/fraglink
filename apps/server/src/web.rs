@@ -117,7 +117,15 @@ fn enc(s: &str) -> String {
 /// Only same-site relative paths are allowed as redirect targets.
 pub fn safe_next(next: Option<&str>) -> String {
     match next {
-        Some(n) if n.starts_with('/') && !n.starts_with("//") && !n.contains('\\') => n.to_string(),
+        // browsers drop tabs and newlines from URLs, so "/\t/host" would leave the site
+        Some(n)
+            if n.starts_with('/')
+                && !n.starts_with("//")
+                && !n.contains('\\')
+                && !n.chars().any(char::is_control) =>
+        {
+            n.to_string()
+        }
         _ => "/".to_string(),
     }
 }
@@ -149,7 +157,7 @@ th{{color:#9fb3d6;font-weight:normal}} td.n{{text-align:right;white-space:nowrap
     ))
 }
 
-fn session_cookie(state: &AppState, token: &str, max_age: i64) -> HeaderValue {
+pub(crate) fn session_cookie(state: &AppState, token: &str, max_age: i64) -> HeaderValue {
     let secure = if state.cfg.secure_cookies() {
         "; Secure"
     } else {
@@ -420,6 +428,15 @@ async fn web_delete_account(
     if let Err(e) = auth::check_login(&st, &a.user.handle, &f.password).await {
         return back_err(e);
     }
+    // this form has no code field: two-step accounts delete from the website (which asks)
+    match crate::mfa::enabled(&st, a.user.id).await {
+        Ok(false) => {}
+        Ok(true) => return back_err(AppError::bad_request(
+            "mfa_required",
+            "This account uses two-step sign-in. Delete it from Settings on the Fraglink website.",
+        )),
+        Err(e) => return back_err(e),
+    }
     if let Err(e) = sqlx::query("DELETE FROM users WHERE id = $1")
         .bind(a.user.id)
         .execute(&st.db)
@@ -427,6 +444,8 @@ async fn web_delete_account(
     {
         return back_err(e.into());
     }
+    crate::avatars::remove_files(&st, a.user.id);
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     let mut r = Redirect::to("/?msg=Your%20account%20was%20deleted.").into_response();
     r.headers_mut()
         .insert(header::SET_COOKIE, session_cookie(&st, "", 0));
@@ -596,6 +615,7 @@ async fn logout_post(
                 .execute(&st.db)
                 .await
                 .inspect_err(|e| tracing::warn!("web logout: revoke token: {e}"));
+            st.hub.kick_revoked(&st.db, a.user.id).await;
         }
     }
     let mut r = Redirect::to("/").into_response();
@@ -672,16 +692,36 @@ async fn steam_start(State(st): State<AppState>, MaybeUser(u): MaybeUser) -> Res
     {
         return e.into_response();
     }
-    Redirect::to(&st.steam.openid_redirect(&st.cfg.public_url)).into_response()
+    let (nonce, _) = auth::new_token();
+    let ret = format!("{}/auth/steam/callback?state={nonce}", st.cfg.public_url);
+    let url = st.steam.openid_redirect_to(&ret, &st.cfg.public_url);
+    let mut r = Redirect::to(&url).into_response();
+    r.headers_mut().insert(
+        header::SET_COOKIE,
+        crate::connect::state_cookie(&st.cfg.public_url, STEAM_STATE, "/auth/steam", &nonce),
+    );
+    r
 }
+
+/// Cookie holding the nonce of the Steam sign-in this browser started.
+const STEAM_STATE: &str = "fl_steam_state";
 
 async fn steam_callback(
     State(st): State<AppState>,
+    headers: HeaderMap,
     a: AuthUser,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     if q.get("openid.mode").map(String::as_str) == Some("cancel") {
         return back("Steam sign-in was cancelled.");
+    }
+    // the assertion must answer a sign-in this browser started (no linking by sent link)
+    let started = auth::cookie_value(&headers, STEAM_STATE).filter(|n| {
+        let ret = format!("{}/auth/steam/callback?state={n}", st.cfg.public_url);
+        q.get("state") == Some(n) && q.get("openid.return_to") == Some(&ret)
+    });
+    if started.is_none() {
+        return back("Steam sign-in expired. Start it again.");
     }
     match st.steam.verify_openid(&st.cfg.public_url, &q).await {
         Ok(id) => match steam::link(&st, a.user.id, id, true).await {
@@ -794,7 +834,10 @@ async fn web_revoke_device(
         .execute(&st.db)
         .await
     {
-        Ok(_) => back("Device signed out. It keeps tracking locally but stops syncing."),
+        Ok(_) => {
+            st.hub.kick_revoked(&st.db, a.user.id).await;
+            back("Device signed out. It keeps tracking locally but stops syncing.")
+        }
         Err(e) => back_err(e.into()),
     }
 }

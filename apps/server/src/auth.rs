@@ -182,6 +182,13 @@ impl FromRequestParts<AppState> for AuthUser {
         let (user, token_id, kind) = user_for_token(state, &token)
             .await?
             .ok_or_else(AppError::unauthorized)?;
+        if kind == "device" && web_only(&parts.method, parts.uri.path()) {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "web_sign_in_required",
+                "Do this on the Fraglink website.",
+            ));
+        }
         Ok(AuthUser {
             user,
             token_id,
@@ -189,6 +196,49 @@ impl FromRequestParts<AppState> for AuthUser {
             via_cookie,
         })
     }
+}
+
+/// Website and staff actions the desktop app never performs. A token copied from a PC
+/// can't use them (it lives far longer than a browser sign-in).
+fn web_only(method: &axum::http::Method, path: &str) -> bool {
+    let under = |p: &str| {
+        path.strip_prefix(p)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+    };
+    under("/api/v1/admin")
+        || under("/api/v1/device/approve")
+        || under("/api/v1/me/mfa")
+        || under("/api/v1/me/sessions")
+        || (method == axum::http::Method::DELETE && under("/api/v1/devices"))
+        || under("/pair")
+        || under("/web")
+        || under("/auth/steam")
+}
+
+/// Drop everything that could still turn into a sign-in after the password or sessions
+/// changed: two-step tickets, approved-but-uncollected pairing codes and reset links.
+pub async fn revoke_pending(state: &AppState, user: Uuid) -> ApiResult<()> {
+    sqlx::query("DELETE FROM mfa_tickets WHERE user_id = $1")
+        .bind(user)
+        .execute(&state.db)
+        .await?;
+    sqlx::query("DELETE FROM device_codes WHERE approved_by = $1 AND consumed_at IS NULL")
+        .bind(user)
+        .execute(&state.db)
+        .await?;
+    revoke_reset_links(state, user).await
+}
+
+/// Use up every outstanding password reset link for `user`.
+pub async fn revoke_reset_links(state: &AppState, user: Uuid) -> ApiResult<()> {
+    sqlx::query(
+        "UPDATE email_tokens SET used_at = now()
+         WHERE user_id = $1 AND purpose = 'reset' AND used_at IS NULL",
+    )
+    .bind(user)
+    .execute(&state.db)
+    .await?;
+    Ok(())
 }
 
 /// Optional variant for pages that work signed in or out.
@@ -374,7 +424,10 @@ pub async fn create_user(
             "That email or handle is already registered.",
         ));
     }
-    let hash = hash_password(password)?;
+    let pw = password.to_string();
+    let hash = tokio::task::spawn_blocking(move || hash_password(&pw))
+        .await
+        .map_err(AppError::internal)??;
     let user = User {
         id: Uuid::new_v4(),
         email: email.trim().to_string(),
@@ -432,6 +485,35 @@ fn too_many_failures(state: &AppState, key: &str) -> bool {
     v.len() >= MAX_FAILED_LOGINS
 }
 
+/// Takes one of the key's failure slots before the slow password check, so parallel
+/// guesses can't all pass the limit at once. [`release_attempt`] gives it back.
+fn reserve_attempt(state: &AppState, key: &str) -> Option<Instant> {
+    let mut m = state
+        .login_failures
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let v = m.entry(key.to_string()).or_default();
+    v.retain(|t| t.elapsed() < FAILED_LOGIN_WINDOW);
+    if v.len() >= MAX_FAILED_LOGINS {
+        return None;
+    }
+    let at = Instant::now();
+    v.push(at);
+    Some(at)
+}
+
+fn release_attempt(state: &AppState, key: &str, at: Instant) {
+    let mut m = state
+        .login_failures
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    if let Some(v) = m.get_mut(key) {
+        if let Some(i) = v.iter().position(|t| *t == at) {
+            v.remove(i);
+        }
+    }
+}
+
 fn record_failure(state: &AppState, key: &str) {
     state
         .login_failures
@@ -475,6 +557,10 @@ pub fn record_account_failure(state: &AppState, user: Uuid) {
 /// email and username doesn't reset it. Used by web, app (device) and form sign-in.
 pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiResult<User> {
     let login = email.trim().to_lowercase();
+    // longer than any email or handle; don't keep huge keys in the limiter
+    if login.len() > 254 {
+        return Err(bad_credentials());
+    }
     let key = format!("login:{login}");
     if too_many_failures(state, &key) {
         return Err(too_many_signins());
@@ -502,15 +588,28 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
         ),
         None => (None, dummy_hash().to_string(), false, false),
     };
-    if let Some(u) = &user {
-        if too_many_failures(state, &account_key(u.id)) {
-            return Err(too_many_signins());
+    let typed = reserve_attempt(state, &key).ok_or_else(too_many_signins)?;
+    let account = match &user {
+        Some(u) => {
+            let k = account_key(u.id);
+            let Some(at) = reserve_attempt(state, &k) else {
+                release_attempt(state, &key, typed);
+                return Err(too_many_signins());
+            };
+            Some((k, at))
         }
-    }
+        None => None,
+    };
     // Argon2 is CPU-heavy: keep it off the async workers.
     let ok = tokio::task::spawn_blocking(move || verify_password(&pw, &hash))
         .await
         .map_err(AppError::internal)?;
+    if ok && user.is_some() {
+        release_attempt(state, &key, typed);
+        if let Some((k, at)) = &account {
+            release_attempt(state, k, *at);
+        }
+    }
     match (user, ok) {
         (Some(_), true) if banned => Err(AppError::new(
             StatusCode::FORBIDDEN,
@@ -519,18 +618,17 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
         )),
         (Some(_), true) if paused => Err(account_paused()),
         (Some(u), true) => Ok(u),
-        (u, _) => {
-            record_failure(state, &key);
-            if let Some(u) = u {
-                record_failure(state, &account_key(u.id));
-            }
-            Err(AppError::new(
-                StatusCode::UNAUTHORIZED,
-                "bad_credentials",
-                "Wrong username or password.",
-            ))
-        }
+        // the reserved slots stay used
+        _ => Err(bad_credentials()),
     }
+}
+
+fn bad_credentials() -> AppError {
+    AppError::new(
+        StatusCode::UNAUTHORIZED,
+        "bad_credentials",
+        "Wrong username or password.",
+    )
 }
 
 #[cfg(test)]

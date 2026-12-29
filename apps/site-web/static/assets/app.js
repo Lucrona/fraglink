@@ -257,7 +257,8 @@ function dayStamp(d) {
   return today === key || String(d && d.dow || "").toUpperCase() === ["SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"][now.getDay()];
 }
 function qs(name) { return new URLSearchParams(location.search).get(name); }
-function safeNext(n) { return n && n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") ? n : null; }
+// Browsers drop tabs and newlines from URLs, so "/\t/host" would leave the site.
+function safeNext(n) { return n && n.startsWith("/") && !n.startsWith("//") && !n.includes("\\") && !/[\u0000-\u001f\u007f]/.test(n) ? n : null; }
 
 /* ---------- game icons ---------- */
 const iconCache = {};
@@ -2441,7 +2442,7 @@ pages.profile = async () => {
   // Miniprofile (public profiles only): the owner gets the embed text and copy rows; everyone
   // else (signed out or another user) just sees the live image, linking to the profile.
   const shareUrl = siteBase() + "/u/" + encodeURIComponent(p.handle), sig = sigUrl(p.handle);
-  const codes = [["Link", shareUrl], ["BBCode", `[url=${shareUrl}][img]${sig}[/img][/url]`], ["HTML", `<a href="${shareUrl}"><img src="${sig}" alt="${p.display_name || p.handle} on Fraglink" width="460" height="100"></a>`]];
+  const codes = [["Link", shareUrl], ["BBCode", `[url=${shareUrl}][img]${sig}[/img][/url]`], ["HTML", `<a href="${shareUrl}"><img src="${sig}" alt="${esc(p.display_name || p.handle)} on Fraglink" width="460" height="100"></a>`]];
   const miniprofile = !p.public_profile
     ? (self ? sec("Miniprofile", `<div class="body empty">Your profile is private (friends only), so there's no public link or signature image. <a href="/settings#privacy">Privacy settings</a></div>`) : "")
     : self ? sec("Miniprofile", `<div class="body mp">${sigPreview(p.handle)}

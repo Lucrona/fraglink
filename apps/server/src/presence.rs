@@ -29,6 +29,25 @@ pub const IDLE_TIMEOUT_SECS: u64 = 150;
 
 /// Default cap on live presence sockets (about 3,500 fit a 2 GB VPS with Caddy in front).
 pub const DEFAULT_MAX_SOCKETS: usize = 3500;
+/// Live sockets one account may hold (PCs plus browser tabs).
+pub const MAX_SOCKETS_PER_USER: usize = 32;
+/// Messages one socket may have acted on in 10 seconds.
+const MAX_MESSAGES_PER_10S: u32 = 120;
+
+/// Whether the sign-in `token` still works (errors keep the socket: a database blip
+/// must not sign everyone out).
+async fn token_live(db: &sqlx::PgPool, token: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM auth_tokens t JOIN users u ON u.id = t.user_id
+          WHERE t.id = $1 AND t.revoked_at IS NULL
+            AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.deleted_at IS NULL
+            AND u.banned_at IS NULL AND u.age_review_at IS NULL)",
+    )
+    .bind(token)
+    .fetch_one(db)
+    .await
+    .unwrap_or(true)
+}
 
 /// `FRAGLINK_MAX_WS`: live socket cap; past it new sockets get 503 + Retry-After so
 /// clients back off instead of piling onto an overloaded box.
@@ -178,6 +197,8 @@ pub struct Hub {
     >,
     /// Live sockets authenticated with a desktop device token, keyed by user.
     device_conns: Mutex<HashMap<Uuid, Vec<u64>>>,
+    /// Connection id -> the sign-in token it was opened with (see [`Hub::kick_revoked`]).
+    conn_tokens: Mutex<HashMap<u64, Uuid>>,
     next: AtomicU64,
     /// Sockets accepted or being upgraded (includes ones not yet in `conns`).
     live: AtomicUsize,
@@ -210,8 +231,13 @@ impl Hub {
         tx: mpsc::UnboundedSender<ServerMsg>,
         kill: Arc<tokio::sync::Notify>,
         device: bool,
+        token: Uuid,
     ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.conn_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, token);
         self.conns
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -230,6 +256,10 @@ impl Hub {
     }
     /// Remove a connection; returns true if it was the user's last one.
     fn remove(&self, user: Uuid, id: u64) -> bool {
+        self.conn_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         let last = {
             let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = c.get_mut(&user) {
@@ -278,6 +308,41 @@ impl Hub {
                 kill.notify_one();
             }
         }
+    }
+    /// Drop the sockets of `user` whose sign-in no longer works (signed out, revoked,
+    /// password changed). The others stay connected.
+    pub async fn kick_revoked(&self, db: &sqlx::PgPool, user: Uuid) {
+        let ids: Vec<u64> = self
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+            .map(|v| v.iter().map(|c| c.0).collect())
+            .unwrap_or_default();
+        for id in ids {
+            let token = self
+                .conn_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .copied();
+            let Some(token) = token else { continue };
+            if token_live(db, token).await {
+                continue;
+            }
+            let conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = conns.get(&user).and_then(|v| v.iter().find(|c| c.0 == id)) {
+                c.2.notify_one();
+            }
+        }
+    }
+    /// Open sockets of one user.
+    fn user_sockets(&self, user: Uuid) -> usize {
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+            .map_or(0, Vec::len)
     }
     /// Users with at least one live socket.
     pub fn online_users(&self) -> usize {
@@ -939,6 +1004,27 @@ pub async fn ws_handler(
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    // Browsers send cookies with a WebSocket from any page on the same site, so a
+    // cookie sign-in only counts from our own origin (the app sends a bearer header).
+    if a.via_cookie
+        && (!headers.contains_key(axum::http::header::ORIGIN)
+            || crate::api::same_origin(&headers, &st).is_err())
+    {
+        return AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "bad_origin",
+            "Request came from another site.",
+        )
+        .into_response();
+    }
+    if st.hub.user_sockets(a.user.id) >= MAX_SOCKETS_PER_USER {
+        return AppError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many open connections. Close some Fraglink tabs or apps.",
+        )
+        .into_response();
+    }
     let Some(slot) = st.hub.try_reserve(max_sockets()) else {
         tracing::warn!(
             "presence: {} sockets live, refusing new ones (503)",
@@ -947,6 +1033,7 @@ pub async fn ws_handler(
         return AppError::overloaded().into_response();
     };
     ws.max_message_size(16 * 1024)
+        .max_frame_size(16 * 1024)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             connection(st, a, socket).await
@@ -959,9 +1046,16 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
     let kill = Arc::new(tokio::sync::Notify::new());
-    let conn_id = st
-        .hub
-        .add(user, tx.clone(), kill.clone(), a.kind == "device");
+    let conn_id = st.hub.add(
+        user,
+        tx.clone(),
+        kill.clone(),
+        a.kind == "device",
+        a.token_id,
+    );
+    // messages in the current 10 s, and when the sign-in was last re-checked
+    let (mut window, mut in_window) = (std::time::Instant::now(), 0u32);
+    let mut checked = std::time::Instant::now();
 
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
@@ -993,6 +1087,21 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
             Ok(Some(Ok(m))) => m,
             _ => break, // timeout, error or closed
         };
+        // sign-ins also end without a kick (expiry, staff tools)
+        if checked.elapsed() >= Duration::from_secs(60) {
+            if !token_live(&st.db, a.token_id).await {
+                break;
+            }
+            checked = std::time::Instant::now();
+        }
+        if window.elapsed() >= Duration::from_secs(10) {
+            (window, in_window) = (std::time::Instant::now(), 0);
+        }
+        in_window += 1;
+        // far above what the app or website sends; the excess does no database work
+        if in_window > MAX_MESSAGES_PER_10S && !matches!(msg, Message::Close(_)) {
+            continue;
+        }
         match msg {
             Message::Text(t) => match serde_json::from_str::<ClientMsg>(&t) {
                 Ok(ClientMsg::Presence {
