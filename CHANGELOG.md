@@ -21,6 +21,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### Fixes
 - The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
+- Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
+- The signed-out homepage expand icon shows beside Click to expand.
 - The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
 - Leaderboards leave out people you blocked and people who blocked you.

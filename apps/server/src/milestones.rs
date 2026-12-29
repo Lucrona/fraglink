@@ -11,7 +11,43 @@ use uuid::Uuid;
 const TOTAL: usize = 46;
 
 fn hours_of(min: i64) -> i64 {
+    min.max(0) / 60
+}
+
+fn display_hours(min: i64) -> i64 {
     ((min.max(0) as f64) / 60.0).round() as i64
+}
+
+fn hour_earned(min: i64, need_h: i64) -> bool {
+    min.max(0) >= need_h.max(0).saturating_mul(60)
+}
+
+fn hour_progress(min: i64, need_h: i64) -> i64 {
+    let target_min = need_h.max(0).saturating_mul(60);
+    if target_min <= 0 {
+        0
+    } else {
+        ((min.max(0).min(target_min) * 100) / target_min).clamp(0, 100)
+    }
+}
+
+fn shown_hours(min: i64, need_h: i64, earned: bool) -> i64 {
+    let rounded = display_hours(min);
+    // Rounding can make 9.5 h read as 10. Keep a locked label below the target.
+    if !earned && rounded >= need_h {
+        hours_of(min)
+    } else {
+        rounded
+    }
+}
+
+fn hours_to_go(min: i64, need_h: i64) -> i64 {
+    let left = need_h.max(0).saturating_mul(60) - min.max(0);
+    if left <= 0 {
+        0
+    } else {
+        (left + 59) / 60
+    }
 }
 
 fn commas(n: i64) -> String {
@@ -84,6 +120,7 @@ struct Draft {
     detail: String,
     current: i64,
     target: i64,
+    progress: i64,
     at: Option<DateTime<Utc>>,
     unit: &'static str,
 }
@@ -93,11 +130,7 @@ impl Draft {
         self.current >= self.target
     }
     fn pct(&self) -> i64 {
-        if self.target <= 0 {
-            0
-        } else {
-            ((self.current.min(self.target) * 100) / self.target).clamp(0, 100)
-        }
+        self.progress.clamp(0, 100)
     }
     fn json(&self, closest: bool) -> Value {
         json!({
@@ -198,8 +231,48 @@ fn push_tier(
         },
         current,
         target,
+        progress: if target <= 0 {
+            0
+        } else {
+            ((current.min(target) * 100) / target).clamp(0, 100)
+        },
         at: if earned { at } else { None },
         unit,
+    });
+}
+
+#[allow(clippy::too_many_arguments)]
+fn push_hours(
+    out: &mut Vec<Draft>,
+    category: &'static str,
+    prefix: &str,
+    title: impl Fn(i64) -> String,
+    current_min: i64,
+    target_h: i64,
+    at: Option<DateTime<Utc>>,
+) {
+    let earned = hour_earned(current_min, target_h);
+    let shown = shown_hours(current_min, target_h, earned);
+    out.push(Draft {
+        key: format!("{prefix}_{target_h}"),
+        category,
+        title: title(target_h),
+        line: if earned {
+            format!("{} hours", commas(shown))
+        } else {
+            format!("{} / {} hours", commas(shown), commas(target_h))
+        },
+        detail: if earned {
+            at.map(|t| format!("Earned {}", t.format("%-d %b %Y")))
+                .unwrap_or_default()
+        } else {
+            format!("{} to go", commas(hours_to_go(current_min, target_h)))
+        },
+        current: hours_of(current_min),
+        target: target_h,
+        progress: hour_progress(current_min, target_h),
+        at: if earned { at } else { None },
+        unit: "hours",
     });
 }
 
@@ -223,11 +296,10 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     .fetch_all(&st.db)
     .await?;
     let total_min: i64 = games.iter().map(|g| g.1).sum();
-    let total_h = hours_of(total_min);
     let games_n = games.len() as i64;
-    let top_h = games.first().map(|g| hours_of(g.1)).unwrap_or(0);
-    let games_100 = games.iter().filter(|g| hours_of(g.1) >= 100).count() as i64;
-    let games_1000 = games.iter().filter(|g| hours_of(g.1) >= 1000).count() as i64;
+    let top_min = games.first().map(|g| g.1).unwrap_or(0);
+    let games_100 = games.iter().filter(|g| hour_earned(g.1, 100)).count() as i64;
+    let games_1000 = games.iter().filter(|g| hour_earned(g.1, 1_000)).count() as i64;
 
     let sessions: Vec<(DateTime<Utc>, DateTime<Utc>, i64, String)> = sqlx::query_as(
         "SELECT started_at, ended_at, duration_s::bigint, game_id FROM sessions
@@ -282,27 +354,25 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     for need in [
         10, 50, 100, 250, 500, 1_000, 2_500, 5_000, 10_000, 20_000, 25_000,
     ] {
-        push_tier(
+        push_hours(
             &mut items,
             "hours",
             "hours",
             |n| format!("{n}h"),
-            total_h,
+            total_min,
             need,
-            "hours",
             crossed_at(&session_pairs, need).map(|t| t.max(created)),
         );
     }
 
     for need in [25, 100, 500, 1_000, 5_000, 10_000] {
-        push_tier(
+        push_hours(
             &mut items,
             "depth",
             "depth",
             |n| format!("{n}h in any game"),
-            top_h,
+            top_min,
             need,
-            "hours",
             None,
         );
     }
@@ -411,6 +481,7 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
         detail: "Joined Fraglink in the open beta".into(),
         current: 1,
         target: 1,
+        progress: 100,
         at: Some(created),
         unit: "",
     });
@@ -517,6 +588,16 @@ mod tests {
             3
         );
         assert_eq!(current_streak(&[d("2026-12-10")], d("2026-12-21")), 0);
+        assert!(
+            !hour_earned(9 * 60 + 30, 10),
+            "9.5 h must not earn the 10 h milestone"
+        );
+        assert!(hour_earned(10 * 60, 10), "10.0 h earns the 10 h milestone");
+        assert_eq!(hour_progress(9 * 60 + 30, 10), 95);
+        assert!(!hour_earned(99 * 60 + 30, 100));
+        assert!(hour_earned(100 * 60, 100));
+        assert_eq!(shown_hours(9 * 60 + 30, 10, false), 9);
+        assert_eq!(display_hours(9 * 60 + 30), 10);
         let t = |s: &str| s.parse::<DateTime<Utc>>().unwrap();
         assert_eq!(
             crossed_at(

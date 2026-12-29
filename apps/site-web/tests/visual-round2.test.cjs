@@ -28,6 +28,7 @@ test('short genre labels collapse long catalogue names and duplicates', () => {
 test('round 2 profile, home, games and news listing rules are in the site', () => {
   assert.match(home, /Click to expand<\/span>/);
   assert.match(home, /<svg viewBox="0 0 16 16"/);
+  assert.match(css, /\.appshot \.tb \.exp svg\{width:13px;height:13px/);
   assert.match(home, /data-dl-bottom/);
   assert.match(games, /data-ask-toggle/);
   assert.match(games, /id="request-game" hidden/);

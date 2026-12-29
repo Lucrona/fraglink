@@ -177,6 +177,7 @@ footer .sp{margin-left:auto;color:#8E9094;font-size:13px}/* hero */
 .appshot img,.dlshot img{display:block;width:100%;height:auto}
 .appshot .tb,.dlshot .tb{height:30px;display:flex;align-items:center;padding:0 10px;background:#17191c;border-bottom:1px solid #050506;font-family:var(--mono);font-size:12px;letter-spacing:.14em;color:#B3B5B8}
 .appshot .tb .exp{margin-left:auto;display:flex;align-items:center;gap:6px;letter-spacing:.01em;font-family:var(--font);font-size:12.5px;font-weight:500;color:#F1F0ED;border:1px solid rgba(255,255,255,.22);background:#22252a;border-radius:2px;padding:2px 8px;white-space:nowrap;flex:none}
+.appshot .tb .exp svg{width:13px;height:13px;flex:none;color:var(--or)}
 
 .strip{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--bg)}
 .strip .wrap{display:flex;align-items:center;min-height:56px;gap:0;flex-wrap:wrap}

@@ -71,7 +71,7 @@ img{display:block}
 .app img{display:block;width:100%;height:auto}
 .app .tb{height:30px;display:flex;align-items:center;padding:0 10px;background:#17191c;border-bottom:1px solid #050506;font-family:"IBM Plex Mono";font-size:12px;letter-spacing:.14em;color:#B3B5B8}
 .app .tb .exp{margin-left:auto;display:flex;align-items:center;gap:6px;letter-spacing:.01em;font-family:"IBM Plex Sans";font-size:12.5px;font-weight:500;color:#F1F0ED;border:1px solid rgba(255,255,255,.22);background:#22252a;border-radius:2px;padding:2px 8px;white-space:nowrap;flex:none}
-.app .tb .exp svg{width:13px;height:13px;color:var(--or)}
+.app .tb .exp svg,.appshot .tb .exp svg{width:13px;height:13px;flex:none;color:var(--or)}
 
 /* ---------- build strip ---------- */
 .strip{border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:var(--bg)}
