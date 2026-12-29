@@ -3653,6 +3653,7 @@ async fn unknown_map(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,
@@ -4159,7 +4160,8 @@ async fn settings_set(
         let v = r.value.as_deref().unwrap_or("");
         let before = crate::features::home_counts(&st).await;
         crate::features::set_home_counts(&st, v, s.user.id).await?;
-        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // bumps the generation too, so a home build in flight can't restore the old choice
+        crate::game_history::invalidate_catalogue(&st);
         audit(
             &st,
             &s,

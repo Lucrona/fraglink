@@ -519,14 +519,67 @@ fn remember_count(st: &AppState, started_gen: u64, n: i64) {
 
 /// Drop the built catalogue response so the next request rebuilds it.
 /// Bumps the generation first so a rebuild that started earlier cannot store
-/// its stale result after this returns. Also drops the signed-out home cache,
-/// which includes `game_count`.
+/// its stale result after this returns. Also drops the signed-out home cache
+/// (it includes `game_count`) and the Games tab cache (it names games from the
+/// public list).
 pub fn invalidate_catalogue(st: &AppState) {
     let mut cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
     st.catalogue_gen.fetch_add(1, Ordering::AcqRel);
     *cache = None;
     *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = None;
     *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *st.games_tab.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Keep a public response built from catalogue data (signed-out home, Games tab)
+/// only if nothing was invalidated since `started_gen` was read.
+pub fn store_public_if_current(
+    st: &AppState,
+    slot: &std::sync::Mutex<Option<(Instant, Value)>>,
+    started_gen: u64,
+    v: &Value,
+) -> bool {
+    // Held across the store, so an invalidation cannot slip in between.
+    let _cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return false;
+    }
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
+    true
+}
+
+/// How often the server looks for edits made by another process.
+const EXTERNAL_EDIT_POLL: Duration = Duration::from_secs(5);
+
+/// Called after a command-line edit: the running server cannot see this process's
+/// memory, so it watches this database sequence instead.
+pub async fn bump_catalogue_version(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT nextval('catalogue_version')")
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Invalidate if another process bumped the catalogue version. Returns whether it did.
+pub async fn sync_external_edits(st: &AppState) -> Result<bool, sqlx::Error> {
+    let v: i64 = sqlx::query_scalar("SELECT last_value FROM catalogue_version")
+        .fetch_one(&st.db)
+        .await?;
+    if st.catalogue_seen.swap(v, Ordering::AcqRel) == v {
+        return Ok(false);
+    }
+    invalidate_catalogue(st);
+    Ok(true)
+}
+
+/// Background task for [`sync_external_edits`].
+pub async fn watch_external_edits(st: AppState) {
+    loop {
+        if let Err(e) = sync_external_edits(&st).await {
+            tracing::debug!("catalogue version check: {e}");
+        }
+        tokio::time::sleep(EXTERNAL_EDIT_POLL).await;
+    }
 }
 
 /// Store a finished rebuild only if no invalidation happened since `started_gen`.
@@ -721,6 +774,8 @@ async fn manual_add(
     let mut tx = st.db.begin().await?;
     let id = insert(&mut tx, &st, entry).await?;
     tx.commit().await?;
+    // the Games tab's "new to the list" reads these rows
+    invalidate_catalogue(&st);
     Ok(Json(json!({ "id": id, "ok": true })))
 }
 
@@ -745,6 +800,7 @@ async fn set_visibility(
     if n == 0 {
         return Err(AppError::not_found());
     }
+    invalidate_catalogue(&st);
     Ok(Json(
         json!({ "ok": true, "id": id, "hidden_from_public": b.hidden }),
     ))

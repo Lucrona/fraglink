@@ -75,7 +75,7 @@ use axum::Router;
 use sqlx::PgPool;
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddrV4};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicI64, AtomicU64};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -120,6 +120,10 @@ pub struct AppState {
     /// Bumped on every catalogue invalidation so an in-flight rebuild cannot
     /// republish a pre-edit list.
     pub catalogue_gen: Arc<AtomicU64>,
+    /// Last seen value of the database's `catalogue_version` (command-line edits).
+    pub catalogue_seen: Arc<AtomicI64>,
+    /// One Games tab rebuild at a time.
+    pub(crate) tab_build: Arc<tokio::sync::Mutex<()>>,
     /// beta.5: user -> (`exe:` id, their own name for it) while they play an unapproved
     /// program. In memory (resent every heartbeat); shown only to that user.
     pub own_names: Arc<std::sync::Mutex<HashMap<uuid::Uuid, (String, String)>>>,
@@ -156,6 +160,8 @@ impl AppState {
             catalogue_count: Arc::new(Mutex::new(None)),
             catalogue_build: Arc::new(tokio::sync::Mutex::new(())),
             catalogue_gen: Arc::new(AtomicU64::new(0)),
+            catalogue_seen: Arc::new(AtomicI64::new(0)),
+            tab_build: Arc::new(tokio::sync::Mutex::new(())),
             own_names: Arc::new(std::sync::Mutex::new(HashMap::new())),
             art_appids: Arc::new(Mutex::new(crate::home::ArtAppids::default())),
             game_slugs: Arc::new(Mutex::new(crate::game_pages::SlugIndex::default())),

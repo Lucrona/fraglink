@@ -229,7 +229,7 @@ pub async fn inspect(st: &AppState, game_id: &str, name: &str) -> ApiResult<Cata
         "SELECT details_json->>'type', details_json->>'name',
                 details_json->'content_descriptors'->'ids'
          FROM game_feed_cache
-         WHERE game_id = $1 AND details_ok IS TRUE AND details_json IS NOT NULL",
+         WHERE game_id = $1 AND details_json IS NOT NULL",
     )
     .bind(game_id)
     .fetch_optional(&st.db)
@@ -251,6 +251,8 @@ pub async fn inspect(st: &AppState, game_id: &str, name: &str) -> ApiResult<Cata
 }
 
 /// Steam store facts used when filtering the public list. One query for the lot.
+/// `details_json` is only written by a successful fetch, so a later failed refresh
+/// (`details_ok = false`) must not drop it: adult and demo titles would reappear.
 pub async fn load_store_signals(
     st: &AppState,
 ) -> ApiResult<std::collections::HashMap<String, StoreSignals>> {
@@ -258,7 +260,7 @@ pub async fn load_store_signals(
         "SELECT game_id, details_json->>'type', details_json->>'name',
                 details_json->'content_descriptors'->'ids'
          FROM game_feed_cache
-         WHERE details_ok IS TRUE AND details_json IS NOT NULL",
+         WHERE details_json IS NOT NULL",
     )
     .fetch_all(&st.db)
     .await?;

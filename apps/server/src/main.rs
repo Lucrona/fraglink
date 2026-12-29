@@ -38,6 +38,9 @@ async fn main() -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!(e.message))?;
     tokio::spawn(fraglink_server::games::refresh_loop(state.clone()));
+    tokio::spawn(fraglink_server::game_history::watch_external_edits(
+        state.clone(),
+    ));
     tokio::spawn(fraglink_server::account::purge_loop(state.clone()));
     tokio::spawn(fraglink_server::alerts::run(state.clone()));
     tokio::spawn(fraglink_server::wow::backfill_ids(state.clone()));
