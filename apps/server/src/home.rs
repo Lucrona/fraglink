@@ -175,7 +175,8 @@ pub async fn week_json(
     let shown: Vec<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.handle, u.display_name FROM users u
          WHERE (u.id = $1 OR (u.id = ANY($2) AND {}))
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL",
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL
+           AND (u.id = $1 OR (u.delete_after IS NULL AND u.age_review_at IS NULL))",
         crate::account::sql_shows("games")
     )))
     .bind(me)
@@ -307,7 +308,8 @@ pub async fn week_json(
 }
 
 const LIVE_USER: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test";
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+     AND u.age_review_at IS NULL";
 /// Sessions of test accounts never count in public totals.
 const NO_TEST_SESSIONS: &str = "s.user_id NOT IN (SELECT id FROM users WHERE is_test)";
 
@@ -424,10 +426,13 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         "SELECT u.id, u.handle, u.display_name FROM presence p JOIN users u ON u.id = p.user_id
          WHERE {LIVE_USER} AND {audience} AND {np} AND p.status IN ('online','away') AND p.game_id IS NOT NULL
            AND NOT p.game_hidden
+           AND (u.id = $2 OR NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = p.game_id))
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $2) OR (b.blocker = $2 AND b.blocked = u.id))
          ORDER BY p.session_started_at DESC NULLS LAST LIMIT 40",
         np = crate::account::sql_shows("now_playing")
     )))
     .bind(&friend_ids)
+    .bind(viewer)
     .fetch_all(&st.db)
     .await?;
     let cids: Vec<Uuid> = cand.iter().map(|c| c.0).collect();

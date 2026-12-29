@@ -316,6 +316,10 @@ async fn forgot(
     api::login_limit(&st, &headers)?;
     crate::turnstile::check(&st, &headers, r.turnstile.as_deref()).await?;
     let email = r.email.trim().to_lowercase();
+    // no account has a longer address; don't keep huge keys in the limiter
+    if email.len() > 254 {
+        return Ok(Json(json!({ "ok": true, "mail_live": mailer::live(&st) })));
+    }
     st.rate_limit(format!("forgot:{email}"), 3, 60 * MINUTE)?;
     let user: Option<User> = sqlx::query_as(
         "SELECT id, email, handle, display_name FROM users
@@ -350,9 +354,10 @@ async fn reset_password(
         ));
     }
     let uid: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE email_tokens SET used_at = now()
-         WHERE token_hash = $1 AND purpose = 'reset' AND used_at IS NULL AND expires_at > now()
-         RETURNING user_id",
+        "UPDATE email_tokens t SET used_at = now()
+         WHERE t.token_hash = $1 AND t.purpose = 'reset' AND t.used_at IS NULL AND t.expires_at > now()
+           AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND lower(u.email) = lower(t.email))
+         RETURNING t.user_id",
     )
     .bind(auth::hash_token(r.token.trim()))
     .fetch_optional(&st.db)
@@ -378,6 +383,8 @@ async fn reset_password(
     .bind(uid)
     .execute(&st.db)
     .await?;
+    auth::revoke_pending(&st, uid).await?;
+    st.hub.kick_revoked(&st.db, uid).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -796,6 +803,7 @@ async fn revoke_session(
     if n == 0 {
         return Err(AppError::not_found());
     }
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -824,6 +832,8 @@ async fn revoke_all(
     .execute(&st.db)
     .await?
     .rows_affected();
+    auth::revoke_pending(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     Ok(Json(json!({ "revoked": n })))
 }
 

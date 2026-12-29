@@ -208,7 +208,8 @@ pub(crate) async fn visible_char(
         }
     }
     let (public, delete_after, privacy): (bool, Option<DateTime<Utc>>, Value) =
-        sqlx::query_as("SELECT public_profile, delete_after, privacy FROM users WHERE id = $1")
+        // an account paused for an age check is closed the same way as one being deleted
+        sqlx::query_as("SELECT public_profile, coalesce(delete_after, age_review_at), privacy FROM users WHERE id = $1")
             .bind(p.id)
             .fetch_one(&st.db)
             .await?;

@@ -38,6 +38,7 @@ pub mod game_warm;
 pub mod game_wiki;
 pub mod games;
 pub mod geo;
+pub mod hardening;
 pub mod home;
 pub mod hours;
 pub mod hours_review;
@@ -176,16 +177,29 @@ impl AppState {
     }
 }
 
-/// The caller's IP. The server only listens on localhost behind Caddy, which replaces any
-/// client-sent X-Forwarded-For with the real address.
+/// The caller's IP, as named by the trusted proxy (Caddy on localhost). Anyone else's
+/// forwarding headers were already replaced by [`hardening::client_address`]. The last
+/// entry is the one the nearest proxy added.
 pub fn client_ip(headers: &axum::http::HeaderMap) -> String {
     headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
+        .and_then(|v| v.rsplit(',').next())
         .map(|v| v.trim().to_string())
         .filter(|v| !v.is_empty())
         .unwrap_or_else(|| "local".into())
+}
+
+/// The key a per-IP limit counts against: the address, or the /64 for IPv6 (one home
+/// connection has that whole block to rotate through).
+pub fn limit_ip(ip: &str) -> String {
+    match ip.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
+        Ok(std::net::IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
+        }
+        _ => ip.to_string(),
+    }
 }
 
 /// The whole HTTP surface.
@@ -224,5 +238,10 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(axum::middleware::from_fn(alerts::track))
         .layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            hardening::client_address,
+        ))
+        .layer(axum::middleware::from_fn(hardening::security_headers))
         .with_state(state)
 }

@@ -6,6 +6,9 @@ pub struct Config {
     pub database_url: String,
     /// `FRAGLINK_BIND` (default `127.0.0.1:8787`).
     pub bind: String,
+    /// `FRAGLINK_TRUSTED_PROXIES`: extra proxy IPs (comma separated) whose
+    /// X-Forwarded-For is believed. Loopback always is.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// `FRAGLINK_PUBLIC_URL`: how browsers reach this server (default `http://localhost:8787`).
     pub public_url: String,
     /// `STEAM_API_KEY`: Steam Web API key. Without it Steam import is disabled.
@@ -114,6 +117,9 @@ impl Config {
                 anyhow::anyhow!("DATABASE_URL is not set (see apps/server/README.md)")
             })?,
             bind: var("FRAGLINK_BIND").unwrap_or_else(|| "127.0.0.1:8787".into()),
+            trusted_proxies: var("FRAGLINK_TRUSTED_PROXIES")
+                .map(|v| v.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+                .unwrap_or_default(),
             public_url: var("FRAGLINK_PUBLIC_URL")
                 .unwrap_or_else(|| "http://localhost:8787".into())
                 .trim_end_matches('/')
@@ -255,6 +261,7 @@ impl Config {
         Config {
             database_url: database_url.into(),
             bind: "127.0.0.1:0".into(),
+            trusted_proxies: Vec::new(),
             public_url: "http://localhost:8787".into(),
             steam_api_key: None,
             steam_api_base: "http://127.0.0.1:9".into(),

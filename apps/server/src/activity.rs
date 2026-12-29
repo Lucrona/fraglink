@@ -105,16 +105,29 @@ async fn recent_mode(
         return Ok(vec![]);
     }
     let people: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, handle, display_name FROM users WHERE id = ANY($1) AND deleted_at IS NULL",
+        "SELECT id, handle, display_name FROM users WHERE id = ANY($1) AND deleted_at IS NULL
+           AND banned_at IS NULL AND delete_after IS NULL AND age_review_at IS NULL",
     )
     .bind(&ids)
     .fetch_all(&st.db)
     .await?;
+    // only the accounts above, in the session queries below too
+    let ids: Vec<Uuid> = people.iter().map(|p| p.0).collect();
     let pres = presence::visible_presence_many(st, &ids).await?;
+    let hidden: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, game_id FROM hidden_games WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
     let mut out = Vec::new();
     for (id, handle, name) in &people {
         if let Some(p) = pres.get(id) {
-            if let (Some(started), true) = (p.session_started_at, p.game_name.is_some()) {
+            let is_hidden = hidden
+                .iter()
+                .any(|(u, g)| u == id && p.game_id.as_ref() == Some(g));
+            if let (Some(started), true) =
+                (p.session_started_at, p.game_name.is_some() && !is_hidden)
+            {
                 out.push(ActivityItem {
                     kind: "playing",
                     handle: handle.clone(),

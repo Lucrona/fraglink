@@ -292,7 +292,13 @@ async fn profile(
     .bind(p.id)
     .fetch_one(&st.db)
     .await?;
-    if delete_after.is_some() && !is_self {
+    // accounts paused for an age check are locked: nothing public until staff clear them
+    let paused: bool =
+        sqlx::query_scalar("SELECT age_review_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(p.id)
+            .fetch_one(&st.db)
+            .await?;
+    if (delete_after.is_some() || paused) && !is_self {
         return Err(not_found());
     }
     let friend_count = if test_handles.is_empty() {
@@ -613,7 +619,7 @@ async fn profile(
     };
     let (wow_open, wow_toggle) =
         crate::wowpage::public_roster(&wow_show, &wow_default, retail_n, forever_n);
-    if can_see_history {
+    if can_see_history && can_see_games {
         recent = recent_sessions(&st, p.id, is_self).await?;
         recent.retain(|r| {
             !r["game_id"]
@@ -640,24 +646,56 @@ async fn profile(
         })
         .fetch_all(&st.db)
         .await?;
+        // Friends who are private to this viewer (or blocked either way) show as offline.
+        let closed: Vec<String> = sqlx::query_scalar(
+            "SELECT u.handle FROM users u WHERE u.handle = ANY($1) AND (
+                 NOT (u.public_profile OR u.id = ANY($2)) OR u.age_review_at IS NOT NULL
+                 OR EXISTS (SELECT 1 FROM blocks b
+                            WHERE (b.blocker = u.id AND b.blocked = $3) OR (b.blocker = $3 AND b.blocked = u.id)))",
+        )
+        .bind(&fids)
+        .bind(match viewer {
+            Some(v) => friends::friend_ids(&st, v).await?.into_iter().chain([v]).collect::<Vec<_>>(),
+            None => vec![],
+        })
+        .bind(viewer)
+        .fetch_all(&st.db)
+        .await?;
+        // each friend's own hidden games stay hidden from visitors
+        let friend_hidden: Vec<(String, String)> = if is_self {
+            vec![]
+        } else {
+            sqlx::query_as(
+                "SELECT u.handle, h.game_id FROM hidden_games h JOIN users u ON u.id = h.user_id
+                 WHERE u.handle = ANY($1) AND u.id IS DISTINCT FROM $2",
+            )
+            .bind(&fids)
+            .bind(viewer)
+            .fetch_all(&st.db)
+            .await?
+        };
         let mut list: Vec<Value> = fl
             .friends
             .iter()
             .map(|f| {
-                let show_game = !quiet.contains(&f.handle)
-                    && f.presence
-                        .game_id
-                        .as_deref()
-                        .is_some_and(|g| g != names::UNLISTED_ID);
+                let open = !closed.contains(&f.handle);
+                let show_game = open
+                    && !quiet.contains(&f.handle)
+                    && f.presence.game_id.as_deref().is_some_and(|g| {
+                        g != names::UNLISTED_ID
+                            && !friend_hidden
+                                .iter()
+                                .any(|(h, id)| *h == f.handle && id == g)
+                    });
                 json!({
                     "handle": f.handle,
                     "display_name": f.display_name,
                     "avatar": f.avatar,
-                    "status": f.presence.status,
+                    "status": if open { f.presence.status.as_str() } else { "offline" },
                     "game_name": if show_game { f.presence.game_name.clone() } else { None },
                     "game_id": if show_game { f.presence.game_id.clone() } else { None },
                     // Keep Spotify hidden while a game is active, even if the game name is private.
-                    "listening_to": if f.presence.game_name.is_none() {
+                    "listening_to": if open && f.presence.game_name.is_none() {
                         f.presence.listening_to.clone()
                     } else {
                         None

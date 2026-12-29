@@ -88,7 +88,16 @@ fn send(b: Vec<u8>, req: &HeaderMap) -> Response {
 
 /// Decode any common image, centre-crop to 460:215 and encode JPEG.
 pub fn normalise(bytes: &[u8]) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(bytes).ok()?;
+    // a tiny file can declare a huge picture: cap what decoding may allocate
+    let mut r = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    r.limits(limits);
+    let img = r.decode().ok()?;
     let (w, h) = (img.width(), img.height());
     if w < 64 || h < 32 {
         return None;
@@ -127,6 +136,42 @@ pub async fn fetch(url: &str) -> Option<Vec<u8>> {
     }
     let b = r.bytes().await.ok()?;
     (b.len() <= MAX_FETCH).then(|| b.to_vec())
+}
+
+/// [`fetch`] for a link a staff member typed: every hop must be a public https address
+/// (in the URL and after DNS), and the download stops at the size limit.
+pub(crate) async fn fetch_untrusted(url: &str) -> Option<Vec<u8>> {
+    let public =
+        |u: &str| crate::game_pages::parse_public_http_url(u).filter(|u| u.scheme() == "https");
+    let start = public(url)?;
+    let client = reqwest::Client::builder()
+        .dns_resolver(std::sync::Arc::new(crate::game_pages::PublicDns))
+        .redirect(reqwest::redirect::Policy::custom(move |a| {
+            let ok = a.previous().len() < 3
+                && crate::game_pages::parse_public_http_url(a.url().as_str())
+                    .is_some_and(|u| u.scheme() == "https");
+            if ok {
+                a.follow()
+            } else {
+                a.stop()
+            }
+        }))
+        .timeout(Duration::from_secs(10))
+        .user_agent("FraglinkServer/1.0 (+https://playfraglink.com)")
+        .build()
+        .ok()?;
+    let mut r = client.get(start).send().await.ok()?;
+    if !r.status().is_success() {
+        return None;
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = r.chunk().await.ok()? {
+        if body.len() + chunk.len() > MAX_FETCH {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Some(body)
 }
 
 /// Hosts Steam serves store art from.

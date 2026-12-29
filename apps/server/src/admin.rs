@@ -199,7 +199,8 @@ impl FromRequestParts<AppState> for Staff {
         let a = AuthUser::from_request_parts(parts, st)
             .await
             .map_err(|_| AppError::not_found())?;
-        if a.via_cookie {
+        // a desktop app's token never expires: staff tools need a website sign-in
+        if a.via_cookie || a.kind == "device" {
             return Err(AppError::not_found());
         }
         let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
@@ -1716,6 +1717,7 @@ async fn sign_out_everywhere(st: &AppState, id: Uuid) -> ApiResult<u64> {
     .execute(&st.db)
     .await?
     .rows_affected();
+    auth::revoke_pending(st, id).await?;
     st.hub.kick(id);
     Ok(n)
 }
@@ -3142,7 +3144,7 @@ async fn game_icon_url(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
     let u = check_link(&r.url)?;
-    let b = crate::art::fetch(u.as_str())
+    let b = crate::art::fetch_untrusted(u.as_str())
         .await
         .ok_or_else(|| AppError::bad_request("bad_url", "Couldn't download that picture."))?;
     game_icon_upload(State(st), s, Path(id), Bytes::from(b)).await
@@ -3821,7 +3823,7 @@ async fn game_art_url(
             "Use an https link to a picture.",
         ));
     }
-    let b = crate::art::fetch(u.as_str())
+    let b = crate::art::fetch_untrusted(u.as_str())
         .await
         .ok_or_else(|| AppError::bad_request("bad_url", "Couldn't download that picture."))?;
     art_saved(&st, &s, &id, &format!("url {}", u.as_str()), &b).await
