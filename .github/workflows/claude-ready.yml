@@ -92,6 +92,8 @@ jobs:
           # Use the scoped workflow token; this does not require the Claude GitHub App.
           github_token: ${{ github.token }}
           base_branch: main
+          # prepare.py stops unless a PR comment is on a pull request created by this pipeline.
+          restrict_untrusted_prs: ${{ (github.event_name == 'issue_comment' && github.event.issue.pull_request && steps.prep.outputs.pr != '') && 'false' || 'true' }}
           settings: |
             {
               "env": {
