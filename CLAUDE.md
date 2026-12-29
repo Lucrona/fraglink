@@ -91,3 +91,6 @@ when running it for development.
 When Lucrona adds the `ready` label to an open issue, [`claude-ready.yml`](.github/workflows/claude-ready.yml)
 runs Claude Code and opens a PR against `main`. Lucrona can comment with `@claude` on the original
 issue or on the generated PR to request follow-up changes.
+
+CI starts automatically on the generated branch, and each generated PR links to those CI runs.
+GitHub may also show a separate pull-request CI run waiting for approval, because the PR was created by GitHub Actions.
