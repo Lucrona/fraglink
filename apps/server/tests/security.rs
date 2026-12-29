@@ -175,6 +175,7 @@ async fn a_direct_caller_cannot_choose_its_ip(pool: PgPool) {
             .uri("/api/v1/device/start")
             .header(header::CONTENT_TYPE, "application/json")
             .header("x-forwarded-for", format!("198.51.100.{i}"))
+            .header("x-real-ip", format!("192.0.2.{i}"))
             .body(Body::from("{}"))
             .unwrap();
         req.extensions_mut()
@@ -182,6 +183,32 @@ async fn a_direct_caller_cannot_choose_its_ip(pool: PgPool) {
         last = send(&app, req).await.status;
     }
     assert_eq!(last, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn a_sign_in_through_the_proxy_records_the_real_ip(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    signup(&app, "x@example.com", "proxied").await;
+    let peer: std::net::SocketAddr = "127.0.0.1:40000".parse().unwrap();
+    let mut req = Request::builder()
+        .method("POST")
+        .uri("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .header("x-real-ip", "::ffff:203.0.113.7")
+        .header("x-forwarded-for", "198.51.100.1")
+        .body(Body::from(
+            json!({ "email": "proxied", "password": PW }).to_string(),
+        ))
+        .unwrap();
+    req.extensions_mut()
+        .insert(axum::extract::ConnectInfo(peer));
+    let r = send(&app, req).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let ips: Vec<String> = sqlx::query_scalar("SELECT ip FROM auth_tokens WHERE ip IS NOT NULL")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ips, ["203.0.113.7"]);
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]

@@ -7,7 +7,7 @@ pub struct Config {
     /// `FRAGLINK_BIND` (default `127.0.0.1:8787`).
     pub bind: String,
     /// `FRAGLINK_TRUSTED_PROXIES`: extra proxy IPs (comma separated) whose
-    /// X-Forwarded-For is believed. Loopback always is.
+    /// X-Real-IP and X-Forwarded-For are believed. Loopback always is.
     pub trusted_proxies: Vec<std::net::IpAddr>,
     /// `FRAGLINK_PUBLIC_URL`: how browsers reach this server (default `http://localhost:8787`).
     pub public_url: String,

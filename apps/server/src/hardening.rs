@@ -90,6 +90,39 @@ pub const PERMISSIONS_POLICY: &str =
 mod tests {
     use super::*;
 
+    #[tokio::test]
+    async fn only_a_trusted_peer_can_name_the_client_in_x_real_ip() {
+        use axum::body::Body;
+        use tower::ServiceExt;
+        // never connects: the middleware only reads the config
+        let db = sqlx::PgPool::connect_lazy("postgres://unused@127.0.0.1/unused").unwrap();
+        let st = AppState::new(db, crate::Config::for_tests("postgres://unused"));
+        let app = axum::Router::new()
+            .route(
+                "/",
+                axum::routing::get(|h: axum::http::HeaderMap| async move { crate::client_ip(&h) }),
+            )
+            .layer(axum::middleware::from_fn_with_state(st, client_address));
+        for (peer, want) in [
+            ("203.0.113.50:4000", "203.0.113.50"),
+            ("[::ffff:203.0.113.50]:4000", "203.0.113.50"),
+            ("127.0.0.1:4000", "198.51.100.7"),
+            ("[::1]:4000", "198.51.100.7"),
+        ] {
+            let mut req = Request::builder()
+                .uri("/")
+                .header("x-real-ip", "198.51.100.7")
+                .header("x-forwarded-for", "192.0.2.1")
+                .body(Body::empty())
+                .unwrap();
+            let addr: SocketAddr = peer.parse().unwrap();
+            req.extensions_mut().insert(ConnectInfo(addr));
+            let res = app.clone().oneshot(req).await.unwrap();
+            let got = axum::body::to_bytes(res.into_body(), 100).await.unwrap();
+            assert_eq!(got, want.as_bytes(), "{peer}");
+        }
+    }
+
     #[test]
     fn only_loopback_and_listed_proxies_are_trusted() {
         let ip = |s: &str| s.parse::<IpAddr>().unwrap();

@@ -74,6 +74,7 @@ pub mod wowpage;
 use axum::Router;
 use sqlx::PgPool;
 use std::collections::HashMap;
+use std::net::{IpAddr, SocketAddrV4};
 use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -193,9 +194,18 @@ impl AppState {
 }
 
 /// The caller's IP, as named by the trusted proxy (Caddy on localhost). Anyone else's
-/// forwarding headers were already replaced by [`hardening::client_address`]. The last
-/// entry is the one the nearest proxy added.
+/// forwarding headers were already replaced by [`hardening::client_address`].
+///
+/// In order:
+/// 1. `X-Real-IP`, if it holds one IP address (returned in canonical form). Caddy sets
+///    it to the visitor's address, which `X-Forwarded-For` doesn't have behind Cloudflare.
+///    A trusted proxy must always set or overwrite it, or callers could send their own.
+/// 2. The last `X-Forwarded-For` entry, the one the nearest proxy added.
+/// 3. `"local"`: no proxy named anyone.
 pub fn client_ip(headers: &axum::http::HeaderMap) -> String {
+    if let Some(ip) = real_ip(headers) {
+        return ip.to_string();
+    }
     headers
         .get("x-forwarded-for")
         .and_then(|v| v.to_str().ok())
@@ -205,11 +215,30 @@ pub fn client_ip(headers: &axum::http::HeaderMap) -> String {
         .unwrap_or_else(|| "local".into())
 }
 
+/// The address in `X-Real-IP`: `1.2.3.4`, `2001:db8::1`, `[2001:db8::1]` or `1.2.3.4:5678`.
+/// `None` for anything else, including repeated headers that disagree.
+fn real_ip(headers: &axum::http::HeaderMap) -> Option<IpAddr> {
+    let mut values = headers.get_all("x-real-ip").iter();
+    let first = values.next()?;
+    if values.any(|v| v != first) {
+        return None;
+    }
+    let v = first.to_str().ok()?.trim();
+    let ip = match v.strip_prefix('[') {
+        Some(rest) => IpAddr::V6(rest.strip_suffix(']')?.parse().ok()?),
+        None => v
+            .parse()
+            .ok()
+            .or_else(|| v.parse::<SocketAddrV4>().ok().map(|a| (*a.ip()).into()))?,
+    };
+    Some(ip.to_canonical())
+}
+
 /// The key a per-IP limit counts against: the address, or the /64 for IPv6 (one home
 /// connection has that whole block to rotate through).
 pub fn limit_ip(ip: &str) -> String {
-    match ip.parse::<std::net::IpAddr>().map(|a| a.to_canonical()) {
-        Ok(std::net::IpAddr::V6(v6)) => {
+    match ip.parse::<IpAddr>().map(|a| a.to_canonical()) {
+        Ok(IpAddr::V6(v6)) => {
             let s = v6.segments();
             format!("{:x}:{:x}:{:x}:{:x}::/64", s[0], s[1], s[2], s[3])
         }
@@ -260,4 +289,90 @@ pub fn router(state: AppState) -> Router {
         ))
         .layer(axum::middleware::from_fn(hardening::security_headers))
         .with_state(state)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use axum::http::{HeaderMap, HeaderValue};
+
+    fn headers(real: &[&str], forwarded: Option<&str>) -> HeaderMap {
+        let mut h = HeaderMap::new();
+        for v in real {
+            h.append("x-real-ip", HeaderValue::from_str(v).unwrap());
+        }
+        if let Some(v) = forwarded {
+            h.insert("x-forwarded-for", HeaderValue::from_str(v).unwrap());
+        }
+        h
+    }
+
+    const XFF: Option<&str> = Some("198.51.100.1, 198.51.100.2 ");
+
+    #[test]
+    fn real_ip_wins_and_is_canonical() {
+        for (sent, want) in [
+            ("203.0.113.7", "203.0.113.7"),
+            (" 203.0.113.7 ", "203.0.113.7"),
+            ("203.0.113.7:5678", "203.0.113.7"),
+            ("2001:db8::1", "2001:db8::1"),
+            ("2001:0DB8:0000::0001", "2001:db8::1"),
+            ("[2001:db8::1]", "2001:db8::1"),
+            ("::ffff:1.2.3.4", "1.2.3.4"),
+            ("[::ffff:1.2.3.4]", "1.2.3.4"),
+        ] {
+            assert_eq!(client_ip(&headers(&[sent], XFF)), want, "{sent}");
+            assert_eq!(client_ip(&headers(&[sent], None)), want, "{sent}");
+        }
+    }
+
+    #[test]
+    fn a_bad_real_ip_falls_back_to_forwarded_for() {
+        let long = "1".repeat(60_000);
+        for sent in [
+            "",
+            "  ",
+            "garbage",
+            "local",
+            "example.com",
+            "203.0.113.7, 203.0.113.8",
+            "203.0.113.7,",
+            "[203.0.113.7]",
+            "[2001:db8::1",
+            "[2001:db8::1]:443",
+            "203.0.113.7:99999",
+            "fe80::1%eth0",
+            long.as_str(),
+        ] {
+            assert_eq!(client_ip(&headers(&[sent], XFF)), "198.51.100.2", "{sent}");
+            assert_eq!(client_ip(&headers(&[sent], None)), "local", "{sent}");
+        }
+        let mut h = headers(&[], XFF);
+        h.insert("x-real-ip", HeaderValue::from_bytes(b"\xff").unwrap());
+        assert_eq!(client_ip(&h), "198.51.100.2");
+    }
+
+    #[test]
+    fn repeated_real_ip_headers_must_agree() {
+        let same = headers(&["203.0.113.7", "203.0.113.7"], XFF);
+        assert_eq!(client_ip(&same), "203.0.113.7");
+        for sent in [["203.0.113.7", "203.0.113.8"], ["203.0.113.7", ""]] {
+            assert_eq!(client_ip(&headers(&sent, XFF)), "198.51.100.2");
+        }
+    }
+
+    #[test]
+    fn without_real_ip_the_last_forwarded_for_entry_is_used() {
+        assert_eq!(client_ip(&headers(&[], XFF)), "198.51.100.2");
+        assert_eq!(client_ip(&headers(&[], Some(" "))), "local");
+        assert_eq!(client_ip(&headers(&[], None)), "local");
+    }
+
+    #[test]
+    fn real_ipv6_is_limited_by_its_64() {
+        for sent in ["2001:db8:1:2::1", "[2001:db8:1:2:ffff::9]"] {
+            let ip = client_ip(&headers(&[sent], XFF));
+            assert_eq!(limit_ip(&ip), "2001:db8:1:2::/64");
+        }
+    }
 }
