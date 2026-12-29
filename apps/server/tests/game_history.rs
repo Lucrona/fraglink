@@ -541,7 +541,7 @@ async fn list_sync_and_public_updates_and_manual_hide(pool: PgPool) {
     }
 
     // catalogue: no hours or user fields, hidden games omitted, search works
-    sqlx::query("INSERT INTO games (id, name, verified, steam_appid) VALUES ('shown', 'Zebra Quest', true, 7940), ('hideme', 'Secret Game', true, 1)")
+    sqlx::query("INSERT INTO games (id, name, verified, steam_appid) VALUES ('shown', 'Zebra Quest', true, 9007940), ('hideme', 'Secret Game', true, 9000001)")
         .execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO game_overrides (game_id, hidden) VALUES ('hideme', true)")
         .execute(&pool)
@@ -554,10 +554,10 @@ async fn list_sync_and_public_updates_and_manual_hide(pool: PgPool) {
     let zebra = games.iter().find(|g| g[1] == "Zebra Quest").expect("zebra");
     assert_eq!(zebra[0], "shown");
     assert_eq!(zebra[1], "Zebra Quest");
-    assert_eq!(zebra[2], 7940);
+    assert_eq!(zebra[2], 9007940);
     assert_eq!(zebra[3], "zebra-quest");
     assert!(games.iter().all(|g| {
-        g.as_array().is_some_and(|a| (4..=6).contains(&a.len()))
+        g.as_array().is_some_and(|a| (4..=7).contains(&a.len()))
             && g.get("hours").is_none()
             && g.get("players").is_none()
     }));
@@ -577,7 +577,7 @@ async fn list_sync_and_public_updates_and_manual_hide(pool: PgPool) {
     let body: Value = serde_json::from_str(&full.text).unwrap();
     for g in body["games"].as_array().unwrap() {
         let a = g.as_array().expect("compact array");
-        assert!((4..=6).contains(&a.len()), "{g}");
+        assert!((4..=7).contains(&a.len()), "{g}");
         assert!(a[3].as_str().is_some_and(|s| !s.is_empty()), "{g}");
         assert!(a[0].is_string() && a[1].is_string());
         assert!(

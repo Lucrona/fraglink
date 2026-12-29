@@ -1109,6 +1109,7 @@ async function news(arg) {
     <p class="note">News posts show in the <b>News</b> box on the home page (latest 4, pinned first), on <a href="/news" target="_blank">/news</a>, and each has its own page. For a short alert on every page and in the app, use <a href="#announcements">Announcements</a>, or tick “Also show as banner” below.</p>
     <form method="post" action="/api/v1/form-fallback" class="f" id="nf"><input type="hidden" name="id">
       <label>Title<input type="text" name="title" maxlength="140" required placeholder="Fraglink 0.3.0 beta 1 is out"></label>
+      <label>Listing excerpt <span class="dimt">(optional)</span><input type="text" name="summary" maxlength="240" placeholder="Short summary for the home page and news list"></label>
       <label for="nf-body">Post</label>${MD.toolbar("body")}<textarea class="in" id="nf-body" name="body" rows="10" maxlength="20000" placeholder="Markdown: **bold**, *italic*, links, lists and code. Blank line = new paragraph."></textarea>
       <section class="md-preview"><h3>Preview</h3><div class="md-content txt" id="nf-mdprev" aria-live="polite"></div></section>
       <label>Cover image (optional)<input type="text" name="image" placeholder="https://… or upload below"></label>
@@ -1132,7 +1133,7 @@ async function news(arg) {
   const reset = () => { f.reset(); newsFormat="markdown";previewBody(); f.id.value = ""; $("#nf-h").textContent = "New post"; $("#nf-go").textContent = "Publish"; $("#nf-cancel").hidden = true; $("#nf-ban").hidden = false; prev(); };
   const fill = p => {
     newsFormat=p.format || null;
-    f.id.value = p.id; f.title.value = p.title; f.body.value = p.body || ""; f.link.value = p.link || ""; f.link_label.value = p.link_label || ""; f.image.value = p.image || ""; prev(); previewBody(); f.at.value = local(p.at); f.pinned.checked = p.pinned;
+    f.id.value = p.id; f.title.value = p.title; if (f.summary) f.summary.value = p.summary || ""; f.body.value = p.body || ""; f.link.value = p.link || ""; f.link_label.value = p.link_label || ""; f.image.value = p.image || ""; prev(); previewBody(); f.at.value = local(p.at); f.pinned.checked = p.pinned;
     $("#nf-h").textContent = "Edit post"; $("#nf-go").textContent = "Save changes"; $("#nf-cancel").hidden = false; $("#nf-ban").hidden = true; f.title.focus(); window.scrollTo(0, 0);
   };
   function prev() { const u = f.image.value.trim(), im = $("#nf-prev"); im.hidden = !u; $("#nf-rm").hidden = !u; if (u) im.src = u; else im.removeAttribute("src"); }
@@ -1168,7 +1169,7 @@ async function news(arg) {
   });
   f.addEventListener("submit", async e => {
     e.preventDefault();
-    const body = { title: f.title.value.trim(), body: f.body.value, format: newsFormat, link: f.link.value.trim(), link_label: f.link_label.value.trim(), image: f.image.value.trim(), pinned: f.pinned.checked };
+    const body = { title: f.title.value.trim(), summary: (f.summary && f.summary.value.trim()) || "", body: f.body.value, format: newsFormat, link: f.link.value.trim(), link_label: f.link_label.value.trim(), image: f.image.value.trim(), pinned: f.pinned.checked };
     if (f.at.value) body.published_at = new Date(f.at.value).toISOString();
     try {
       const r = f.id.value ? await api(`/admin/news/${f.id.value}`, { method: "POST", body }) : await api("/admin/news", { method: "POST", body });

@@ -649,8 +649,13 @@ async fn names_for(
     let cat = crate::game_history::public_catalogue(st).await?;
     let mut map = HashMap::new();
     for g in cat {
-        if wanted.contains(&g.id) {
-            map.insert(g.id, g.name);
+        if wanted.iter().any(|id| id == &g.id) {
+            map.insert(g.id.clone(), g.name.clone());
+        }
+        for alias in &g.aliases {
+            if wanted.iter().any(|id| id == alias) {
+                map.insert(alias.clone(), g.name.clone());
+            }
         }
     }
     Ok(map)

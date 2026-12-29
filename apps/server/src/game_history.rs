@@ -841,8 +841,11 @@ fn serve_catalogue_search(c: &CatalogueCache) -> Response {
 async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<CatalogueCache> {
     let mut games = public_catalogue(st).await?;
     if !term.is_empty() {
-        games
-            .retain(|g| g.name.to_lowercase().contains(term) || g.id.to_lowercase().contains(term));
+        games.retain(|g| {
+            g.name.to_lowercase().contains(term)
+                || g.id.to_lowercase().contains(term)
+                || g.aliases.iter().any(|a| a.to_lowercase().contains(term))
+        });
     }
     let total = games.len() as i64;
     let ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
@@ -853,21 +856,20 @@ async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<Catalog
             std::collections::HashMap::new()
         }
     };
-    // Compact [id, name, steam_appid|null, slug, genre|null, platform|null].
+    // Compact [id, name, steam_appid|null, slug, genre|null, platform|null, aliases?].
     // Extra fields are additive; older clients keep reading the first four.
     let payload = json!({
         "games": games
             .iter()
             .map(|g| {
                 let meta = resolved.get(&g.id);
-                json!([
-                    g.id,
-                    g.name,
-                    g.steam_appid,
-                    g.slug,
-                    meta.and_then(|m| m.0.as_ref()),
-                    meta.and_then(|m| m.1.as_ref())
-                ])
+                let genre = meta.and_then(|m| m.0.as_ref());
+                let plat = meta.and_then(|m| m.1.as_ref());
+                if g.aliases.is_empty() {
+                    json!([g.id, g.name, g.steam_appid, g.slug, genre, plat])
+                } else {
+                    json!([g.id, g.name, g.steam_appid, g.slug, genre, plat, g.aliases])
+                }
             })
             .collect::<Vec<_>>(),
         "total": total,
@@ -897,6 +899,8 @@ pub struct CatalogueEntry {
     pub name: String,
     pub steam_appid: Option<u32>,
     pub slug: String,
+    /// Other catalogue ids folded into this row (same game, different listing).
+    pub aliases: Vec<String>,
 }
 
 /// Every supported/detected game: id, name, and a Steam app id when we know one.
@@ -1017,6 +1021,7 @@ pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
             id,
             name,
             steam_appid,
+            aliases: Vec::new(),
         })
         .collect();
     // Public catalogue steam ids plus every games-table steam_appid (including hidden rows).
@@ -1029,7 +1034,150 @@ pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
 /// unchanged. Presence-hidden rows are already omitted by [`all_catalogue`].
 pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     let all = all_catalogue(st).await?;
-    filter_public(st, all).await
+    let filtered = filter_public(st, all.clone()).await?;
+    let visible: std::collections::HashSet<String> =
+        filtered.iter().map(|g| g.id.clone()).collect();
+    let removed: Vec<CatalogueEntry> = all
+        .into_iter()
+        .filter(|g| !visible.contains(&g.id))
+        .collect();
+    let mut deduped = dedupe_catalogue(st, filtered);
+    // Hiding either listing of the same game hides the public row.
+    deduped.retain(|g| !removed.iter().any(|gone| same_public_game(st, g, gone)));
+    Ok(deduped)
+}
+
+fn positive_appid(g: &CatalogueEntry) -> Option<u32> {
+    g.steam_appid.filter(|a| *a > 0)
+}
+
+fn same_public_game(st: &AppState, a: &CatalogueEntry, b: &CatalogueEntry) -> bool {
+    if a.id == b.id {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (positive_appid(a), positive_appid(b)) {
+        return x == y;
+    }
+    catalogue_owner(st, b).as_deref() == Some(a.id.as_str())
+        || catalogue_owner(st, a).as_deref() == Some(b.id.as_str())
+}
+
+/// One public row per game. Fold only on positive identity: a `steam:<appid>`
+/// id that already belongs to a catalogue game, or two rows that share a Steam
+/// app id. A matching display name is not enough. Folded ids stay searchable
+/// as aliases. Hours stay stored on the original ids.
+fn dedupe_catalogue(st: &AppState, games: Vec<CatalogueEntry>) -> Vec<CatalogueEntry> {
+    use std::collections::{HashMap, HashSet};
+    let ids: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+    let mut owner_of: HashMap<String, String> = HashMap::new();
+    for g in &games {
+        if let Some(owner) = catalogue_owner(st, g) {
+            if owner != g.id && ids.contains(&owner) {
+                owner_of.insert(g.id.clone(), owner);
+            }
+        }
+    }
+    let mut by_app: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, g) in games.iter().enumerate() {
+        if owner_of.contains_key(&g.id) {
+            continue;
+        }
+        if let Some(app) = positive_appid(g) {
+            by_app.entry(app).or_default().push(i);
+        }
+    }
+    for (app, idxs) in &by_app {
+        let app = *app;
+        let idxs = idxs.as_slice();
+        if idxs.len() < 2 {
+            continue;
+        }
+        let preferred = steam_catalogue_id(st, app);
+        let keep = idxs
+            .iter()
+            .copied()
+            .find(|&i| preferred.as_deref() == Some(games[i].id.as_str()))
+            .unwrap_or_else(|| {
+                idxs.iter()
+                    .copied()
+                    .min_by_key(|&i| catalogue_rank(&games[i]))
+                    .unwrap()
+            });
+        for &i in idxs {
+            if i != keep {
+                owner_of.insert(games[i].id.clone(), games[keep].id.clone());
+            }
+        }
+    }
+    // Follow fold chains so a steam: id that landed on a slug still lists on
+    // the surviving row.
+    let owners: Vec<(String, String)> = owner_of
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (id, mut owner) in owners {
+        let mut guard = 0;
+        while let Some(next) = owner_of.get(&owner).cloned() {
+            if next == owner || next == id || guard > 8 {
+                break;
+            }
+            owner = next;
+            guard += 1;
+        }
+        owner_of.insert(id, owner);
+    }
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, owner) in &owner_of {
+        aliases.entry(owner.clone()).or_default().push(id.clone());
+    }
+    let mut out: Vec<CatalogueEntry> = games
+        .into_iter()
+        .filter(|g| !owner_of.contains_key(&g.id))
+        .map(|mut g| {
+            if let Some(mut extra) = aliases.remove(&g.id) {
+                extra.sort();
+                g.aliases = extra;
+            }
+            g
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+fn steam_catalogue_id(st: &AppState, app: u32) -> Option<String> {
+    if app == 0 {
+        return None;
+    }
+    if let Some(sig) = st.sigs.by_steam_appid(app) {
+        return Some(sig.id.clone());
+    }
+    if let Some(db) = crate::games::detectable_db(st) {
+        if let Some(row) = db.unique_steam(app) {
+            return Some(row.slug.clone());
+        }
+    }
+    None
+}
+
+fn catalogue_owner(st: &AppState, g: &CatalogueEntry) -> Option<String> {
+    let app = g.id.strip_prefix("steam:").and_then(|s| s.parse().ok())?;
+    steam_catalogue_id(st, app)
+}
+
+fn catalogue_rank(g: &CatalogueEntry) -> (u8, u8, u8, &str) {
+    let steam_id = g.id.starts_with("steam:") as u8;
+    let suffix = (g.id.ends_with("_2")
+        || g.id.ends_with("_3")
+        || g.id.ends_with("_demo")
+        || g.id.contains("_demo")) as u8;
+    let no_app = g.steam_appid.is_none() as u8;
+    (steam_id, suffix, no_app, g.id.as_str())
 }
 
 async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec<CatalogueEntry>> {

@@ -9,7 +9,23 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 - HQ admin sessions for owners and admins (`/api/v1/hq/*`, `fl_hq` cookie) and temporary account suspension. Website `/admin` bearer access for moderators is unchanged. HQ writes need a fresh step-up except a short allowlist of read-only previews. Expired or signed-out HQ sessions are deleted after 30 days. Changing an email signs out HQ. Signing in through HQ during the 7-day deletion grace period cancels the deletion, same as ordinary sign-in.
 
+### Changed
+- Profile location and country flag now show in About, and only when you have set them.
+- The profile Miniprofile, signature image and embed codes now live on the Media tab.
+- Profile connection icons keep their square badges and show a verified tick.
+- World of Warcraft character portraits are larger, with outlined PvP badges.
+- Home page Friends is more compact, and friend search opens when you ask for it.
+- A single news story on the home page sits beside its artwork instead of stretching across the page.
+- Games list uses short genre names, and Request a missing game stays behind a button.
+- Playtime under an hour shows in minutes.
+- Download page release notes are shorter summaries, with a link to the full changelog.
+
 ### Fixes
+- The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
+- Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
+- The signed-out homepage expand icon shows beside Click to expand.
+- Games that only share a name stay separate in the public catalogue. Listings fold only when they share a Steam app id.
+- The profile Overview keeps the short World of Warcraft preview after character cards refresh, including on a phone.
 - The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
 - Leaderboards leave out people you blocked and people who blocked you.

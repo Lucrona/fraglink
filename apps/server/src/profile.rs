@@ -710,7 +710,6 @@ async fn profile(
             (Some("away"), _) => 2,
             _ => 3,
         });
-        list.truncate(12);
         friend_grid = json!(list);
     }
 

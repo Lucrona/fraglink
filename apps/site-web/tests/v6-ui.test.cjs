@@ -87,7 +87,7 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /Media &amp; signatures »/);
   assert.match(app, /cleanSummary/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.match(app, /data-actmore>See more →/);
+  assert.match(app, /\/activity">See more →/);
   assert.doesNotMatch(app, /See more »/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);

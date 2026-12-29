@@ -97,9 +97,24 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     } else {
         "not_connected"
     };
+    let version: Option<String> = sqlx::query_scalar(
+        "SELECT client_version FROM sessions
+         WHERE user_id = $1 AND client_version IS NOT NULL AND client_version <> ''
+         ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(&st.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = ?e, "desktop version lookup failed");
+        e
+    })?
+    .flatten();
     Ok(json!({
         "state": state,
         "heartbeat_at": row.as_ref().map(|(_, hb, _)| hb),
+        "version": version,
+        "known": device_seen.is_some() || version.is_some(),
     }))
 }
 

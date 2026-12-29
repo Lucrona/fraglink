@@ -42,8 +42,8 @@ test('signed-out nav and #1 game card metadata match the locked labels', () => {
   assert.match(app, />Sign in</);
   assert.match(app, />Get Fraglink</);
   assert.match(app, /function gameMetaHtml/);
-  assert.match(app, /\["Genre", g && \(g\.genre \|\| g\.genres\)\]/);
+  assert.match(app, /\["Genre", g && genreLabel\(g\.genre \|\| g\.genres\)\]/);
   assert.match(app, /\["Developer", g && g\.developer\]/);
-  assert.match(app, /\["Released", g && g\.release_date\]/);
+  assert.match(app, /\["Released", g && releaseYear\(g\.release_date\)\]/);
   assert.match(css, /\.yw a\.av\.init\{display:flex;align-items:center;justify-content:center\}/);
 });

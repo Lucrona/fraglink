@@ -26,7 +26,7 @@ test('recent games and friends stay on the signed-in home', () => {
   assert.match(app, /data-ff="all"/);
   assert.match(app, /data-ff="online"/);
   assert.match(app, /data-ff="game"/);
-  assert.match(app, /Add friend/);
+  assert.match(app, /\+ Add friend/);
   assert.match(app, /Latest news/);
   assert.match(app, /Quick actions/);
 });
@@ -52,11 +52,10 @@ test('profile hero keeps friend actions, share, and privacy-aware hours', () => 
   assert.match(css, /\.stabs/);
 });
 
-test('profile recent activity is capped at 12 with See more, and milestones link out', () => {
-  assert.match(app, /const ACT_CAP = 12/);
-  assert.match(app, /data-actmore>See more →/);
+test('profile recent activity is capped on the overview with See more, and milestones link out', () => {
+  assert.match(app, /const actCap = \(\) => overviewMobile\(\) \? 4 : 6/);
+  assert.match(app, /\/activity">See more →/);
   assert.doesNotMatch(app, /See more »/);
-  assert.match(app, /Show less/);
   assert.match(app, /geoEmblem/);
   assert.match(app, /LOCKED · NEXT UP/);
   assert.match(app, /✓ EARNED/);
