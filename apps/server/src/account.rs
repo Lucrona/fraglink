@@ -743,6 +743,7 @@ pub async fn pause_for_age_review(st: &AppState, uid: Uuid) -> ApiResult<()> {
     .bind(uid)
     .execute(&st.db)
     .await?;
+    crate::hq::revoke_user(st, uid).await?;
     st.hub.kick(uid);
     tracing::warn!(user = %uid, "account paused for an age review");
     Ok(())

@@ -787,3 +787,130 @@ async fn hq_sessions_revoked_on_password_reset_and_role_removal(pool: PgPool) {
     .await;
     assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_step_up_locks_wrong_passwords(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    let (cookie, csrf) = hq_login(&app, "hqadmin", &codes[0]).await;
+
+    for i in 0..10 {
+        let r = staff_hq(
+            &app,
+            "POST",
+            "/api/v1/hq/step-up",
+            &cookie,
+            &csrf,
+            Some(json!({"password": "wrong password", "code": codes[1]})),
+        )
+        .await;
+        assert_eq!(r.status, StatusCode::FORBIDDEN, "{i}: {}", r.text);
+        assert_eq!(r.json()["error"], "wrong_password");
+    }
+    let locked = staff_hq(
+        &app,
+        "POST",
+        "/api/v1/hq/step-up",
+        &cookie,
+        &csrf,
+        Some(json!({"password": PW, "code": codes[1]})),
+    )
+    .await;
+    assert_eq!(
+        locked.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        locked.text
+    );
+    assert_eq!(locked.json()["error"], "rate_limited");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn token_auth_treats_expired_suspension_as_open_without_global_cleanup(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let a = signup(&app, "a@example.com", "hqone").await;
+    signup(&app, "b@example.com", "hqtwo").await;
+    sqlx::query(
+        "UPDATE users SET suspended_at = now() - interval '2 days',
+                          suspended_until = now() - interval '1 hour'
+         WHERE handle IN ('hqone', 'hqtwo')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let me = api(&app, "GET", "/api/v1/me", Some(&a), None).await;
+    assert_eq!(me.status, StatusCode::OK, "{}", me.text);
+
+    let other: Option<chrono::DateTime<chrono::Utc>> =
+        sqlx::query_scalar("SELECT suspended_at FROM users WHERE handle = 'hqtwo'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(
+        other.is_some(),
+        "token auth must not lift every expired suspension"
+    );
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_session_stops_when_account_is_age_paused(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    let (cookie, _) = hq_login(&app, "hqadmin", &codes[0]).await;
+    let admin_id = uid(&pool, "hqadmin").await;
+
+    let st = state(pool.clone());
+    fraglink_server::account::pause_for_age_review(&st, admin_id)
+        .await
+        .unwrap();
+
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM hq_sessions WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "age pause must revoke HQ sessions");
+
+    let sess = hq(
+        &app,
+        HqCall {
+            method: "GET",
+            path: "/api/v1/hq/session",
+            cookie: Some(&cookie),
+            csrf: None,
+            hq: false,
+            origin: None,
+            body: None,
+        },
+    )
+    .await;
+    assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
+
+    // even if a session row were left behind, lookup still refuses a paused account
+    sqlx::query("UPDATE hq_sessions SET revoked_at = NULL WHERE user_id = $1")
+        .bind(admin_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sess = hq(
+        &app,
+        HqCall {
+            method: "GET",
+            path: "/api/v1/hq/session",
+            cookie: Some(&cookie),
+            csrf: None,
+            hq: false,
+            origin: None,
+            body: None,
+        },
+    )
+    .await;
+    assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
+}

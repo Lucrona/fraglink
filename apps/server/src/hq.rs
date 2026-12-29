@@ -207,58 +207,65 @@ impl HqSession {
     }
 }
 
+#[derive(sqlx::FromRow)]
+struct HqSessionRow {
+    sid: Uuid,
+    uid: Uuid,
+    email: String,
+    handle: String,
+    display_name: String,
+    csrf_hash: Vec<u8>,
+    last_seen_at: DateTime<Utc>,
+    expires_at: DateTime<Utc>,
+    step_up_until: Option<DateTime<Utc>>,
+    ip: Option<String>,
+    user_agent: Option<String>,
+    role: Option<String>,
+    banned: bool,
+    suspended: bool,
+    paused: bool,
+    mfa_on: bool,
+}
+
 pub async fn load_session(st: &AppState, token: &str) -> ApiResult<Option<HqSession>> {
-    lift_expired_suspensions(st).await?;
-    let row: Option<(
-        Uuid,
-        Uuid,
-        String,
-        String,
-        String,
-        Vec<u8>,
-        DateTime<Utc>,
-        DateTime<Utc>,
-        DateTime<Utc>,
-        Option<DateTime<Utc>>,
-        Option<String>,
-        Option<String>,
-        Option<String>,
-        bool,
-        bool,
-    )> = sqlx::query_as(
-        "SELECT s.id, u.id, u.email, u.handle, u.display_name, s.csrf_hash,
-                s.created_at, s.last_seen_at, s.expires_at, s.step_up_until, s.ip, s.user_agent,
-                u.role, u.banned_at IS NOT NULL,
-                (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+    let row: Option<HqSessionRow> = sqlx::query_as(
+        "SELECT s.id AS sid, u.id AS uid, u.email, u.handle, u.display_name, s.csrf_hash,
+                s.last_seen_at, s.expires_at, s.step_up_until, s.ip, s.user_agent,
+                u.role, u.banned_at IS NOT NULL AS banned,
+                (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AS suspended,
+                u.age_review_at IS NOT NULL AS paused,
+                EXISTS(SELECT 1 FROM user_mfa m WHERE m.user_id = u.id AND m.enabled_at IS NOT NULL) AS mfa_on
          FROM hq_sessions s JOIN users u ON u.id = s.user_id
          WHERE s.token_hash = $1 AND s.revoked_at IS NULL AND u.deleted_at IS NULL",
     )
     .bind(auth::hash_token(token))
     .fetch_optional(&st.db)
     .await?;
-    let Some((
+    let Some(HqSessionRow {
         sid,
         uid,
         email,
         handle,
         display_name,
         csrf_hash,
-        _created,
-        last_seen,
-        expires,
-        step_up,
+        last_seen_at: last_seen,
+        expires_at: expires,
+        step_up_until: step_up,
         ip,
-        ua,
+        user_agent: ua,
         role,
         banned,
         suspended,
-    )) = row
+        paused,
+        mfa_on,
+    }) = row
     else {
         return Ok(None);
     };
+    lift_if_expired(st, uid).await?;
     let now = Utc::now();
     let idle = last_seen + Duration::minutes(IDLE_MINUTES) < now;
-    let dead = expires <= now || idle || banned || suspended;
+    let dead = expires <= now || idle || banned || suspended || paused || !mfa_on;
     let role = role.as_deref().and_then(Role::parse);
     if dead || !matches!(role, Some(Role::Owner | Role::Admin)) {
         revoke_session(st, sid).await?;
@@ -624,8 +631,17 @@ async fn step_up(
     headers: HeaderMap,
     Json(r): Json<StepUpReq>,
 ) -> ApiResult<Json<Value>> {
-    api::check_current_password(&st, s.user.id, &r.password).await?;
+    api::login_limit(&st, &headers)?;
     auth::account_locked(&st, s.user.id)?;
+    st.rate_limit(
+        format!("hq-step-up:{}", s.user.id),
+        10,
+        std::time::Duration::from_secs(15 * 60),
+    )?;
+    if let Err(e) = api::check_current_password(&st, s.user.id, &r.password).await {
+        auth::record_account_failure(&st, s.user.id);
+        return Err(e);
+    }
     if !crate::mfa::verify_code(&st, s.user.id, &r.code).await? {
         auth::record_account_failure(&st, s.user.id);
         return Err(AppError::new(
