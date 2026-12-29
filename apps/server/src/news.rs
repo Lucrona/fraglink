@@ -86,13 +86,103 @@ async fn upload_image(
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, &body).map_err(AppError::internal)?;
     std::fs::rename(&tmp, dir.join(&name)).map_err(AppError::internal)?;
+    if ext == "png" {
+        // Convert now so the first reader doesn't wait. The upload keeps its own URL.
+        let (dir, name, body) = (dir.clone(), name.clone(), body.clone());
+        tokio::spawn(async move { webp_copy(dir, name, body.to_vec()).await });
+    }
     Ok(Json(json!({ "url": format!("/api/v1/news-img/{name}") })))
 }
 
+/// Whether a WebP copy can stand in for this PNG in a browser. Animation,
+/// colour profiles, unusual gamma, rotation and 16-bit depth would be lost, so those stay PNG.
+fn png_convertible(b: &[u8]) -> bool {
+    if !b.starts_with(b"\x89PNG\r\n\x1a\n") || b.get(24).copied().unwrap_or(16) > 8 {
+        return false;
+    }
+    let (mut at, mut srgb, mut odd_colour) = (8usize, false, false);
+    while let Some(head) = b.get(at..at + 8) {
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        match &head[4..8] {
+            b"IDAT" => return srgb || !odd_colour,
+            b"acTL" | b"iCCP" | b"eXIf" => return false,
+            b"sRGB" => srgb = true,
+            b"cHRM" => odd_colour = true,
+            b"gAMA" => odd_colour |= b.get(at + 8..at + 12) != Some(&45455u32.to_be_bytes()[..]),
+            _ => {}
+        }
+        at = at.saturating_add(len).saturating_add(12);
+    }
+    false
+}
+
+/// Visually high quality: at full size the copy can't be told from the original.
+const WEBP_QUALITY: f32 = 90.0;
+
+/// Lossy WebP of a PNG (alpha is kept), only when it is smaller.
+fn smaller_webp(png: &[u8]) -> Option<Vec<u8>> {
+    if !png_convertible(png) {
+        return None;
+    }
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8000);
+    limits.max_image_height = Some(8000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().ok()?.to_rgba8();
+    let mut config = webp::WebPConfig::new().ok()?;
+    config.quality = WEBP_QUALITY;
+    config.method = 5;
+    // keeps coloured text and hard edges crisp
+    config.use_sharp_yuv = 1;
+    let out = webp::Encoder::from_rgba(img.as_raw(), img.width(), img.height())
+        .encode_advanced(&config)
+        .ok()?;
+    (out.len() < png.len()).then(|| out.to_vec())
+}
+
+/// The cached WebP copy of a stored PNG, made on first use. An empty cache file means
+/// "serve the original". The cache name has two dots, so it can't be requested directly.
+async fn webp_copy(dir: std::path::PathBuf, name: String, png: Vec<u8>) -> Option<Vec<u8>> {
+    // One conversion at a time: they are CPU and memory heavy.
+    static CONVERT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let cached = dir.join(format!("{name}.webp"));
+    if let Ok(b) = tokio::fs::read(&cached).await {
+        return (!b.is_empty()).then_some(b);
+    }
+    let guard = CONVERT.lock().await;
+    tokio::task::spawn_blocking(move || {
+        // held until the file is written, even if the request goes away
+        let _guard = guard;
+        if let Ok(b) = std::fs::read(&cached) {
+            return (!b.is_empty()).then_some(b);
+        }
+        let webp = smaller_webp(&png);
+        let tmp = dir.join(format!("{name}.webp.tmp"));
+        if std::fs::write(&tmp, webp.as_deref().unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+        webp
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Stored news images. `<file>.png` is always the original (link previews such as Discord
+/// use it). `<file>.png.webp` is the smaller copy the website asks for: its own URL, so a
+/// cache that ignores `Vary` can't hand WebP to a client that asked for the PNG. When there
+/// is no smaller copy, that URL serves the original.
 async fn serve_image(
     State(st): State<AppState>,
-    Path(name): Path<String>,
+    Path(mut name): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
+    let small = name.ends_with(".png.webp");
+    if small {
+        name.truncate(name.len() - ".webp".len());
+    }
     let ok = name.len() <= 40
         && name
             .chars()
@@ -104,7 +194,13 @@ async fn serve_image(
     let b = tokio::fs::read(img_dir(&st).join(&name))
         .await
         .map_err(|_| AppError::not_found())?;
-    let (_, ct) = sniff(&b).ok_or_else(AppError::not_found)?;
+    let (ext, mut ct) = sniff(&b).ok_or_else(AppError::not_found)?;
+    let mut b = b;
+    if small && ext == "png" {
+        if let Some(webp) = webp_copy(img_dir(&st), name, b.clone()).await {
+            (b, ct) = (webp, "image/webp");
+        }
+    }
     Ok((
         [
             (header::CONTENT_TYPE, ct),
@@ -667,5 +763,27 @@ mod tests {
         assert!(super::sniff(b"<svg>").is_none());
         assert!(super::clean_image("javascript:x").is_err());
         assert!(super::clean_image("https://a.b/c.png\"x").is_err());
+    }
+
+    #[test]
+    fn png_becomes_a_smaller_webp() {
+        let img =
+            image::RgbaImage::from_fn(200, 120, |x, y| image::Rgba([x as u8, y as u8, 90, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let webp = super::smaller_webp(&png).expect("a smaller copy");
+        assert!(webp.len() < png.len());
+        assert_eq!(super::sniff(&webp).map(|x| x.0), Some("webp"));
+        let back = image::load_from_memory(&webp).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), img.dimensions());
+        // an animated PNG (acTL before IDAT) must stay as it is
+        let mut animated = png.clone();
+        let mut actl = 8u32.to_be_bytes().to_vec();
+        actl.extend_from_slice(b"acTL");
+        actl.extend_from_slice(&[0; 12]);
+        animated.splice(33..33, actl);
+        assert!(super::png_convertible(&png));
+        assert!(!super::png_convertible(&animated));
     }
 }
