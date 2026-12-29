@@ -300,10 +300,10 @@ fn windows(st: &AppState) -> (week::Window, week::Window) {
 // ------------------------------------------------------------------ privacy + stats (read-only)
 
 const COUNTED_USERS: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test";
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test";
 
 const PUBLIC_BOARD: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
          AND u.age_review_at IS NULL
          AND u.public_profile AND coalesce((u.privacy->>'games')::boolean, true)
          AND coalesce((u.privacy->>'leaderboards')::boolean, true)
@@ -313,7 +313,7 @@ async fn distinct_all_time(db: &PgPool, game_id: &str) -> ApiResult<i64> {
     let n: i64 = sqlx::query_scalar(
         "SELECT count(DISTINCT s.user_id) FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND s.duration_s > 0 AND u.deleted_at IS NULL
-           AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test",
+           AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)
     .fetch_one(db)
@@ -325,7 +325,7 @@ async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(
     let total_s: i64 = sqlx::query_scalar(
         "SELECT coalesce(sum(GREATEST(s.duration_s, 0)), 0)::bigint
          FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.game_id = $1 AND u.deleted_at IS NULL AND u.banned_at IS NULL
+         WHERE s.game_id = $1 AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
            AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)
@@ -334,7 +334,7 @@ async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(
     let sessions: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND GREATEST(s.duration_s, 0) > 0
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
            AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)

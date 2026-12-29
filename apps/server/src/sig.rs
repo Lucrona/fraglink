@@ -128,7 +128,7 @@ pub async fn card_for(st: &AppState, handle: &str) -> ApiResult<Option<Card>> {
     );
     let row: Option<Row> = sqlx::query_as(
         "SELECT id, handle, display_name, share_activity, avatar_kind, avatar_hash, privacy, avatar_preset FROM users
-         WHERE (lower(handle) = $1 OR id = (SELECT user_id FROM handle_redirects WHERE old_handle = $1)) AND public_profile AND deleted_at IS NULL AND banned_at IS NULL AND delete_after IS NULL AND age_review_at IS NULL AND NOT is_test",
+         WHERE (lower(handle) = $1 OR id = (SELECT user_id FROM handle_redirects WHERE old_handle = $1)) AND public_profile AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now())) AND delete_after IS NULL AND age_review_at IS NULL AND NOT is_test",
     )
     .bind(handle)
     .fetch_optional(&st.db)

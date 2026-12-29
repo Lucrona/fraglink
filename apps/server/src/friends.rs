@@ -64,7 +64,7 @@ pub async fn find_by_handle(st: &AppState, handle: &str) -> ApiResult<Person> {
         "SELECT id, handle, display_name FROM users u
           WHERE (lower(u.handle) = lower($1)
                  OR u.id = (SELECT user_id FROM handle_redirects WHERE old_handle = lower($1)))
-            AND deleted_at IS NULL AND banned_at IS NULL
+            AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))
           ORDER BY lower(u.handle) = lower($1) DESC LIMIT 1",
     )
     .bind(h)
@@ -424,7 +424,7 @@ pub async fn list(st: &AppState, me: Uuid) -> ApiResult<FriendsList> {
     let rows: Vec<Row> = sqlx::query_as(
         "SELECT u.id, u.handle, u.display_name, f.status, f.requested_by, f.created_at, f.accepted_at, f.message
          FROM friendships f JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
-         WHERE (f.user_a = $1 OR f.user_b = $1) AND u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL
+         WHERE (f.user_a = $1 OR f.user_b = $1) AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL
          ORDER BY lower(u.handle)",
     )
     .bind(me)

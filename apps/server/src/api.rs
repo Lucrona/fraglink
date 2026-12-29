@@ -291,7 +291,7 @@ async fn user_search(
     );
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT u.handle, u.display_name FROM users u
-         WHERE u.deleted_at IS NULL AND u.banned_at IS NULL AND u.id <> $1 AND NOT u.is_test
+         WHERE u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.id <> $1 AND NOT u.is_test
            AND u.delete_after IS NULL AND u.age_review_at IS NULL
            AND (lower(u.handle) LIKE $2 OR lower(u.display_name) LIKE $2 OR (u.email <> '' AND lower(u.email) = $3))
            AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $1) OR (b.blocker = $1 AND b.blocked = u.id))
@@ -543,6 +543,7 @@ async fn change_email(
     }
     // a reset link sent to the old address must not work any more
     auth::revoke_reset_links(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
     if !a.user.email.is_empty() {
         crate::mailer::send_email(
             &st,
@@ -917,7 +918,7 @@ async fn leaderboard(
     Query(q): Query<LbQuery>,
 ) -> ApiResult<Json<Value>> {
     let who = format!(
-        "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+        "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
          AND u.age_review_at IS NULL AND u.public_profile AND {} AND {}
          AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)
          AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $viewer) OR (b.blocker = $viewer AND b.blocked = u.id))",

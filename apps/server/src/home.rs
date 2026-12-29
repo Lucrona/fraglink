@@ -175,7 +175,7 @@ pub async fn week_json(
     let shown: Vec<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.handle, u.display_name FROM users u
          WHERE (u.id = $1 OR (u.id = ANY($2) AND {}))
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
            AND (u.id = $1 OR (u.delete_after IS NULL AND u.age_review_at IS NULL))",
         crate::account::sql_shows("games")
     )))
@@ -308,7 +308,7 @@ pub async fn week_json(
 }
 
 const LIVE_USER: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
      AND u.age_review_at IS NULL";
 /// Sessions of test accounts never count in public totals.
 const NO_TEST_SESSIONS: &str = "s.user_id NOT IN (SELECT id FROM users WHERE is_test)";
@@ -608,7 +608,7 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
         Value,
     )> = sqlx::query_as(
         "SELECT id, handle, display_name, created_at, location, country, privacy FROM users
-             WHERE lower(handle) = lower($1) AND deleted_at IS NULL AND banned_at IS NULL",
+             WHERE lower(handle) = lower($1) AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(&handle)
     .fetch_optional(&st.db)

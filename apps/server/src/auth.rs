@@ -144,7 +144,8 @@ pub async fn user_for_token(
          FROM auth_tokens t JOIN users u ON u.id = t.user_id
          WHERE t.token_hash = $1 AND t.revoked_at IS NULL
            AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.deleted_at IS NULL
-           AND u.banned_at IS NULL AND u.age_review_at IS NULL",
+           AND u.banned_at IS NULL AND u.age_review_at IS NULL
+           AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))",
     )
     .bind(hash_token(token))
     .fetch_optional(&state.db)
@@ -152,6 +153,7 @@ pub async fn user_for_token(
     let Some((tid, kind, id, email, handle, display_name)) = row else {
         return Ok(None);
     };
+    crate::hq::lift_if_expired(state, id).await?;
     sqlx::query(
         "UPDATE auth_tokens SET last_used_at = now()
          WHERE id = $1 AND last_used_at < now() - interval '5 minutes'",
@@ -222,6 +224,7 @@ pub async fn revoke_pending(state: &AppState, user: Uuid) -> ApiResult<()> {
         .bind(user)
         .execute(&state.db)
         .await?;
+    crate::hq::revoke_user(state, user).await?;
     sqlx::query("DELETE FROM device_codes WHERE approved_by = $1 AND consumed_at IS NULL")
         .bind(user)
         .execute(&state.db)
@@ -565,8 +568,10 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
     if too_many_failures(state, &key) {
         return Err(too_many_signins());
     }
-    let row: Option<(Uuid, String, String, String, String, bool, bool)> = sqlx::query_as(
-        "SELECT id, email, handle, display_name, password_hash, banned_at IS NOT NULL, age_review_at IS NOT NULL FROM users
+    let row: Option<(Uuid, String, String, String, String, bool, bool, bool)> = sqlx::query_as(
+        "SELECT id, email, handle, display_name, password_hash, banned_at IS NOT NULL, age_review_at IS NOT NULL,
+                (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))
+         FROM users
          WHERE ((lower(email) = $1 AND email <> '') OR lower(handle) = $1) AND deleted_at IS NULL
          ORDER BY (lower(handle) = $1) DESC LIMIT 1",
     )
@@ -574,8 +579,8 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
     .fetch_optional(&state.db)
     .await?;
     let pw = password.to_string();
-    let (user, hash, banned, paused) = match row {
-        Some((id, email, handle, display_name, hash, banned, paused)) => (
+    let (user, hash, banned, paused, suspended) = match row {
+        Some((id, email, handle, display_name, hash, banned, paused, suspended)) => (
             Some(User {
                 id,
                 email,
@@ -585,8 +590,9 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
             hash,
             banned,
             paused,
+            suspended,
         ),
-        None => (None, dummy_hash().to_string(), false, false),
+        None => (None, dummy_hash().to_string(), false, false, false),
     };
     let typed = reserve_attempt(state, &key).ok_or_else(too_many_signins)?;
     let account = match &user {
@@ -616,8 +622,16 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
             "account_banned",
             "This account has been suspended.",
         )),
+        (Some(_), true) if suspended => Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "account_suspended",
+            "This account is suspended.",
+        )),
         (Some(_), true) if paused => Err(account_paused()),
-        (Some(u), true) => Ok(u),
+        (Some(u), true) => {
+            crate::hq::lift_if_expired(state, u.id).await?;
+            Ok(u)
+        }
         // the reserved slots stay used
         _ => Err(bad_credentials()),
     }
