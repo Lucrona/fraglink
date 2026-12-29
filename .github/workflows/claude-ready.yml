@@ -1,0 +1,139 @@
+name: Claude Code - ready issues
+
+on:
+  issues:
+    types: [labeled]
+  issue_comment:
+    types: [created]
+
+permissions: {}
+
+jobs:
+  code:
+    name: Implement issue and open PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # This is a public repository. Only the owner can start or rerun a coding run.
+    if: >-
+      github.actor == 'Lucrona' &&
+      github.triggering_actor == 'Lucrona' &&
+      (
+        (github.event_name == 'issues' &&
+         github.event.label.name == 'ready' &&
+         github.event.issue.state == 'open') ||
+        (github.event_name == 'issue_comment' &&
+         github.event.comment.user.login == 'Lucrona' &&
+         github.event.comment.author_association == 'OWNER' &&
+         github.event.issue.state == 'open' &&
+         contains(github.event.comment.body, '@claude'))
+      )
+    permissions:
+      contents: write
+      pull-requests: write
+      issues: write
+      actions: write # Start CI on the generated branch.
+    concurrency:
+      group: claude-ready-${{ github.event.issue.number }}
+      cancel-in-progress: false
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: fraglink
+          POSTGRES_PASSWORD: fraglink
+          POSTGRES_DB: fraglink
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U fraglink"
+          --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      # Same throwaway CI database as .github/workflows/ci.yml (not a secret).
+      DATABASE_URL: postgres://fraglink:fraglink@localhost:5432/fraglink
+      CARGO_TERM_COLOR: never
+
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Prepare branch and task
+        id: prep
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # Keep trusted copies outside the working tree before Claude starts.
+          mkdir -p "$RUNNER_TEMP/claude-pipeline"
+          cp .github/claude/*.py "$RUNNER_TEMP/claude-pipeline/"
+          python3 "$RUNNER_TEMP/claude-pipeline/prepare.py"
+
+      - name: Install Tauri system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: false
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 20
+
+      - name: Implement with Claude Code
+        id: claude
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
+        with:
+          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          # Use the scoped workflow token; this does not require the Claude GitHub App.
+          github_token: ${{ github.token }}
+          base_branch: main
+          settings: |
+            {
+              "env": {
+                "BASH_DEFAULT_TIMEOUT_MS": "1200000",
+                "BASH_MAX_TIMEOUT_MS": "1800000"
+              }
+            }
+          prompt: |
+            Implement the task described in ${{ steps.prep.outputs.task }}.
+            Read that file first, then read and follow CLAUDE.md.
+            This repository is public. Never include secrets in files, output or summaries.
+            Make the edits in the working tree and run the checks required by CLAUDE.md.
+            Do not commit, push, merge, or create a pull request yourself.
+            This workflow will publish your working-tree changes and open or update a pull request against main.
+            Return a clear markdown list of the changes and fixes, plus the tests you ran.
+          # Sonnet is the cheaper default. Change "--model sonnet" to "--model opus"
+          # below for security work or hard bugs.
+          claude_args: |
+            --max-turns 30
+            --model sonnet
+            --permission-mode acceptEdits
+            --add-dir ${{ runner.temp }}/claude-task
+            --allowedTools "Read,Glob,Grep,Edit,Write,Bash(git status *),Bash(git status),Bash(git diff *),Bash(git diff),Bash(git log *),Bash(git show *),Bash(git ls-files *),Bash(ls *),Bash(ls),Bash(cargo fmt *),Bash(cargo clippy *),Bash(cargo test *),Bash(cargo check *),Bash(cargo build *),Bash(cargo run --release -p fraglink-core --bin fraglink-sim *),Bash(node --test *),Bash(node --check *),Bash(python3 build.py),Bash(python3 apps/site-web/build.py),Bash(npm ci *),Bash(npm ci),Bash(npm test *)"
+            --disallowedTools "Bash(git push *),Bash(git push),Bash(gh *),WebFetch,WebSearch,Edit(.github/**),Write(.github/**),Read(./.env),Read(./.env.*)"
+            --json-schema '{"type":"object","properties":{"summary":{"type":"string","description":"Markdown list of every change and fix made."},"testing":{"type":"string","description":"Markdown listing checks run and their results, any checks not run, and mobile/small-screen checks for website changes."}},"required":["summary","testing"]}'
+
+      - name: Publish branch, open pull request and start CI
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAUDE_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          CLAUDE_RESULT: ${{ steps.claude.outputs.structured_output }}
+          WORK_BRANCH: ${{ steps.prep.outputs.branch }}
+          BASE_SHA: ${{ steps.prep.outputs.base }}
+          ISSUE_NUMBER: ${{ steps.prep.outputs.issue }}
+          EXISTING_PR: ${{ steps.prep.outputs.pr }}
+        run: python3 "$RUNNER_TEMP/claude-pipeline/publish.py"
+
+      - name: Report failure
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.issue.number }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/issues/$NUMBER/comments" \
+            -f body="The Claude Code workflow did not finish successfully. See $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Add the ready label to the issue again to retry."
