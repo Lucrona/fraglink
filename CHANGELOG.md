@@ -17,13 +17,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Home page Friends is more compact, and friend search opens when you ask for it.
 - A single news story on the home page sits beside its artwork instead of stretching across the page.
 - Games list uses short genre names, and Request a missing game stays behind a button.
-- Playtime under an hour shows in minutes.
+- Playtime under an hour shows in minutes, including in Most played and character lists.
+- The website loads faster: smaller fonts and news pictures, and Profile and Games pages hold their layout while loading.
 - Download page release notes are shorter summaries, with a link to the full changelog.
 
 ### Fixes
 - The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
 - Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
 - The signed-out homepage expand icon shows beside Click to expand.
+- The profile Media tab shows the Media & signatures link once.
+- Changes to the game list (hidden, merged or approved games) reach the website, homepage counts and Games tab without stale results.
+- Adult and demo titles stay filtered when a store details refresh fails.
 - Games that only share a name stay separate in the public catalogue. Listings fold only when they share a Steam app id.
 - The profile Overview keeps the short World of Warcraft preview after character cards refresh, including on a phone.
 - The homepage loads much faster.
