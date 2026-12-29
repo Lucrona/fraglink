@@ -328,7 +328,8 @@ table.gt td.bar .hb i.top{background:#F59E0B}
 table.gt,table.ct{width:100%;border-collapse:collapse;font-size:14px}
 table.gt th.rk,table.gt td.rk,table.ct td.rk{width:48px;font-family:var(--mono);font-size:12.5px;color:var(--mu2)}
 table.gt td.g,table.ct td.g,.gl td.g{font-weight:500}
-table.gt td.g{display:flex;align-items:center;gap:11px}
+table.gt td.g{display:table-cell;vertical-align:middle}
+table.gt td.g .glink-ico{display:inline-flex;align-items:center;vertical-align:middle;margin-right:11px}
 table.gt td.g img,table.ct td.g img,table.ct td.g .gname img,.gl td.g img,.gl td.g .gname img,.gl td.g .gico img{width:22px;height:22px;border-radius:2px;object-fit:contain;flex:none}
 table.ct td.g .gname,.gl td.g .gname{display:flex;align-items:center;gap:12px;min-width:0}
 table.ct td.g .gname > div,.gl td.g a,.gl td.g .glink,table.gt td.g a{min-width:0;color:var(--tx)}

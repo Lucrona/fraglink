@@ -294,8 +294,11 @@ table.gt td{height:44px;padding:0 14px;border-bottom:1px solid var(--line);color
 table.gt th.n,table.gt td.n{text-align:right;font-variant-numeric:tabular-nums}
 table.gt td.n{font-family:"IBM Plex Mono";font-size:13.5px}
 table.gt th.rk,table.gt td.rk{width:48px;padding-right:4px;font-family:"IBM Plex Mono";font-size:12.5px;color:var(--mu2)}
-table.gt td.g{display:flex;align-items:center;gap:11px;font-weight:500}
+table.gt td.g{display:table-cell;vertical-align:middle;font-weight:500}
 table.gt td.g img{width:22px;height:22px;border-radius:2px}
+table.gt td.g .glink-ico{display:inline-flex;align-items:center;vertical-align:middle;margin-right:11px}
+table.gt td.g .glink-ico img,table.gt td.g .glink-ico .gi{width:22px;height:22px}
+table.gt td.g > .glink,table.gt td.g > a.glink{vertical-align:middle}
 table.gt th.bar,table.gt td.bar{width:170px}
 table.gt tfoot td{height:42px;border-bottom:0;border-top:1px solid var(--line2);font-weight:500;background:#181a1e}
 table.gt tfoot td.n{color:var(--tx)}
@@ -769,7 +772,7 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .tt thead,.ct thead,.gt thead,.gl thead,.tt tfoot,.ct tfoot,.gt tfoot{display:none}
   .tt tbody,.ct tbody,.gt tbody,.gl tbody{display:block;width:100%}
   .tt tr,.ct tr:not(.rg-row),.gl tr{display:grid !important;grid-template-columns:28px minmax(0,1fr) 84px;gap:8px;align-items:center;min-height:52px;padding:8px 12px;border-bottom:1px solid var(--line)}
-  .tt td,.ct td,.gt td,.gl td{display:block !important;height:auto;padding:0;border:0;min-width:0}
+  .tt td,.ct td,.gt td,.gl td,table.ct td,table.gl td,table.gt td{display:block !important;height:auto;padding:0;border:0 !important;border-bottom:0 !important;min-width:0}
   .tt td.bar,.ct td.bar,.gt td.bar,.gl td.bar,.gl td.gen,.gl td.plat,.tt th.bar{display:none !important}
   .tt td.rk,.ct td.rk,.gt td.rk,.gl td.rk{grid-column:1;width:28px;font-variant-numeric:tabular-nums}
   .tt td.g,.ct td.g,.gl td.g{grid-column:2;display:flex !important;align-items:center;justify-content:flex-start;gap:8px;font-weight:500;text-align:left}
@@ -777,10 +780,15 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .tt td.n,.ct td.n,.gl td.n{grid-column:3;text-align:right;font-variant-numeric:tabular-nums;min-width:84px;white-space:nowrap}
   .gname-m,.ct td.g .gi,.gl td.g .gi{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;flex:1;text-align:left}
   .gname-m{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;flex:1;text-align:left}
-  .gl td.g .gi,.ct td.g .gi{width:100%;min-width:0}
+  .gl td.g > .gi,.ct td.g > .gi{width:100%;min-width:0}
+  table.gl td.g .gi > .gi,table.ct td.g .gi > .gi,table.gl td.g .gi > span.gi,table.ct td.g .gi > span.gi,table.gl td.g img,table.ct td.g img.ic{width:24px !important;height:24px !important;display:inline-flex !important;align-items:center;justify-content:center;background:#22252a;border:1px solid var(--line2);color:#F1F0ED;font-size:12px;font-weight:600;border-radius:2px;flex:none;object-fit:contain}
   table.gl td.g .gi a,table.ct td.g .gi a,.gname-m a{white-space:normal !important;display:-webkit-box !important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:100%;width:100%;text-align:left}
   .gsub-m{display:block;margin-top:2px;font-size:13px;font-weight:400;color:#9A9CA0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;width:100%}
   table.gl td.n,table.ct td.n{text-align:right}
+  table.gl tr{grid-template-columns:minmax(0,1fr) auto !important}
+  table.gl td.rk{display:none !important}
+  table.gl td.g{grid-column:1 !important}
+  table.gl td.n{grid-column:2 !important;min-width:48px}
   table.ct tr.rg-row,.rg-row{display:grid !important;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:2px 10px;min-height:52px;padding:10px 12px}
   table.ct tr.rg-row td.g,.rg-row td.g{grid-column:1 !important;grid-row:1;display:flex !important;text-align:left}
   table.ct tr.rg-row td.n.rg-week,.rg-row .rg-week{grid-column:2 !important;grid-row:1;display:block !important;text-align:right;min-width:0}

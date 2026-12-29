@@ -52,6 +52,9 @@ test('recent games mobile rows beat generic table rules, and All games links to 
   assert.match(css, /table\.ct tr\.rg-row td\.n\.rg-tot[^}]*grid-column:2 !important/);
   assert.match(app, /href="\/u\/\$\{encodeURIComponent\(p\.handle\)\}\/games">All \$\{nf\.format\(p\.games_total \|\| topGames\.length\)\} games/);
   assert.doesNotMatch(app, /href="#" data-ptab="games"/);
+  assert.match(css, /table\.gl tr\{grid-template-columns:minmax\(0,1fr\) auto !important\}/);
+  assert.match(css, /table\.gl td\.rk\{display:none !important\}/);
+  assert.match(css, /table\.gt td\.g\{display:table-cell;vertical-align:middle/);
 });
 
 test('download copy link, changelog heading, and mobile table hooks exist', () => {
