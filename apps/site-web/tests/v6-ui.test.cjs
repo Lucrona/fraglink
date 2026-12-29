@@ -17,8 +17,8 @@ test('Option D tokens, self-hosted fonts and corner-bracket nav are in place', (
   assert.match(css, /--bg:#101114/);
   assert.match(css, /--or:#FF9418/);
   assert.match(css, /Space Grotesk/);
-  assert.match(css, /IBM Plex Sans/);
-  assert.match(css, /IBM Plex Mono/);
+  assert.match(css, /Fraglink Sans/);
+  assert.match(css, /Fraglink Mono/);
   assert.match(css, /\.nav a\.on::before/);
   assert.match(layout, /width="160" height="28"/);
   const nav = layout.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
