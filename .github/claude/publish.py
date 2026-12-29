@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json, os, re, subprocess
+from urllib.parse import quote
 
 repo = os.environ["GITHUB_REPOSITORY"]
 branch = os.environ["WORK_BRANCH"]
