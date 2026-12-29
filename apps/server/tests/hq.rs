@@ -914,3 +914,236 @@ async fn hq_session_stops_when_account_is_age_paused(pool: PgPool) {
     .await;
     assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_mutating_admin_writes_need_step_up_except_allowlist(pool: PgPool) {
+    use axum::http::Method;
+    use fraglink_server::hq::{needs_step_up, STEP_UP_ALLOWLIST};
+
+    assert!(!needs_step_up(&Method::GET, "/api/v1/admin/users"));
+    assert!(!needs_step_up(&Method::POST, "/api/v1/hq/logout"));
+    for path in STEP_UP_ALLOWLIST {
+        assert!(
+            !needs_step_up(&Method::POST, path),
+            "allowlisted write still requires step-up: {path}"
+        );
+    }
+    assert!(needs_step_up(
+        &Method::POST,
+        "/api/v1/admin/users/00000000-0000-0000-0000-000000000001/open_session/close"
+    ));
+
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    signup(&app, "u@example.com", "hquser").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    let (cookie, csrf) = hq_login(&app, "hqadmin", &codes[0]).await;
+    let uid_user = uid(&pool, "hquser").await;
+    let dummy = "00000000-0000-0000-0000-000000000001";
+
+    // One destructive write from every admin module that accepts HQ staff.
+    let routes = [
+        (
+            "POST",
+            format!("/api/v1/admin/users/{uid_user}/ban"),
+            json!({"reason": "test"}),
+        ),
+        (
+            "POST",
+            format!("/api/v1/admin/users/{uid_user}/open_session/close"),
+            json!({"reason": "test", "keep": false}),
+        ),
+        (
+            "POST",
+            "/api/v1/admin/hours/flags/review".into(),
+            json!({"user_id": uid_user}),
+        ),
+        (
+            "POST",
+            "/api/v1/admin/suggested-merge/link".into(),
+            json!({}),
+        ),
+        ("POST", "/api/v1/admin/undo".into(), json!({})),
+        ("POST", "/api/v1/admin/games-history".into(), json!({})),
+        (
+            "POST",
+            format!("/api/v1/admin/game-requests/{dummy}/approve"),
+            json!({}),
+        ),
+        ("POST", "/api/v1/admin/games/steam-1/page".into(), json!({})),
+        ("POST", "/api/v1/admin/polls".into(), json!({})),
+        ("POST", "/api/v1/admin/news".into(), json!({})),
+        ("POST", "/api/v1/admin/incidents".into(), json!({})),
+        ("POST", "/api/v1/admin/detection".into(), json!({})),
+        (
+            "POST",
+            format!("/api/v1/admin/merge_suggestions/{dummy}/dismiss"),
+            json!({}),
+        ),
+        ("POST", "/api/v1/admin/staff".into(), json!({})),
+        (
+            "DELETE",
+            format!("/api/v1/admin/users/{uid_user}/sessions/{dummy}"),
+            json!({}),
+        ),
+        (
+            "POST",
+            format!("/api/v1/admin/users/{uid_user}/delete"),
+            json!({"confirm": "hquser"}),
+        ),
+    ];
+    for (method, path, body) in routes {
+        let r = staff_hq(&app, method, &path, &cookie, &csrf, Some(body)).await;
+        assert_eq!(
+            r.status,
+            StatusCode::FORBIDDEN,
+            "{method} {path}: {}",
+            r.text
+        );
+        assert_eq!(
+            r.json()["error"],
+            "step_up_required",
+            "{method} {path}: {}",
+            r.text
+        );
+    }
+
+    let preview = staff_hq(
+        &app,
+        "POST",
+        "/api/v1/admin/markdown/preview",
+        &cookie,
+        &csrf,
+        Some(json!({"kind": "news", "body": "hello"})),
+    )
+    .await;
+    assert_ne!(
+        preview.json()["error"],
+        "step_up_required",
+        "{}",
+        preview.text
+    );
+
+    let detect = staff_hq(
+        &app,
+        "POST",
+        "/api/v1/admin/detect-test",
+        &cookie,
+        &csrf,
+        Some(json!({"exe": "Wow.exe"})),
+    )
+    .await;
+    assert_ne!(
+        detect.json()["error"],
+        "step_up_required",
+        "{}",
+        detect.text
+    );
+
+    let bulk = staff_hq(
+        &app,
+        "POST",
+        "/api/v1/admin/bulk/preview",
+        &cookie,
+        &csrf,
+        Some(json!({"lifecycle": "live", "ids": []})),
+    )
+    .await;
+    assert_ne!(bulk.json()["error"], "step_up_required", "{}", bulk.text);
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_sessions_purged_after_thirty_days(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    let (_cookie, _) = hq_login(&app, "hqadmin", &codes[0]).await;
+    let admin_id = uid(&pool, "hqadmin").await;
+
+    sqlx::query(
+        "INSERT INTO hq_sessions(id, user_id, token_hash, csrf_hash, expires_at, revoked_at, ip, user_agent)
+         VALUES
+         ($1, $4, $5, $6, now() + interval '1 hour', now() - interval '31 days', '1.1.1.1', 'old-logout'),
+         ($2, $4, $7, $6, now() - interval '31 days', NULL, '1.1.1.1', 'old-expiry'),
+         ($3, $4, $8, $6, now() + interval '1 hour', now() - interval '10 days', '1.1.1.1', 'recent-logout')",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(uuid::Uuid::new_v4())
+    .bind(uuid::Uuid::new_v4())
+    .bind(admin_id)
+    .bind(vec![1u8; 32])
+    .bind(vec![2u8; 32])
+    .bind(vec![3u8; 32])
+    .bind(vec![4u8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let st = state(pool.clone());
+    let n = fraglink_server::hq::purge_sessions(&st).await.unwrap();
+    assert_eq!(n, 2);
+
+    let left: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT user_agent FROM hq_sessions WHERE user_id = $1 ORDER BY user_agent",
+    )
+    .bind(admin_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert!(
+        left.iter().any(|ua| ua.as_deref() == Some("recent-logout")),
+        "{left:?}"
+    );
+    assert!(
+        !left.iter().any(|ua| ua.as_deref() == Some("old-logout")),
+        "{left:?}"
+    );
+    assert!(
+        !left.iter().any(|ua| ua.as_deref() == Some("old-expiry")),
+        "{left:?}"
+    );
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM hq_sessions WHERE user_id = $1 AND revoked_at IS NULL AND expires_at > now()",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 1, "a live HQ session must survive the purge");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_sessions_revoked_on_email_change(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let (_s, codes) = enable_mfa(&app, &admin_tok).await;
+    let (cookie, _) = hq_login(&app, "hqadmin", &codes[0]).await;
+
+    let changed = api(
+        &app,
+        "POST",
+        "/api/v1/me/email",
+        Some(&admin_tok),
+        Some(json!({"current_password": PW, "new_email": "hqadmin.new@example.com"})),
+    )
+    .await;
+    assert_eq!(changed.status, StatusCode::OK, "{}", changed.text);
+
+    let sess = hq(
+        &app,
+        HqCall {
+            method: "GET",
+            path: "/api/v1/hq/session",
+            cookie: Some(&cookie),
+            csrf: None,
+            hq: false,
+            origin: None,
+            body: None,
+        },
+    )
+    .await;
+    assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
+}

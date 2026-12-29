@@ -1160,6 +1160,10 @@ pub async fn purge_loop(st: AppState) {
             tracing::warn!("sign-in purge failed: {}", e.message);
             crate::alerts::job_failed("Sign-in purge", &e.message);
         }
+        if let Err(e) = crate::hq::purge_sessions(&st).await {
+            tracing::warn!("HQ session purge failed: {}", e.message);
+            crate::alerts::job_failed("HQ session purge", &e.message);
+        }
         if let Err(e) = refresh_all_minors(&st).await {
             tracing::warn!("minor refresh failed: {}", e.message);
             crate::alerts::job_failed("Minor age refresh", &e.message);

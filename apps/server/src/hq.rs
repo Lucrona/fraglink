@@ -96,6 +96,27 @@ pub async fn revoke_user(st: &AppState, user: Uuid) -> ApiResult<u64> {
     .rows_affected())
 }
 
+/// HQ sign-in records (IP and user agent) that stopped working are kept this
+/// long after they were revoked or expired, then deleted. Privacy Policy: "30 days".
+pub const SESSION_KEEP_DAYS: i32 = 30;
+
+/// Delete HQ sessions revoked or expired more than [`SESSION_KEEP_DAYS`] ago.
+pub async fn purge_sessions(st: &AppState) -> ApiResult<u64> {
+    let n = sqlx::query(
+        "DELETE FROM hq_sessions
+         WHERE revoked_at < now() - make_interval(days => $1)
+            OR expires_at < now() - make_interval(days => $1)",
+    )
+    .bind(SESSION_KEEP_DAYS)
+    .execute(&st.db)
+    .await?
+    .rows_affected();
+    if n > 0 {
+        tracing::info!(sessions = n, "old HQ sessions purged");
+    }
+    Ok(n)
+}
+
 pub async fn revoke_session(st: &AppState, id: Uuid) -> ApiResult<()> {
     sqlx::query("UPDATE hq_sessions SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
         .bind(id)
@@ -167,27 +188,34 @@ fn mutating(method: &Method) -> bool {
     !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS)
 }
 
+/// Harmless HQ writes that skip step-up. Every other mutating `/api/v1/admin/*`
+/// request from an HQ session needs a fresh password + MFA (5 minutes).
+///
+/// Allowlist (read-only POSTs; they store nothing):
+/// - `POST /api/v1/admin/markdown/preview` — renders markdown
+/// - `POST /api/v1/admin/bulk/preview` — previews a bulk status change
+/// - `POST /api/v1/admin/detect-test` — runs the detection tester
+///
+/// Notes and to-do edits are not on the server yet. Add them here if they land
+/// as harmless writes. Dismissals, previews that persist, and anything that
+/// changes a user, game, session or setting stay off this list.
+pub const STEP_UP_ALLOWLIST: &[&str] = &[
+    "/api/v1/admin/markdown/preview",
+    "/api/v1/admin/bulk/preview",
+    "/api/v1/admin/detect-test",
+];
+
 /// Destructive HQ actions need a fresh password + MFA (5 minutes).
+/// Default: every mutating admin request, except [`STEP_UP_ALLOWLIST`].
 pub fn needs_step_up(method: &Method, path: &str) -> bool {
     if !mutating(method) {
         return false;
     }
     let p = path.split('?').next().unwrap_or(path);
-    p.contains("/ban")
-        || p.contains("/unban")
-        || p.contains("/suspend")
-        || p.contains("/unsuspend")
-        || p.contains("/delete")
-        || p.contains("/reset_password")
-        || p.contains("/reset_link")
-        || p.contains("/mfa/reset")
-        || p.contains("/revoke")
-        || p.starts_with("/api/v1/admin/staff")
-        || p.contains("/hours")
-        || p.contains("/sessions/")
-        || p.contains("/merge")
-        || p.contains("/retire")
-        || p.starts_with("/api/v1/admin/bulk")
+    if p != "/api/v1/admin" && !p.starts_with("/api/v1/admin/") {
+        return false;
+    }
+    !STEP_UP_ALLOWLIST.contains(&p)
 }
 
 #[derive(Clone)]

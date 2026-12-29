@@ -543,6 +543,7 @@ async fn change_email(
     }
     // a reset link sent to the old address must not work any more
     auth::revoke_reset_links(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
     tracing::info!(user = %a.user.id, "email changed");
     Ok(Json(
         json!({ "ok": true, "email": email, "email_verified": false }),
