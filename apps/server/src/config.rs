@@ -11,6 +11,8 @@ pub struct Config {
     pub trusted_proxies: Vec<std::net::IpAddr>,
     /// `FRAGLINK_PUBLIC_URL`: how browsers reach this server (default `http://localhost:8787`).
     pub public_url: String,
+    /// `FRAGLINK_HQ_ORIGIN`: Origin of the HQ admin site when it is not `public_url`.
+    pub hq_origin: Option<String>,
     /// `STEAM_API_KEY`: Steam Web API key. Without it Steam import is disabled.
     pub steam_api_key: Option<String>,
     /// `STEAM_API_BASE` (default `https://api.steampowered.com`; tests point it at a mock).
@@ -124,6 +126,7 @@ impl Config {
                 .unwrap_or_else(|| "http://localhost:8787".into())
                 .trim_end_matches('/')
                 .to_string(),
+            hq_origin: var("FRAGLINK_HQ_ORIGIN").map(|s| s.trim_end_matches('/').to_string()),
             steam_api_key: var("STEAM_API_KEY"),
             steam_api_base: var("STEAM_API_BASE")
                 .unwrap_or_else(|| "https://api.steampowered.com".into())
@@ -263,6 +266,7 @@ impl Config {
             bind: "127.0.0.1:0".into(),
             trusted_proxies: Vec::new(),
             public_url: "http://localhost:8787".into(),
+            hq_origin: None,
             steam_api_key: None,
             steam_api_base: "http://127.0.0.1:9".into(),
             steam_openid_url: "http://127.0.0.1:9/openid/login".into(),

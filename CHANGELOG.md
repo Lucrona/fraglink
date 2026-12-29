@@ -7,6 +7,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ### New
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
+- HQ admin sessions for owners and admins (`/api/v1/hq/*`, `fl_hq` cookie) and temporary account suspension. Website `/admin` bearer access for moderators is unchanged. HQ writes need a fresh step-up except a short allowlist of read-only previews. Expired or signed-out HQ sessions are deleted after 30 days. Changing an email signs out HQ. Signing in through HQ during the 7-day deletion grace period cancels the deletion, same as ordinary sign-in.
 
 ### Fixes
 - The homepage loads much faster.

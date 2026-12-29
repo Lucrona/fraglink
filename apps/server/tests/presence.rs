@@ -44,8 +44,16 @@ impl Client {
     }
     /// Next JSON message within 3 s (None on timeout).
     async fn next(&mut self) -> Option<Value> {
+        self.next_within(Duration::from_secs(3)).await
+    }
+    async fn next_within(&mut self, wait: Duration) -> Option<Value> {
+        let deadline = std::time::Instant::now() + wait;
         loop {
-            match tokio::time::timeout(Duration::from_secs(3), self.ws.next()).await {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            match tokio::time::timeout(left, self.ws.next()).await {
                 Ok(Some(Ok(Message::Text(t)))) => return serde_json::from_str(&t).ok(),
                 Ok(Some(Ok(_))) => continue,
                 _ => return None,
@@ -345,21 +353,25 @@ async fn silent_client_times_out_to_offline(pool: PgPool) {
     ca.presence("online", Some(("wow", "World of Warcraft")))
         .await;
     assert_eq!(cb.expect("presence").await["status"], "online");
-    // bob keeps pinging, alice goes silent (a hung or killed client that never closed its socket)
-    // Ping more often than the 2 s idle limit: Client::next waits up to 3 s, which would
-    // otherwise drop bob's own socket before alice's offline update arrives.
+    // bob keeps pinging, alice goes silent (a hung or killed client that never closed its socket).
+    // Ping more slowly than the server's 120 messages / 10 s cap, and never wait longer than
+    // the 2 s idle timeout without sending: a tight ping loop gets rate-limited, stops
+    // receiving pongs, then sits in next() until bob's own socket is closed as idle.
     let deadline = std::time::Instant::now() + Duration::from_secs(8);
     let mut went_offline = false;
     while std::time::Instant::now() < deadline {
         cb.send(json!({ "type": "ping" })).await;
-        if let Ok(Some(Ok(tokio_tungstenite::tungstenite::Message::Text(t)))) =
-            tokio::time::timeout(Duration::from_millis(400), cb.ws.next()).await
-        {
-            let m: Value = serde_json::from_str(&t).unwrap_or(json!({}));
-            if m["type"] == "presence" && m["handle"] == "alice" && m["status"] == "offline" {
-                went_offline = true;
-                break;
+        let slice = std::time::Instant::now() + Duration::from_millis(400);
+        while std::time::Instant::now() < slice && std::time::Instant::now() < deadline {
+            if let Some(m) = cb.next_within(Duration::from_millis(100)).await {
+                if m["type"] == "presence" && m["handle"] == "alice" && m["status"] == "offline" {
+                    went_offline = true;
+                    break;
+                }
             }
+        }
+        if went_offline {
+            break;
         }
     }
     assert!(

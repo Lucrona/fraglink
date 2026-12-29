@@ -514,7 +514,7 @@ async fn profile(
             "SELECT u.handle, u.display_name, f.accepted_at FROM friendships f
              JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
              WHERE (f.user_a = $1 OR f.user_b = $1) AND f.status = 'accepted'
-               AND f.accepted_at > now() - interval '3 days' AND u.delete_after IS NULL AND u.banned_at IS NULL
+               AND f.accepted_at > now() - interval '3 days' AND u.delete_after IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
                AND NOT u.is_test
              ORDER BY f.accepted_at DESC LIMIT 10",
         )

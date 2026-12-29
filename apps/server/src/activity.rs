@@ -105,7 +105,7 @@ async fn recent_mode(
     }
     let people: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT id, handle, display_name FROM users WHERE id = ANY($1) AND deleted_at IS NULL
-           AND banned_at IS NULL AND delete_after IS NULL AND age_review_at IS NULL",
+           AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now())) AND delete_after IS NULL AND age_review_at IS NULL",
     )
     .bind(&ids)
     .fetch_all(&st.db)

@@ -323,7 +323,7 @@ async fn forgot(
     st.rate_limit(format!("forgot:{email}"), 3, 60 * MINUTE)?;
     let user: Option<User> = sqlx::query_as(
         "SELECT id, email, handle, display_name FROM users
-         WHERE lower(email) = $1 AND email <> '' AND deleted_at IS NULL AND banned_at IS NULL",
+         WHERE lower(email) = $1 AND email <> '' AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(&email)
     .fetch_optional(&st.db)
@@ -743,6 +743,7 @@ pub async fn pause_for_age_review(st: &AppState, uid: Uuid) -> ApiResult<()> {
     .bind(uid)
     .execute(&st.db)
     .await?;
+    crate::hq::revoke_user(st, uid).await?;
     st.hub.kick(uid);
     tracing::warn!(user = %uid, "account paused for an age review");
     Ok(())
@@ -1161,9 +1162,17 @@ pub async fn purge_loop(st: AppState) {
             tracing::warn!("sign-in purge failed: {}", e.message);
             crate::alerts::job_failed("Sign-in purge", &e.message);
         }
+        if let Err(e) = crate::hq::purge_sessions(&st).await {
+            tracing::warn!("HQ session purge failed: {}", e.message);
+            crate::alerts::job_failed("HQ session purge", &e.message);
+        }
         if let Err(e) = refresh_all_minors(&st).await {
             tracing::warn!("minor refresh failed: {}", e.message);
             crate::alerts::job_failed("Minor age refresh", &e.message);
+        }
+        if let Err(e) = crate::hq::lift_expired_suspensions(&st).await {
+            tracing::warn!("suspension lift failed: {}", e.message);
+            crate::alerts::job_failed("Suspension lift", &e.message);
         }
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }

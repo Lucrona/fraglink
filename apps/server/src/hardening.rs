@@ -43,6 +43,7 @@ fn private_path(path: &str) -> bool {
         "/api/v1/device",
         "/api/v1/connect",
         "/api/v1/admin",
+        "/api/v1/hq",
         "/api/v1/export",
         "/api/v1/notify/",
         "/login",
@@ -60,7 +61,8 @@ fn private_path(path: &str) -> bool {
 /// (avatars, icons, art, news) is unchanged.
 pub async fn security_headers(req: Request, next: Next) -> Response {
     let signed_in = req.headers().contains_key(header::AUTHORIZATION)
-        || crate::auth::cookie_value(req.headers(), crate::auth::SESSION_COOKIE).is_some();
+        || crate::auth::cookie_value(req.headers(), crate::auth::SESSION_COOKIE).is_some()
+        || crate::auth::cookie_value(req.headers(), crate::hq::COOKIE).is_some();
     let private = private_path(req.uri().path());
     let mut res = next.run(req).await;
     let h = res.headers_mut();
