@@ -407,6 +407,7 @@ async fn approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -462,6 +463,7 @@ async fn undo_suggestion(
     let id = format!("exe:{exe}");
     let before = game_row(&st, &id).await?;
     names::unapprove(&st.db, &exe).await?;
+    crate::game_history::invalidate_catalogue(&st);
     sqlx::query("UPDATE game_suggestions SET status = 'new' WHERE lower(exe) = $1")
         .bind(&exe)
         .execute(&st.db)
@@ -1089,6 +1091,7 @@ async fn game_save(
     }
     tx.commit().await?;
     let m = game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     let after = m.get(&id).cloned();
     audit(&st, &s, "game.edit", &id, json!(before), json!(after)).await?;
     Ok(Json(game_info(&st, &id).await?.unwrap_or(Value::Null)))
@@ -1205,6 +1208,7 @@ async fn game_retire(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1291,6 +1295,7 @@ async fn retire_partly(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1366,6 +1371,7 @@ async fn game_unretire(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1433,6 +1439,7 @@ async fn game_icon_upload(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1484,6 +1491,7 @@ async fn game_icon_delete(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -3104,6 +3112,7 @@ async fn merge_into(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,
@@ -3290,6 +3299,7 @@ async fn media_set(
     }
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::icons::purge(&st, &id);
     crate::art::purge(&st, &id);
     audit(
@@ -3450,6 +3460,7 @@ async fn unknown_approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -3556,6 +3567,7 @@ async fn game_delete(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await.ok();
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,

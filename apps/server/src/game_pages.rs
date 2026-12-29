@@ -1914,6 +1914,31 @@ pub(crate) async fn cache_due(
     Ok(field_due_at(ok, at, fails, ttl, st.cfg.game_feed_miss_ttl_secs).is_due(Utc::now()))
 }
 
+fn listing_signals(details: Option<&Value>) -> (Option<String>, Option<String>, Vec<i32>) {
+    let Some(v) = details else {
+        return (None, None, Vec::new());
+    };
+    let data = if v.get("type").is_some() || v.get("genres").is_some() {
+        v
+    } else {
+        v.as_object()
+            .and_then(|m| m.values().next())
+            .and_then(|x| x.get("data"))
+            .unwrap_or(v)
+    };
+    (
+        data.get("type")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        data.get("name")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        data.pointer("/content_descriptors/ids")
+            .map(crate::catalogue_filter::parse_descriptor_ids)
+            .unwrap_or_default(),
+    )
+}
+
 pub(crate) async fn upsert_details(
     st: &AppState,
     game_id: &str,
@@ -1922,6 +1947,17 @@ pub(crate) async fn upsert_details(
     ok: bool,
     kind: Option<&str>,
 ) -> anyhow::Result<()> {
+    let before: Option<Value> = if ok {
+        sqlx::query_scalar(
+            "SELECT details_json FROM game_feed_cache WHERE game_id = $1 AND details_ok IS TRUE",
+        )
+        .bind(game_id)
+        .fetch_optional(&st.db)
+        .await?
+        .flatten()
+    } else {
+        None
+    };
     sqlx::query(
         "INSERT INTO game_feed_cache (
             game_id, steam_appid, details_json, details_fetched_at, details_ok, details_kind, details_fail_count
@@ -1941,6 +1977,10 @@ pub(crate) async fn upsert_details(
     .bind(kind)
     .execute(&st.db)
     .await?;
+    if ok && listing_signals(before.as_ref()) != listing_signals(data) {
+        // Adult/junk visibility is derived from these store fields.
+        crate::game_history::invalidate_catalogue(st);
+    }
     if let Err(e) = sync_warm_queue_due(st, game_id).await {
         tracing::debug!("warm queue due {game_id}: {e}");
     }
@@ -2447,6 +2487,7 @@ async fn admin_save_page(
             .collect::<Vec<_>>(),
     )
     .await;
+    crate::game_history::invalidate_catalogue(&st);
     admin_get_page(State(st), s, Path(id)).await
 }
 

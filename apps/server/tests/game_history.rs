@@ -572,7 +572,7 @@ async fn list_sync_and_public_updates_and_manual_hide(pool: PgPool) {
         full.headers
             .get("cache-control")
             .and_then(|v| v.to_str().ok()),
-        Some("public, max-age=3600")
+        Some("public, max-age=300")
     );
     let body: Value = serde_json::from_str(&full.text).unwrap();
     for g in body["games"].as_array().unwrap() {

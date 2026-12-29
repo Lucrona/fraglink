@@ -125,6 +125,85 @@ fn merge_one(
     }
 }
 
+/// Genres and platforms for the public catalogue. Reads only those JSON keys
+/// from the store/wiki cache so a full `/games` list does not load every
+/// screenshot, movie and description blob.
+pub async fn resolve_catalogue_fields(
+    db: &PgPool,
+    ids: &[String],
+) -> ApiResult<HashMap<String, (Option<String>, Option<String>)>> {
+    let mut out = HashMap::new();
+    if ids.is_empty() {
+        return Ok(out);
+    }
+    let admin_rows: Vec<(String, Option<String>, Option<String>)> = sqlx::query_as(
+        "SELECT game_id, genres, platforms FROM game_page_meta WHERE game_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    let cache_rows: Vec<(
+        String,
+        Option<bool>,
+        Option<String>,
+        Option<Value>,
+        Option<Value>,
+    )> = sqlx::query_as(
+        "SELECT game_id, details_ok, details_json->>'kind',
+                COALESCE(details_json->'genres', details_json#>'{data,genres}'),
+                COALESCE(details_json->'platforms', details_json#>'{data,platforms}')
+         FROM game_feed_cache WHERE game_id = ANY($1)",
+    )
+    .bind(ids)
+    .fetch_all(db)
+    .await?;
+    let mut admin = HashMap::new();
+    for (id, genres, platforms) in admin_rows {
+        admin.insert(id, (genres, platforms));
+    }
+    let mut cache = HashMap::new();
+    for (id, ok, kind, genres, platforms) in cache_rows {
+        cache.insert(id, (ok, kind, genres, platforms));
+    }
+    for id in ids {
+        let admin_row = admin.get(id);
+        let parsed = cache.get(id).and_then(|(ok, kind, genres, platforms)| {
+            if *ok != Some(true) {
+                return None;
+            }
+            let mut obj = serde_json::Map::new();
+            if let Some(g) = genres {
+                obj.insert("genres".into(), g.clone());
+            }
+            if let Some(p) = platforms {
+                obj.insert("platforms".into(), p.clone());
+            }
+            if kind.as_deref() == Some("wiki") {
+                obj.insert("kind".into(), Value::String("wiki".into()));
+            }
+            let info = crate::game_pages::info_from_details(&Value::Object(obj));
+            Some(if kind.as_deref() == Some("wiki") {
+                crate::game_wiki::tidy_info(info)
+            } else {
+                info
+            })
+        });
+        let cat_genre = catalogue_genre(id);
+        let genres = pick(
+            admin_row.and_then(|a| a.0.as_deref()),
+            parsed.as_ref().and_then(|p| p.genres.as_deref()),
+            cat_genre.as_deref(),
+        );
+        let platforms = pick(
+            admin_row.and_then(|a| a.1.as_deref()),
+            parsed.as_ref().and_then(|p| p.platforms.as_deref()),
+            None,
+        );
+        out.insert(id.clone(), (genres, platforms));
+    }
+    Ok(out)
+}
+
 /// Resolve metadata for many game ids in two SQL queries.
 pub async fn resolve_many(db: &PgPool, ids: &[String]) -> ApiResult<HashMap<String, GameMeta>> {
     let mut out = HashMap::new();
