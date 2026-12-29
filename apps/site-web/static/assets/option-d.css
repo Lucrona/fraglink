@@ -299,6 +299,9 @@ table.gt td.g img{width:22px;height:22px;border-radius:2px}
 table.gt td.g .glink-ico{display:inline-flex;align-items:center;vertical-align:middle;margin-right:11px}
 table.gt td.g .glink-ico img,table.gt td.g .glink-ico .gi{width:22px;height:22px}
 table.gt td.g > .glink,table.gt td.g > a.glink{vertical-align:middle}
+@media (min-width:769px){
+  table.gt td.g > .gi,table.gt td.g > img{display:inline-flex;vertical-align:middle;margin-right:11px;width:22px;height:22px}
+}
 table.gt th.bar,table.gt td.bar{width:170px}
 table.gt tfoot td{height:42px;border-bottom:0;border-top:1px solid var(--line2);font-weight:500;background:#181a1e}
 table.gt tfoot td.n{color:var(--tx)}
@@ -800,7 +803,7 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .mp-row td.rk{grid-column:1;grid-row:1/3;padding-top:2px}
   table.gt tr.mp-row td.g{grid-column:2;grid-row:1/3;display:grid !important;grid-template-columns:24px minmax(0,1fr);column-gap:8px;row-gap:2px;align-items:center;height:auto !important;text-align:left}
   table.gt tr.mp-row td.g > :first-child{grid-column:1;grid-row:1/3;align-self:center}
-  table.gt tr.mp-row td.g > a.glink,table.gt tr.mp-row td.g > span:not(.mp-sub){grid-column:2;grid-row:1;min-width:0}
+  table.gt tr.mp-row td.g > a.glink,table.gt tr.mp-row td.g > span:not(.mp-sub):not(.gi){grid-column:2;grid-row:1;min-width:0}
   table.gt tr.mp-row td.g > .mp-sub{grid-column:2;grid-row:2}
   table.gt tr.mp-row td.bar,table.gt tr.mp-row td.mp-week,table.gt tr.mp-row td.mp-last{display:none !important}
   .mp-table[data-mp-mode="week"] .mp-tot{display:none !important}

@@ -55,6 +55,7 @@ test('recent games mobile rows beat generic table rules, and All games links to 
   assert.match(css, /table\.gl tr\{grid-template-columns:minmax\(0,1fr\) auto !important\}/);
   assert.match(css, /table\.gl td\.rk\{display:none !important\}/);
   assert.match(css, /table\.gt td\.g\{display:table-cell;vertical-align:middle/);
+  assert.match(css, /@media \(min-width:769px\)\{\s*table\.gt td\.g > \.gi,table\.gt td\.g > img\{[^}]*margin-right:11px/);
 });
 
 test('download copy link, changelog heading, and mobile table hooks exist', () => {
