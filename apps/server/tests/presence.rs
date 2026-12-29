@@ -613,3 +613,81 @@ async fn only_the_app_reports_games(pool: PgPool) {
     let m = cb.expect("presence").await;
     assert!(m["game_id"].is_null(), "{m}");
 }
+
+async fn home_client_state(app: &axum::Router, token: &str) -> String {
+    let h = api(app, "GET", "/api/v1/home", Some(token), None).await;
+    assert_eq!(h.status, axum::http::StatusCode::OK, "{}", h.text);
+    h.json()["me"]["client"]["state"]
+        .as_str()
+        .unwrap_or("")
+        .to_string()
+}
+
+async fn stale_device_tokens(pool: &PgPool) {
+    sqlx::query(
+        "UPDATE auth_tokens SET last_used_at = now() - interval '10 minutes' WHERE kind = 'device'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Website sockets refresh the shared presence heartbeat, so the desktop pill must
+/// ignore browser presence and follow device sockets / device token check-ins only.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn desktop_client_state_ignores_browser_presence(pool: PgPool) {
+    let st = state(pool.clone());
+    let app = fraglink_server::router(st.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let served = app.clone();
+    tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
+
+    let web = signup(&app, "desk@example.com", "deskuser").await;
+    assert_eq!(home_client_state(&app, &web).await, "not_connected");
+
+    let mut browser = Client::connect(&base, &web).await;
+    browser.send(json!({ "type": "ping" })).await;
+    browser.presence("online", None).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        home_client_state(&app, &web).await,
+        "not_connected",
+        "a website WebSocket must not mark the desktop app connected"
+    );
+
+    let device = pair(&app, &web).await;
+    stale_device_tokens(&pool).await;
+    browser.send(json!({ "type": "ping" })).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        home_client_state(&app, &web).await,
+        "not_connected",
+        "a paired but idle device token plus a browser socket is still not the desktop app"
+    );
+
+    let mut tray = Client::connect(&base, &device).await;
+    tray.presence("online", None).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    let live = home_client_state(&app, &web).await;
+    assert!(
+        live == "connected" || live == "tracking",
+        "desktop device socket should count as connected, got {live}"
+    );
+
+    tray.presence("online", Some(("wow", "World of Warcraft")))
+        .await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(home_client_state(&app, &web).await, "tracking");
+
+    drop(tray);
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    stale_device_tokens(&pool).await;
+    browser.send(json!({ "type": "ping" })).await;
+    tokio::time::sleep(Duration::from_millis(150)).await;
+    assert_eq!(
+        home_client_state(&app, &web).await,
+        "not_connected",
+        "closing the desktop socket must not leave Connected while the website stays open"
+    );
+}

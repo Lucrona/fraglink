@@ -49,8 +49,11 @@ pub async fn appids(st: &AppState, ids: &[String]) -> ApiResult<HashMap<String, 
     Ok(out)
 }
 
-/// Desktop pill: Tracking while a fresh heartbeat is reporting play or presence,
-/// Connected while the tray recently checked in but is idle/offline, otherwise Not connected.
+/// Desktop pill: Tracking while a live desktop device is reporting play or presence,
+/// Connected while a desktop device socket or recent device token check-in is present,
+/// otherwise Not connected. Website browser sockets and the shared presence heartbeat
+/// never count: `startFriendsLive()` opens `/api/v1/ws` for the site and refreshes that
+/// heartbeat without the tray running.
 async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     let row: Option<(String, DateTime<Utc>, Option<String>)> =
         sqlx::query_as("SELECT status, heartbeat_at, game_id FROM presence WHERE user_id = $1")
@@ -79,15 +82,17 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     let hb_fresh = row
         .as_ref()
         .is_some_and(|(_, hb, _)| (now - *hb).num_seconds() <= idle);
-    let socket = st.hub.is_online(user);
+    let device_socket = st.hub.has_device_socket(user);
     let device_fresh = device_seen.is_some_and(|t| (now - t).num_seconds() <= idle);
-    let tracking = hb_fresh
+    let desktop_live = device_socket || device_fresh;
+    let tracking = device_socket
+        && hb_fresh
         && row.as_ref().is_some_and(|(status, _, game)| {
             status != "offline" && status != "invisible" || game.is_some()
         });
     let state = if tracking {
         "tracking"
-    } else if socket || hb_fresh || device_fresh {
+    } else if desktop_live {
         "connected"
     } else {
         "not_connected"

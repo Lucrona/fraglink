@@ -290,7 +290,8 @@ table.gt td.bar .hb i.top{background:#F59E0B}
 .speclist span{color:var(--mu2);font-size:13px}
 .speclist b{font-weight:500;color:#E4E4E2}/* profile */
 
-.pbanner{position:relative;overflow:hidden;border-bottom:1px solid var(--line);background:var(--bg)}
+.pbanner{position:relative;overflow:visible;border-bottom:1px solid var(--line);background:var(--bg)}
+.pbanner .art,.pbanner .fd,.pbanner .grain{overflow:hidden}
 .pbanner .fd{position:absolute;inset:0;background:linear-gradient(90deg,rgba(16,17,20,0.96) 0%,rgba(16,17,20,0.86) 40%,rgba(16,17,20,0.62) 75%,rgba(16,17,20,0.78) 100%),linear-gradient(0deg,#101114 0%,rgba(16,17,20,0.2) 55%,rgba(16,17,20,0.55) 100%)}
 .pbanner .wrap{position:relative;z-index:2;padding-top:28px}
 .pid{display:grid;grid-template-columns:132px 1fr auto;gap:26px;align-items:center;padding:22px 0 24px}
@@ -327,7 +328,11 @@ table.gt td.bar .hb i.top{background:#F59E0B}
 table.gt,table.ct{width:100%;border-collapse:collapse;font-size:14px}
 table.gt th.rk,table.gt td.rk,table.ct td.rk{width:48px;font-family:var(--mono);font-size:12.5px;color:var(--mu2)}
 table.gt td.g,table.ct td.g,.gl td.g{font-weight:500}
-table.gt td.g{display:flex;align-items:center;gap:11px}
+table.gt td.g{display:table-cell;vertical-align:middle}
+table.gt td.g .glink-ico{display:inline-flex;align-items:center;vertical-align:middle;margin-right:11px}
+@media (min-width:769px){
+  table.gt td.g > .gi,table.gt td.g > img{display:inline-flex;vertical-align:middle;margin-right:11px}
+}
 table.gt td.g img,table.ct td.g img,table.ct td.g .gname img,.gl td.g img,.gl td.g .gname img,.gl td.g .gico img{width:22px;height:22px;border-radius:2px;object-fit:contain;flex:none}
 table.ct td.g .gname,.gl td.g .gname{display:flex;align-items:center;gap:12px;min-width:0}
 table.ct td.g .gname > div,.gl td.g a,.gl td.g .glink,table.gt td.g a{min-width:0;color:var(--tx)}
@@ -631,7 +636,7 @@ body.cp-lock{overflow:hidden}
   .pstats div{padding:12px}
   .rig2 div{grid-template-columns:1fr}
   .hero h1,.dlcopy h1{font-size:42px}
-  .hero,.dlhero,.player,.trend,.news,.spec,.homegrid,.pbody{max-width:100%;overflow-x:hidden}
+  .hero,.dlhero,.player,.trend,.news,.spec,.homegrid,.pbody{max-width:100%}
   .strip .wrap,.hero .wrap,.dlhero .wrap{width:calc(100% - 24px)}
   .appshot,.dlshot .appshot{width:100%;max-width:100%}
   .msgrid,.wgrid,.ggrid,.notes,.priv,.faqgrid,.rig2,.mgrid,.details-grid,.gpref-grid,.cp-gear{grid-template-columns:1fr}
@@ -666,7 +671,7 @@ body.cp-lock{overflow:hidden}
   .search,.find .search{width:140px}
   .dlgrid,.dlhero .wrap,.priv,.faqgrid,.notes,.steps{grid-template-columns:1fr}
   .dlmeta,.speclist div,.req div{grid-template-columns:1fr;gap:4px}
-  .glist,.gpage,.dlhero,.wrap{max-width:100%;overflow-x:hidden}
+  .glist,.gpage,.dlhero,.wrap{max-width:100%}
 }/* Compatibility: settings, admin, WoW, friends, game pages *//* uploaded pictures keep transparency: dark backdrop instead of the default colour */
 
 

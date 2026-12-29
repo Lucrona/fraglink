@@ -176,6 +176,8 @@ pub struct Hub {
             )>,
         >,
     >,
+    /// Live sockets authenticated with a desktop device token, keyed by user.
+    device_conns: Mutex<HashMap<Uuid, Vec<u64>>>,
     next: AtomicU64,
     /// Sockets accepted or being upgraded (includes ones not yet in `conns`).
     live: AtomicUsize,
@@ -207,6 +209,7 @@ impl Hub {
         user: Uuid,
         tx: mpsc::UnboundedSender<ServerMsg>,
         kill: Arc<tokio::sync::Notify>,
+        device: bool,
     ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         self.conns
@@ -215,20 +218,40 @@ impl Hub {
             .entry(user)
             .or_default()
             .push((id, tx, kill));
+        if device {
+            self.device_conns
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .entry(user)
+                .or_default()
+                .push(id);
+        }
         id
     }
     /// Remove a connection; returns true if it was the user's last one.
     fn remove(&self, user: Uuid, id: u64) -> bool {
-        let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(v) = c.get_mut(&user) {
-            v.retain(|(i, _, _)| *i != id);
-            if v.is_empty() {
-                c.remove(&user);
-                return true;
+        let last = {
+            let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(v) = c.get_mut(&user) {
+                v.retain(|(i, _, _)| *i != id);
+                if v.is_empty() {
+                    c.remove(&user);
+                    true
+                } else {
+                    false
+                }
+            } else {
+                true
             }
-            return false;
+        };
+        let mut d = self.device_conns.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(v) = d.get_mut(&user) {
+            v.retain(|i| *i != id);
+            if v.is_empty() {
+                d.remove(&user);
+            }
         }
-        true
+        last
     }
     pub fn send(&self, user: Uuid, msg: ServerMsg) {
         if let Some(v) = self
@@ -265,6 +288,14 @@ impl Hub {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .contains_key(&user)
+    }
+    /// True while this user has at least one live desktop-device WebSocket.
+    pub fn has_device_socket(&self, user: Uuid) -> bool {
+        self.device_conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+            .is_some_and(|v| !v.is_empty())
     }
     pub fn connection_count(&self) -> usize {
         self.conns
@@ -928,7 +959,9 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
     let kill = Arc::new(tokio::sync::Notify::new());
-    let conn_id = st.hub.add(user, tx.clone(), kill.clone());
+    let conn_id = st
+        .hub
+        .add(user, tx.clone(), kill.clone(), a.kind == "device");
 
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
