@@ -567,6 +567,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         "counts_style": crate::features::home_counts(st).await,
         "stats_strip": crate::features::on(st, "home_stats").await,
         "stats": { "registered": registered, "online": online, "in_game": in_game, "minutes_7d": crate::week::minutes(week_s), "minutes_total": total_s / 60 },
+        "game_count": crate::game_history::public_game_count(st).await?,
         "most_played": most,
         "now_playing": now_playing,
         "top_players": top_players,
