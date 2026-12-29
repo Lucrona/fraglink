@@ -32,11 +32,27 @@ import /etc/caddy/beta-gate.caddy
 	}
 }
 
+# X-Real-IP: the server trusts it from loopback, so every reverse_proxy here must overwrite it,
+# or a caller could choose their own IP.
+# Ready for Cloudflare's proxy (playfraglink.com only): believe CF-Connecting-IP only when the
+# connection comes from Cloudflare's published ranges; anyone else gets their own address.
+(cf_real_ip) {
+	vars fraglink_real_ip {remote_host}
+	@cf_edge {
+		remote_ip 173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		header CF-Connecting-IP *
+	}
+	vars @cf_edge fraglink_real_ip {http.request.header.CF-Connecting-IP}
+}
+
+# Used by :80, which clients reach directly: CF-Connecting-IP is client-controlled there.
 (fraglink) {
 	encode gzip
 	import updates_files
 	import stable_installer
-	reverse_proxy 127.0.0.1:8787
+	reverse_proxy 127.0.0.1:8787 {
+		header_up X-Real-IP {remote_host}
+	}
 }
 
 # Website security headers (playfraglink.com and beta). HSTS: one year, this host only, no preload
@@ -71,6 +87,7 @@ import /etc/caddy/beta-gate.caddy
 # The Fraglink server answers /api/*, game icons, device pairing (/pair + its legacy sign-in),
 # Steam sign-in (/auth/*) and the old form posts (/web/*, /logout); Caddy serves the site files.
 playfraglink.com {
+	import cf_real_ip
 	encode gzip
 	import site_security
 	header {
@@ -105,14 +122,18 @@ playfraglink.com {
 	# official game icons from the server (/icons/g/ is the site's alias)
 	handle_path /icons/g/* {
 		rewrite * /icons/games{path}
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {vars.fraglink_real_ip}
+		}
 	}
 	# the server also answers the sitemap, the profile page (/u/*: u.html from the site files
 	# with that profile's robots, canonical and preview tags; see apps/server/src/seo.rs),
 	# and public game pages (/games/<slug>; /games itself stays a static file).
 	@server path /api/* /icons/* /pair /auth/* /web/* /logout /sitemap.xml /sitemaps/* /u/* /games/*
 	handle @server {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {vars.fraglink_real_ip}
+		}
 	}
 	# the server's own sign-in pages, only for device pairing / Steam sign-in (next=/pair..., /auth...)
 	# and their form posts; normal /login and /signup are the website's pages
@@ -129,13 +150,19 @@ playfraglink.com {
 		query msg=*
 	}
 	handle @legacy_login {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {vars.fraglink_real_ip}
+		}
 	}
 	handle @legacy_post {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {vars.fraglink_real_ip}
+		}
 	}
 	handle @legacy_msg {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {vars.fraglink_real_ip}
+		}
 	}
 	# staff tools: HTTP 404 for everyone; the page shows the admin UI only after the API confirms a staff role
 	@admin path /admin /admin/ /admin.html
@@ -172,6 +199,7 @@ playfraglink.com {
 # Private website preview (apps/site-web). Only reachable with the secret link
 # (https://beta.playfraglink.com/?key=...), which sets a cookie; everyone else gets 404.
 # The gate snippet with the key lives in /etc/caddy/beta-gate.caddy (root:caddy 0640, not in git).
+# beta stays DNS-only (reached directly), so X-Real-IP is always the peer's address.
 beta.playfraglink.com {
 	encode gzip
 	import site_security
@@ -188,17 +216,23 @@ Disallow: /
 	}
 	import beta_gate
 	handle /api/* {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	import updates_files
 	import stable_installer
 	# official game icons from the server (/icons/g/ is the preview site's alias)
 	handle /icons/games/* {
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	handle_path /icons/g/* {
 		rewrite * /icons/games{path}
-		reverse_proxy 127.0.0.1:8787
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {remote_host}
+		}
 	}
 	# staff tools: HTTP 404 for everyone; the page shows the admin UI only after the API confirms a staff role
 	@admin path /admin /admin/ /admin.html
