@@ -25,3 +25,14 @@ test("the WebP news copy has its own address and falls back to the original", ()
   assert.equal(newsSrc("https://example.com/a.png"), 'src="https://example.com/a.png"');
   assert.match(app, /hasAttribute\("data-orig"\)/);
 });
+
+// A not-found, private or error message is much shorter than the skeleton it replaces. A footer
+// that stays visible underneath would jump into view (CLS 0.9 on a phone).
+test("the footer is hidden while either profile loading placeholder is up", () => {
+  const css = read("static/assets/option-d.css");
+  assert.match(css, /body:has\(#profile \[data-skel\],#profile \.sk-plain\) footer\{visibility:hidden\}/);
+  // the two placeholders the rule names are the two the site draws
+  assert.match(read("skeleton.py"), /<div class="profile skel" data-skel /);
+  assert.match(read("static/assets/skel.js"), /class="empty wrap sk-plain"/);
+  assert.match(read("pages/u.html"), /<div id="profile">\s*__SKEL_PROFILE__/);
+});

@@ -28,6 +28,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The profile Media tab shows the Media & signatures link once.
 - Changes to the game list (hidden, merged or approved games) reach the website, homepage counts and Games tab without stale results.
 - Adult and demo titles stay filtered when a store details refresh fails.
+- Pausing an account for an age check also cancels its pending sign-ins and password reset links.
 - Games that only share a name stay separate in the public catalogue. Listings fold only when they share a Steam app id.
 - The profile Overview keeps the short World of Warcraft preview after character cards refresh, including on a phone.
 - The homepage loads much faster.
