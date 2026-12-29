@@ -10,6 +10,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - HQ admin sessions for owners and admins (`/api/v1/hq/*`, `fl_hq` cookie) and temporary account suspension. Website `/admin` bearer access for moderators is unchanged. HQ writes need a fresh step-up except a short allowlist of read-only previews. Expired or signed-out HQ sessions are deleted after 30 days. Changing an email signs out HQ.
 
 ### Fixes
+- Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
+- Leaderboards leave out people you blocked and people who blocked you.
+- A program that isn't an approved game shows as "a game" to everyone except you. Staff can still review suggestions.
+- Milestones follow the same Achievements privacy switch as achievements.
+- Turning on two-step sign-in signs out your other browsers and apps.
+- Changing your email sends a notice to the old address.
+- Only admins can change game art and Steam app IDs.
 - Syncing a second WoW account right after the first no longer jumps your hours. The total stays at the hours already counted.
 
 ### Changed

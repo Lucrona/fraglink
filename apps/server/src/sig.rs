@@ -136,9 +136,7 @@ pub async fn card_for(st: &AppState, handle: &str) -> ApiResult<Option<Card>> {
     let Some((uid, handle, dn, share, kind, hash, privacy, preset)) = row else {
         return Ok(None);
     };
-    let p = presence::visible_presence(st, uid)
-        .await?
-        .unwrap_or_else(presence::PresenceView::offline);
+    let p = presence::presence_for_others(st, uid).await?;
     let hidden = crate::account::hidden_games(st, uid).await?;
     let mut playing = false;
     let mut line1 = match p.status.as_str() {

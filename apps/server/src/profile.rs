@@ -369,15 +369,17 @@ async fn profile(
     };
 
     let presence = if can_see_presence {
-        let mut m = presence::visible_presence_many(&st, &[p.id]).await?;
-        let mut v = m
-            .remove(&p.id)
-            .unwrap_or_else(presence::PresenceView::offline);
+        let mut v = if is_self {
+            let mut v = presence::visible_presence(&st, p.id)
+                .await?
+                .unwrap_or_else(presence::PresenceView::offline);
+            presence::apply_own_name(&st, p.id, &mut v).await?;
+            v
+        } else {
+            presence::presence_for_others(&st, p.id).await?
+        };
         if !show_game || v.game_id.as_ref().is_some_and(|g| hidden.contains(g)) {
-            v.game_id = None;
-            v.game_name = None;
-            v.game_detail = None;
-            v.session_started_at = None;
+            presence::strip_game(&mut v);
         }
         Some(v)
     } else {
@@ -434,7 +436,11 @@ async fn profile(
         let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
         let named = names::public_names(&st, &ids).await?;
         let apps = crate::home::appids(&st, &ids).await?;
-        let own = presence::own_names_for(&st, p.id, &ids).await?;
+        let own = if is_self {
+            presence::own_names_for(&st, p.id, &ids).await?
+        } else {
+            Default::default()
+        };
         let mine_hidden = if is_self {
             crate::account::hidden_games(&st, p.id).await?
         } else {
@@ -451,8 +457,8 @@ async fn profile(
                 continue;
             }
             games.push(json!({
-                "game_id": if listed || is_self || own.contains_key(&g.game_id) { g.game_id.clone() } else { names::UNLISTED_ID.to_string() },
-                "name": own.get(&g.game_id).cloned().unwrap_or(g.name),
+                "game_id": if listed || is_self { g.game_id.clone() } else { names::UNLISTED_ID.to_string() },
+                "name": if is_self { own.get(&g.game_id).cloned().unwrap_or(g.name) } else { g.name.clone() },
                 "listed": listed,
                 "minutes_7d": g_min_7d,
                 "tenths_7d": g_tenths_7d,
@@ -550,7 +556,7 @@ async fn profile(
     } else {
         Value::Null
     };
-    let milestones = if can_see_games {
+    let milestones = if can_see_games && show("achievements") {
         crate::milestones::for_user(&st, p.id, &hidden).await?
     } else {
         Value::Null
@@ -620,12 +626,7 @@ async fn profile(
     let (wow_open, wow_toggle) =
         crate::wowpage::public_roster(&wow_show, &wow_default, retail_n, forever_n);
     if can_see_history && can_see_games {
-        recent = recent_sessions(&st, p.id, is_self).await?;
-        recent.retain(|r| {
-            !r["game_id"]
-                .as_str()
-                .is_some_and(|g| hidden.iter().any(|h| h == g))
-        });
+        recent = recent_sessions(&st, p.id, is_self, &hidden).await?;
     }
 
     // Friends grid: the user's own, friends' and public profiles (unless switched off).
@@ -829,7 +830,12 @@ async fn profile(
     Ok(Json(body))
 }
 
-async fn recent_sessions(st: &AppState, user: Uuid, is_self: bool) -> ApiResult<Vec<Value>> {
+async fn recent_sessions(
+    st: &AppState,
+    user: Uuid,
+    is_self: bool,
+    hidden: &[String],
+) -> ApiResult<Vec<Value>> {
     let rows: Vec<(String, DateTime<Utc>, i64)> = sqlx::query_as(
         "SELECT game_id, ended_at, duration_s::bigint FROM sessions
          WHERE user_id = $1 AND ended_at >= $2 AND duration_s >= 60
@@ -840,18 +846,22 @@ async fn recent_sessions(st: &AppState, user: Uuid, is_self: bool) -> ApiResult<
     .bind(RECENT_LIMIT)
     .fetch_all(&st.db)
     .await?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(gid, _, _)| is_self || !hidden.iter().any(|h| h == gid))
+        .collect();
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
-    let own = presence::own_names_for(st, user, &ids).await?;
+    let own = if is_self {
+        presence::own_names_for(st, user, &ids).await?
+    } else {
+        Default::default()
+    };
     Ok(rows
         .into_iter()
         .map(|(gid, ended, secs)| {
             let (id, name) = match named.get(&gid) {
                 Some(n) => (gid, n.clone()),
-                None if own.contains_key(&gid) => {
-                    let n = own[&gid].clone();
-                    (gid, n)
-                }
                 None if is_self => {
                     let n = own.get(&gid).cloned();
                     (gid, n.unwrap_or_else(|| names::UNLISTED_TITLE.to_string()))

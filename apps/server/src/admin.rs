@@ -3425,7 +3425,7 @@ async fn media_get(
     s: Staff,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     let g = game_info(&st, &id).await?.ok_or_else(AppError::not_found)?;
     let (icon_pref, art_pref, appid_set) = game_overrides::media(&st, &id).await;
     let src = crate::icons::sources(&st, &id).await;
@@ -3491,7 +3491,7 @@ async fn media_set(
     Path(id): Path<String>,
     Json(r): Json<MediaReq>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     game_info(&st, &id).await?.ok_or_else(AppError::not_found)?;
     let (bi, ba, bs) = game_overrides::media(&st, &id).await;
     let icon = match &r.icon {
@@ -4040,7 +4040,7 @@ async fn game_art_upload(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     art_game_exists(&st, &id).await?;
     art_saved(&st, &s, &id, "upload", &body).await
 }
@@ -4056,7 +4056,7 @@ async fn game_art_url(
     Path(id): Path<String>,
     Json(r): Json<ArtUrl>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     art_game_exists(&st, &id).await?;
     let u = reqwest::Url::parse(r.url.trim())
         .map_err(|_| AppError::bad_request("bad_url", "That isn't a link."))?;
@@ -4082,7 +4082,7 @@ async fn game_art_clear(
     s: Staff,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     let had = crate::art::clear_override(&st, &id);
     if had {
         audit(

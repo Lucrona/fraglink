@@ -187,6 +187,31 @@ pub fn reset(name: &str, url: &str) -> Email {
     }
 }
 
+pub fn email_changed(name: &str, support: &str) -> Email {
+    Email {
+        subject: "Your Fraglink email was changed".into(),
+        text: format!(
+            "Hi {name},\n\nThe email address on your Fraglink account was just changed. This message went to the previous address.\n\nIf this was you, there's nothing to do. If it wasn't you, contact support at {support}.\n\nTime well played.\nFraglink"
+        ),
+        html: layout(Parts {
+            preheader: "The email on your Fraglink account was changed. Wasn't you? Contact support.",
+            heading: "Your email was changed",
+            paras: vec![
+                format!("Hi {},", esc(name)),
+                "The email address on your Fraglink account was just changed. This message went to the previous address.".into(),
+                "If this was you, there's nothing to do.".into(),
+            ],
+            button: None,
+            after: vec![format!(
+                r##"Wasn't you? Contact support at <a href="mailto:{s}" style="color:#9a5517;">{s}</a>."##,
+                s = esc(support)
+            )],
+            raw: String::new(),
+            reason: "You got this because the email address on your Fraglink account was changed.",
+        }),
+    }
+}
+
 pub fn signin(name: &str, what: &str, security_url: &str) -> Email {
     Email {
         subject: format!("New sign-in from {what}"),

@@ -362,6 +362,7 @@ async fn top_players(
     game_id: &str,
     w: &week::Window,
     limit: i64,
+    viewer: Option<uuid::Uuid>,
 ) -> ApiResult<Vec<Value>> {
     let secs = week::secs_sql("$2", "$3");
     let inw = week::in_window_sql("$2", "$3");
@@ -369,6 +370,7 @@ async fn top_players(
         "SELECT u.handle, u.display_name, sum({secs})::bigint AS s
          FROM play_sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND {inw} AND {who}
+           AND ($5::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $5) OR (b.blocker = $5 AND b.blocked = u.id)))
          GROUP BY u.handle, u.display_name
          HAVING sum({secs}) >= 30
          ORDER BY s DESC, u.handle
@@ -380,6 +382,7 @@ async fn top_players(
         .bind(w.bounds[0])
         .bind(w.bounds[week::DAYS])
         .bind(limit)
+        .bind(viewer)
         .fetch_all(db)
         .await?;
     Ok(rows
@@ -655,12 +658,17 @@ async fn names_for(
 
 // ------------------------------------------------------------------ game page API + HTML
 
-async fn page_api(State(st): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
+async fn page_api(
+    State(st): State<AppState>,
+    m: crate::auth::MaybeUser,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Value>> {
     let index = ensure_slugs(&st).await?;
     let Some(game_id) = resolve_slug(&index, &slug).map(|s| s.to_string()) else {
         return Err(AppError::not_found());
     };
-    Ok(Json(page_payload(&st, &index, &game_id).await?))
+    let viewer = m.0.as_ref().map(|a| a.user.id);
+    Ok(Json(page_payload(&st, &index, &game_id, viewer).await?))
 }
 
 async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Response {
@@ -756,7 +764,12 @@ fn missing_game_page(st: &AppState, not_found: bool) -> Response {
     r
 }
 
-async fn page_payload(st: &AppState, index: &SlugIndex, game_id: &str) -> ApiResult<Value> {
+async fn page_payload(
+    st: &AppState,
+    index: &SlugIndex,
+    game_id: &str,
+    viewer: Option<uuid::Uuid>,
+) -> ApiResult<Value> {
     let cat = crate::game_history::all_catalogue(st).await?;
     let Some(game) = cat.into_iter().find(|g| g.id == game_id) else {
         return Err(AppError::not_found());
@@ -781,7 +794,7 @@ async fn page_payload(st: &AppState, index: &SlugIndex, game_id: &str) -> ApiRes
     let board_n = public_board_count(&st.db, game_id, &this_w).await?;
     let show_top = board_n >= min;
     let top = if show_top {
-        Value::Array(top_players(&st.db, game_id, &this_w, TOP_PLAYERS).await?)
+        Value::Array(top_players(&st.db, game_id, &this_w, TOP_PLAYERS, viewer).await?)
     } else {
         Value::Null
     };

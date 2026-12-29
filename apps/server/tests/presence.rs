@@ -422,16 +422,17 @@ async fn server_names_and_live_sessions(pool: PgPool) {
     );
     backdate(10).await;
 
-    // a program the player added, nobody approved: beta.6 shows friends the name the
-    // player gave it (like Discord)
+    // a program the player added, nobody approved: friends see "a game"
     ca.presence("online", Some(("exe:MyThing.exe", "My Own Label")))
         .await;
     let m = cb.expect("presence").await;
-    assert_eq!(m["game_name"].as_str(), Some("My Own Label"), "{m}");
+    assert_eq!(m["game_name"].as_str(), Some("a game"), "{m}");
+    assert_eq!(m["game_id"].as_str(), Some("unlisted"), "{m}");
     let l = api(&app, "GET", "/api/v1/friends", Some(&b), None)
         .await
         .json();
-    assert_eq!(l["friends"][0]["presence"]["game_name"], "My Own Label");
+    assert_eq!(l["friends"][0]["presence"]["game_name"], "a game");
+    assert!(!l.to_string().contains("My Own Label"), "{l}");
     // switching games closed the WoW session the server saw (~10 minutes)
     let rows: Vec<(String, i32, String)> =
         sqlx::query_as("SELECT game_id, duration_s, source FROM sessions ORDER BY started_at")

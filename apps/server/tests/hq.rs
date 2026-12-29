@@ -1147,3 +1147,58 @@ async fn hq_sessions_revoked_on_email_change(pool: PgPool) {
     .await;
     assert_eq!(sess.status, StatusCode::UNAUTHORIZED, "{}", sess.text);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hq_sessions_revoked_when_two_step_is_enabled(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let admin_tok = signup(&app, "a@example.com", "hqadmin").await;
+    set_role(&pool, "hqadmin", Some("admin")).await;
+    let admin_id = uid(&pool, "hqadmin").await;
+
+    // HQ sign-in needs two-step already on, so plant a live HQ row and then
+    // turn two-step on from the website. Enable must revoke that HQ session.
+    sqlx::query(
+        "INSERT INTO hq_sessions(id, user_id, token_hash, csrf_hash, expires_at, ip, user_agent)
+         VALUES($1, $2, $3, $4, now() + interval '1 hour', '1.1.1.1', 'enable-test')",
+    )
+    .bind(uuid::Uuid::new_v4())
+    .bind(admin_id)
+    .bind(vec![9u8; 32])
+    .bind(vec![8u8; 32])
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let setup = api(
+        &app,
+        "POST",
+        "/api/v1/me/mfa/setup",
+        Some(&admin_tok),
+        Some(json!({"password": PW})),
+    )
+    .await;
+    assert_eq!(setup.status, StatusCode::OK, "{}", setup.text);
+    let leftover = 30 - chrono::Utc::now().timestamp().rem_euclid(30);
+    if leftover <= 2 {
+        tokio::time::sleep(std::time::Duration::from_secs(leftover as u64 + 1)).await;
+    }
+    let secret = setup.json()["secret"].as_str().unwrap().to_string();
+    let en = api(
+        &app,
+        "POST",
+        "/api/v1/me/mfa/enable",
+        Some(&admin_tok),
+        Some(json!({"code": code_now(&secret)})),
+    )
+    .await;
+    assert_eq!(en.status, StatusCode::OK, "{}", en.text);
+
+    let live: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM hq_sessions WHERE user_id = $1 AND revoked_at IS NULL",
+    )
+    .bind(admin_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(live, 0, "enabling two-step must revoke HQ sessions");
+}
