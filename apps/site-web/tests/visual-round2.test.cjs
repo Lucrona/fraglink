@@ -47,8 +47,11 @@ test('round 2 profile, home, games and news listing rules are in the site', () =
   assert.match(app, /<dt>Location<\/dt>/);
   assert.match(app, /data-pane="activity"[^>]*>\$\{actFull\}/);
   assert.match(app, /data-pane="friends"[^>]*>\$\{frFull\}/);
-  assert.match(app, /friendBody\(p\.friends\.slice\(0, friendCap\)\)/);
+  assert.match(app, /friendBody\(p\.friends\.slice\(0, friendCap\(\)\)\)/);
   assert.match(app, /friendBody\(p\.friends\)/);
   assert.doesNotMatch(app, /data-pane="activity"[^>]*>\$\{mini\}/);
   assert.doesNotMatch(app, /data-pane="friends"[^>]*>\$\{fr\}/);
+  assert.match(app, /rows\.slice\(0, wowPreviewCap\(\)\)/);
+  assert.doesNotMatch(app, /data-wowcards[\s\S]{0,180}slice\(0, 6\)/);
+  assert.match(app, /addEventListener\("resize", onOverviewResize\)/);
 });

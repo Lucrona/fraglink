@@ -23,6 +23,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
 - Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
 - The signed-out homepage expand icon shows beside Click to expand.
+- Games that only share a name stay separate in the public catalogue. Listings fold only when they share a Steam app id.
+- The profile Overview keeps the short World of Warcraft preview after character cards refresh, including on a phone.
 - The homepage loads much faster.
 - Friends no longer see a game you hid, in the friends list, live updates, the friends page or on home.
 - Leaderboards leave out people you blocked and people who blocked you.

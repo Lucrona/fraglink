@@ -1047,25 +1047,27 @@ pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     Ok(deduped)
 }
 
+fn positive_appid(g: &CatalogueEntry) -> Option<u32> {
+    g.steam_appid.filter(|a| *a > 0)
+}
+
 fn same_public_game(st: &AppState, a: &CatalogueEntry, b: &CatalogueEntry) -> bool {
     if a.id == b.id {
         return true;
     }
-    if a.name.trim().eq_ignore_ascii_case(b.name.trim()) {
-        let distinct_stores =
-            matches!((a.steam_appid, b.steam_appid), (Some(x), Some(y)) if x != y);
-        return !distinct_stores;
+    if let (Some(x), Some(y)) = (positive_appid(a), positive_appid(b)) {
+        return x == y;
     }
     catalogue_owner(st, b).as_deref() == Some(a.id.as_str())
         || catalogue_owner(st, a).as_deref() == Some(b.id.as_str())
 }
 
-/// One public row per game. `steam:<appid>` folds onto the catalogue id that
-/// already owns that app id; leftover rows that share a Steam app id or the
-/// same name (ignoring case) keep a single listing. Folded ids stay searchable
+/// One public row per game. Fold only on positive identity: a `steam:<appid>`
+/// id that already belongs to a catalogue game, or two rows that share a Steam
+/// app id. A matching display name is not enough. Folded ids stay searchable
 /// as aliases. Hours stay stored on the original ids.
 fn dedupe_catalogue(st: &AppState, games: Vec<CatalogueEntry>) -> Vec<CatalogueEntry> {
-    use std::collections::{BTreeMap, HashMap, HashSet};
+    use std::collections::{HashMap, HashSet};
     let ids: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
     let mut owner_of: HashMap<String, String> = HashMap::new();
     for g in &games {
@@ -1075,19 +1077,16 @@ fn dedupe_catalogue(st: &AppState, games: Vec<CatalogueEntry>) -> Vec<CatalogueE
             }
         }
     }
-    let mut by_app: HashMap<(u32, String), Vec<usize>> = HashMap::new();
+    let mut by_app: HashMap<u32, Vec<usize>> = HashMap::new();
     for (i, g) in games.iter().enumerate() {
         if owner_of.contains_key(&g.id) {
             continue;
         }
-        if let Some(app) = g.steam_appid.filter(|a| *a > 0) {
-            by_app
-                .entry((app, g.name.trim().to_lowercase()))
-                .or_default()
-                .push(i);
+        if let Some(app) = positive_appid(g) {
+            by_app.entry(app).or_default().push(i);
         }
     }
-    for ((app, _), idxs) in &by_app {
+    for (app, idxs) in &by_app {
         let app = *app;
         let idxs = idxs.as_slice();
         if idxs.len() < 2 {
@@ -1110,40 +1109,8 @@ fn dedupe_catalogue(st: &AppState, games: Vec<CatalogueEntry>) -> Vec<CatalogueE
             }
         }
     }
-    let mut by_name: BTreeMap<String, Vec<usize>> = BTreeMap::new();
-    for (i, g) in games.iter().enumerate() {
-        if owner_of.contains_key(&g.id) {
-            continue;
-        }
-        by_name
-            .entry(g.name.trim().to_lowercase())
-            .or_default()
-            .push(i);
-    }
-    for idxs in by_name.values() {
-        if idxs.len() < 2 {
-            continue;
-        }
-        let keep = idxs
-            .iter()
-            .copied()
-            .min_by_key(|&i| catalogue_rank(&games[i]))
-            .unwrap();
-        for &i in idxs {
-            if i != keep {
-                let a = &games[i];
-                let b = &games[keep];
-                let distinct_stores =
-                    matches!((a.steam_appid, b.steam_appid), (Some(x), Some(y)) if x != y);
-                if distinct_stores {
-                    continue;
-                }
-                owner_of.entry(a.id.clone()).or_insert_with(|| b.id.clone());
-            }
-        }
-    }
-    // Follow fold chains so a steam: id that landed on a slug later folded by
-    // name still lists on the surviving row.
+    // Follow fold chains so a steam: id that landed on a slug still lists on
+    // the surviving row.
     let owners: Vec<(String, String)> = owner_of
         .iter()
         .map(|(k, v)| (k.clone(), v.clone()))

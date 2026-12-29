@@ -53,7 +53,7 @@ test('profile hero keeps friend actions, share, and privacy-aware hours', () => 
 });
 
 test('profile recent activity is capped on the overview with See more, and milestones link out', () => {
-  assert.match(app, /const ACT_CAP = matchMedia\("\(max-width:768px\)"\)\.matches \? 4 : 6/);
+  assert.match(app, /const actCap = \(\) => overviewMobile\(\) \? 4 : 6/);
   assert.match(app, /\/activity">See more →/);
   assert.doesNotMatch(app, /See more »/);
   assert.match(app, /geoEmblem/);

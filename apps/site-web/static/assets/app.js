@@ -2378,7 +2378,7 @@ pages.profile = async () => {
     const box = $("[data-wowcards]", root);
     if (!box) return;
     const rows = wowRows(flav).slice().sort((a, b) => (a.featured || 9) - (b.featured || 9));
-    box.innerHTML = rows.slice(0, 6).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
+    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   };
   // The server refreshes stale cards in the background; keep pulling while it
@@ -2396,6 +2396,8 @@ pages.profile = async () => {
       } catch (e) {}
     }, 2500);
   };
+  const overviewMobile = () => matchMedia("(max-width:768px)").matches;
+  const wowPreviewCap = () => overviewMobile() ? 3 : 6;
   const bothSides = wowRows("wow").length > 0 && wowRows("wow_forever").length > 0;
   const wowToggle = typeof p.wow_toggle === "boolean" ? p.wow_toggle : wowShow === "both" && bothSides;
   const wowOpen = p.wow_open === "wow" || p.wow_open === "wow_forever" || p.wow_open === "none" ? p.wow_open
@@ -2588,7 +2590,7 @@ pages.profile = async () => {
       <div data-gpager>${many ? pagerHtml(0, GPAGE, p.games_total) : ""}</div>`, "", "", "games");
     gamesRow = row;
   }
-  const topGames = (p.games || []).slice(0, matchMedia("(max-width:768px)").matches ? 5 : 8);
+  const topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
   const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
   const mpRow = (g, i, week) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${week ? `${nf.format(Math.round((g.total_min || 0) / 60))} h total` : weekHours(g) + " · past 7 days"} · ${lastPlayed(g.last_played_at)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / (week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${nf.format(Math.round((g.total_min || 0) / 60))} h</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`;
   const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
@@ -2603,8 +2605,7 @@ pages.profile = async () => {
   if (wowShow !== "none" && WC.length) {
     const ordered = flav => wowRows(flav).slice().sort((a, b) => (a.featured || 9) - (b.featured || 9));
     const nWow = WC.length;
-    const wowCap = matchMedia("(max-width:768px)").matches ? 3 : 6;
-    const grid = flav => { const rows = ordered(flav); return `<div class="wcs" data-wowcards>${rows.slice(0, wowCap).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`}</div>`; };
+    const grid = flav => { const rows = ordered(flav); return `<div class="wcs" data-wowcards>${rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`}</div>`; };
     const tog = wowToggle ? `<div class="seg" role="tablist" aria-label="Which roster to show"><button type="button" data-wflav="wow" aria-pressed="${wowOpen === "wow"}">Retail</button><button type="button" data-wflav="wow_forever" aria-pressed="${wowOpen === "wow_forever"}">Forever</button></div>` : "";
     const wowHead = `<div class="wow-head">${tog}${self ? ` <a class="wow-manage" href="/settings#wow">Manage</a>` : ""} <a class="wow-all" href="/u/${encodeURIComponent(p.handle)}/wow">View all ${nWow} →</a></div>`;
     wowc = sec("WoW characters", grid(wowOpen), wowHead, "wow");
@@ -2636,7 +2637,7 @@ pages.profile = async () => {
   });
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
-  const ACT_CAP = matchMedia("(max-width:768px)").matches ? 4 : 6;
+  const actCap = () => overviewMobile() ? 4 : 6;
   const activityRows = cap => {
     let html = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
     let lastDay = "", shown = live ? 1 : 0;
@@ -2650,9 +2651,9 @@ pages.profile = async () => {
     return html;
   };
   const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
-  const actPreview = activityRows(ACT_CAP);
+  const actPreview = activityRows(actCap());
   const actAll = activityRows(null);
-  const actMore = (live ? 1 : 0) + items.length > ACT_CAP;
+  const actMore = (live ? 1 : 0) + items.length > actCap();
   const mini = sec("Recent activity", `<div class="act mact">${actPreview || actEmpty}</div>`, actMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
   const actFull = sec("Recent activity", `<div class="act mact">${actAll || actEmpty}</div>`, "", "activity");
 
@@ -2670,10 +2671,10 @@ pages.profile = async () => {
     const badge = f.avatar ? friendListAvatar(f.avatar, 36, f.handle, name) : `<span class="fav c${(name.length % 4) + 1}">${esc((name || "?").slice(0, 1).toUpperCase())}</span>`;
     return `<div class="fr"><a href="${href}">${badge}</a><a href="${href}">${esc(name)}</a><span class="st ${cls}"${title ? ` title="${esc(title)}"` : ""}>${raw ? label : esc(label)}</span></div>`;
   };
-  const friendCap = matchMedia("(max-width:768px)").matches ? 5 : 8;
+  const friendCap = () => overviewMobile() ? 5 : 8;
   const friendBody = list => `<div>${list.length ? list.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`;
   const friendHead = self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`;
-  const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap)), friendHead, "", "friends") : "";
+  const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
   const frFull = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends), friendHead, "", "friends") : "";
   const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
   const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
@@ -2684,7 +2685,7 @@ pages.profile = async () => {
     $$("[data-wflav]", root).forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
     const box = $("[data-wowcards]", root); if (!box) return;
     const rows = wowRows(b.dataset.wflav).slice().sort((a, c) => (a.featured || 9) - (c.featured || 9));
-    box.innerHTML = rows.slice(0, matchMedia("(max-width:768px)").matches ? 3 : 6).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
+    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   });
   const days = weekDays(p);
@@ -2703,7 +2704,7 @@ pages.profile = async () => {
     $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
     const week = b.dataset.mp === "week";
     const src = week && weekGames.length ? weekGames : (p.games || []);
-    const rows = src.slice().sort((a, c) => week ? ((c.tenths_7d || 0) - (a.tenths_7d || 0) || (c.total_min || 0) - (a.total_min || 0)) : ((c.total_min || 0) - (a.total_min || 0))).slice(0, matchMedia("(max-width:768px)").matches ? 5 : 8);
+    const rows = src.slice().sort((a, c) => week ? ((c.tenths_7d || 0) - (a.tenths_7d || 0) || (c.total_min || 0) - (a.total_min || 0)) : ((c.total_min || 0) - (a.total_min || 0))).slice(0, overviewMobile() ? 5 : 8);
     const mx = Math.max(1, ...rows.map(g => week ? (g.tenths_7d || 0) : (g.total_min || 0)));
     const tb = root.querySelector("[data-pane=overview] table.gt tbody");
     if (!tb) return;
@@ -2715,6 +2716,38 @@ pages.profile = async () => {
   const onTab = $(".stabs a.on", root);
   if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
   if (wowc) pullFreshWowCards();
+  let overviewWasMobile = overviewMobile();
+  const paintOverviewCaps = () => {
+    if (!root.isConnected || !$("[data-ptabs]", root)) return;
+    refreshVisibleWow();
+    const actCard = root.querySelector('[data-pane="overview"] .card.activity');
+    const actBox = actCard && $(".mact", actCard);
+    if (actCard && actBox) {
+      const cap = actCap();
+      actBox.innerHTML = activityRows(cap) || actEmpty;
+      const showMore = (live ? 1 : 0) + items.length > cap;
+      let more = $(".more", actCard);
+      if (showMore && !more) {
+        more = document.createElement("span");
+        more.className = "more";
+        $(".ch", actCard).appendChild(more);
+      }
+      if (more) more.innerHTML = showMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "";
+    }
+    const friendBox = root.querySelector('[data-pane="overview"] #friends > div:not(.ch)');
+    if (friendBox && Array.isArray(p.friends)) friendBox.outerHTML = friendBody(p.friends.slice(0, friendCap()));
+    const mpBtn = root.querySelector("[data-mp].on") || root.querySelector("[data-mp]");
+    if (mpBtn) mpBtn.click();
+  };
+  const onOverviewResize = () => {
+    const mobile = overviewMobile();
+    if (mobile === overviewWasMobile) return;
+    overviewWasMobile = mobile;
+    paintOverviewCaps();
+  };
+  if (root._overviewResize) removeEventListener("resize", root._overviewResize);
+  root._overviewResize = onOverviewResize;
+  addEventListener("resize", onOverviewResize);
   $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
   const rp = $("[data-report-profile]", root);
   if (rp) rp.addEventListener("click", async e => {
