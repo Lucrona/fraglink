@@ -230,6 +230,13 @@ function presenceHtml(line) {
   if (!line) return "";
   return line.kind === "listen" ? line.html : line.html;
 }
+const playMins = iso => {
+  if (!iso) return "";
+  const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h}h ${r}m` : `${h}h`;
+};
 function presenceLine(p, withDur) {
   if (!p || p.status === "offline") return { html: `<span class="st-txt">Offline</span>`, title: "Offline", kind: "offline" };
   if (p.game_name) {
