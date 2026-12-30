@@ -56,6 +56,46 @@ class Split(unittest.TestCase):
         self.assertIn(("security", "Token check tightened"), private)
         self.assertIn(("uncategorised", "Mystery line"), private)
 
+    def test_unknown_inline_tags_are_private(self):
+        for tag in ["[secrurity]", "[security fix]", "[sec-urity]", "[]", "**[secrurity]**",
+                    "`[secrurity]`", "[secrurity]:"]:
+            public, private = pc.split(
+                pc.parse_release_notes(f"### Features\n- {tag} Rotate signing credentials"), strict=True)
+            self.assertEqual(public, {}, tag)
+            self.assertEqual(private, [("uncategorised", "Rotate signing credentials")], tag)
+
+    def test_known_tags_and_links(self):
+        notes = ("### Features\n- [fix] Pictures show again\n- [Security] Rotated a key\n"
+                 "- [Friends](https://playfraglink.com/friends) load faster\n"
+                 "### Security\n- [feature] Stays here")
+        public, private = pc.split(pc.parse_release_notes(notes), strict=True)
+        self.assertEqual(public, {
+            "Features": ["[Friends](https://playfraglink.com/friends) load faster"],
+            "Fixes": ["Pictures show again"],
+        })
+        self.assertEqual(private, [("security", "Rotated a key"), ("security", "Stays here")])
+
+    def test_tagged_sub_bullets_keep_their_own_category(self):
+        notes = ("### Features\n- Game list\n  - with icons\n  - [secrurity] Rotate signing credentials\n"
+                 "  1. [security] Rotated a key\n"
+                 "- [server] Worker\n  - [fix] Restarts cleanly")
+        public, private = pc.split(pc.parse_release_notes(notes), strict=True)
+        self.assertEqual(public, {"Features": ["Game list with icons"]})
+        self.assertEqual(private, [("uncategorised", "Rotate signing credentials"),
+                                   ("security", "Rotated a key"), ("server", "Worker"), ("server", "Restarts cleanly")])
+
+    def test_oversized_lines_are_split_not_cut(self):
+        words = " ".join(f"word{i}" for i in range(700))
+        out = pc.messages("T", {"Fixes": [words, "last"]})
+        self.assertGreater(len(out), 2)
+        self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
+        self.assertEqual(" ".join(out).split(), f"**T** **Fixes** - {words} - last".split())
+        # nothing to break on: cut mid-word, still losing nothing
+        solid = "q" * 4500
+        out = pc.messages("", {"Fixes": [solid]})
+        self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
+        self.assertEqual("".join(out).count("q"), len(solid))
+
     def test_empty_headings_hidden_and_long_messages_split(self):
         out = pc.messages("T", {"Fixes": ["x" * 900] * 3})
         self.assertEqual(len(out), 2)
@@ -87,6 +127,14 @@ class Post(unittest.TestCase):
         self.assertEqual(len(self.sent), 1)
         self.assertNotIn("worker", self.sent[0])
         self.assertEqual(self.log().count("Restarted the worker"), 1)
+
+    def test_every_part_of_a_long_item_is_sent_once(self):
+        text = " ".join(["word"] * 1000) + " the-end"
+        for expected in ["posted", "already"]:
+            self.assertEqual(pc.post({"key": "long"}, [("fix", text)], self.send, **self.kw), expected)
+        self.assertGreater(len(self.sent), 1)
+        self.assertTrue(self.sent[-1].endswith("the-end"))
+        self.assertEqual(" ".join(self.sent).split().count("word"), 1000)
 
     def test_private_only_posts_nothing(self):
         self.assertEqual(pc.post({}, [("security", "Patched")], self.send, **self.kw), "nothing")

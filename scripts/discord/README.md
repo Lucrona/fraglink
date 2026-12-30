@@ -26,7 +26,8 @@ Markdown input (release notes) takes its categories from the headings: New / Add
 Changed / Changes / Improved / Improvements, and Fixed / Fixes / Bug are public. Security,
 Infrastructure, Server, Internal, Deploy, Admin, HQ and any other heading are private. A bullet
 under a public heading that reads as technical or staff-only is also kept private, with a
-warning, so check `--dry-run` first. `- [security] text` sets one bullet's category.
+warning, so check `--dry-run` first. `- [security] text` sets one bullet's category (under a private
+heading it stays private); an unknown tag such as `[secrurity]` makes the bullet private.
 
 Public text that names another service or has development wording (PR numbers, mockups,
 commit hashes and so on) is kept private with a warning.

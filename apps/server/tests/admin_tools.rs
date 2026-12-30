@@ -165,6 +165,73 @@ async fn changelog_keeps_private_items_private(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn changelog_edit_keeps_unchanged_private_notes(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let boss = signup(&app, "cln@example.com", "clnboss").await;
+    role(&pool, "clnboss", "admin").await;
+    let path = "/api/v1/admin/changelog";
+    let save = |id: Option<i64>, date: &str, notes: &[(&str, &str)]| {
+        let notes: Vec<_> = notes
+            .iter()
+            .map(|(c, t)| json!({ "category": c, "text": t }))
+            .collect();
+        let body = json!({ "id": id, "area": "Website", "date": date, "private": notes });
+        let (app, boss) = (app.clone(), boss.clone());
+        async move {
+            let r = api(&app, "POST", path, Some(&boss), Some(body)).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+            r.json()["entry"]["id"].as_i64().unwrap()
+        }
+    };
+    let rows = || async {
+        sqlx::query_as::<_, (i64, String, String, String)>(
+            "SELECT id, category, body, entry_date::text FROM changelog_private_items ORDER BY id",
+        )
+        .fetch_all(&pool)
+        .await
+        .unwrap()
+    };
+
+    // Two identical notes are two rows, and stay two.
+    let first = [
+        ("server", "Keep"),
+        ("server", "Twice"),
+        ("server", "Twice"),
+        ("deploy", "Drop"),
+        ("admin", "Recategorise"),
+    ];
+    let id = save(None, "2026-12-29", &first).await;
+    let before = rows().await;
+    let last = before.last().unwrap().0;
+
+    // Saving the same notes again, even with a new date, exports nothing twice.
+    save(Some(id), "2026-12-30", &first).await;
+    let same = rows().await;
+    assert!(same.iter().all(|r| r.3 == "2026-12-30"));
+    let ids = |v: &[(i64, String, String, String)]| v.iter().map(|r| r.0).collect::<Vec<_>>();
+    assert_eq!(ids(&same), ids(&before));
+    let export = format!("{path}/private?format=markdown&after={last}");
+    let r = api(&app, "GET", &export, Some(&boss), None).await;
+    assert_eq!(r.json()["markdown"], "");
+
+    // Only removed notes go and only new or changed ones are added.
+    let next = [
+        ("server", "Keep"),
+        ("server", "Twice"),
+        ("security", "Recategorise"),
+        ("server", "Added"),
+    ];
+    save(Some(id), "2026-12-30", &next).await;
+    let after = rows().await;
+    assert_eq!(ids(&after[..2]), ids(&before[..2]));
+    assert_eq!(after.len(), 4);
+    let r = api(&app, "GET", &export, Some(&boss), None).await;
+    let md = r.json()["markdown"].as_str().unwrap().to_owned();
+    assert!(md.contains("[security] Recategorise") && md.contains("[server] Added"));
+    assert!(!md.contains("Keep") && !md.contains("Twice"), "{md}");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn changelog_drafts_publish_and_public(pool: PgPool) {
     let app = fraglink_server::router(state(pool.clone()));
     let boss = signup(&app, "clb@example.com", "clboss").await;

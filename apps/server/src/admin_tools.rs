@@ -488,7 +488,7 @@ async fn changelog_save(
     }
     let mut tx = st.db.begin().await?;
     let id: i64 = if let Some(id) = r.id {
-        // The row lock taken here also serialises two saves replacing the private notes.
+        // The row lock taken here also serialises two saves changing the private notes.
         // An entry left with nothing public goes back to draft.
         sqlx::query_scalar(
             "UPDATE changelog_entries SET area = $2, entry_date = $3, version = $4, new_items = $5,
@@ -524,12 +524,39 @@ async fn changelog_save(
         .fetch_one(&mut *tx)
         .await?
     };
+    // Every note of the entry follows its area, date and version.
+    sqlx::query(
+        "UPDATE changelog_private_items SET area = $2, entry_date = $3, version = $4 WHERE entry_id = $1",
+    )
+    .bind(id)
+    .bind(&r.area)
+    .bind(date)
+    .bind(&version)
+    .execute(&mut *tx)
+    .await?;
     if let Some(p) = &private {
-        sqlx::query("DELETE FROM changelog_private_items WHERE entry_id = $1")
-            .bind(id)
+        // Unchanged notes keep their rows: the export walks by id, so a new id is a repeat.
+        let mut old: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT id, category, body FROM changelog_private_items WHERE entry_id = $1 ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut added = Vec::new();
+        for (cat, body) in p {
+            match old.iter().position(|o| o.1 == *cat && o.2 == *body) {
+                Some(i) => {
+                    old.remove(i);
+                }
+                None => added.push((*cat, body)),
+            }
+        }
+        let removed: Vec<i64> = old.iter().map(|o| o.0).collect();
+        sqlx::query("DELETE FROM changelog_private_items WHERE id = ANY($1)")
+            .bind(&removed)
             .execute(&mut *tx)
             .await?;
-        for (cat, body) in p {
+        for (cat, body) in added {
             sqlx::query(
                 "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)
                  VALUES($1, $2, $3, $4, $5, $6, $7)",
@@ -538,22 +565,12 @@ async fn changelog_save(
             .bind(&r.area)
             .bind(date)
             .bind(&version)
-            .bind(*cat)
+            .bind(cat)
             .bind(body)
             .bind(s.user.id)
             .execute(&mut *tx)
             .await?;
         }
-    } else {
-        sqlx::query(
-            "UPDATE changelog_private_items SET area = $2, entry_date = $3, version = $4 WHERE entry_id = $1",
-        )
-        .bind(id)
-        .bind(&r.area)
-        .bind(date)
-        .bind(&version)
-        .execute(&mut *tx)
-        .await?;
     }
     tx.commit().await?;
     let entry = one(&st, id).await?;

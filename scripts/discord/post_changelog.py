@@ -52,6 +52,9 @@ HEADINGS = {
 # A heading naming any of these keeps everything beneath it private, subheadings included.
 PRIVATE_HEADING = re.compile(r"\b(security|infrastructure|server|internal|deploy\w*|admin|hq)\b")
 
+# A leading "[tag]", known or not, possibly in bold or code. A Markdown link isn't one.
+TAG = re.compile(r"^[*_`~]*\[([^\]]*)\](?!\((?:https?://|/|#))[*_`~]*:?\s*(.*)$")
+
 # The old service is never named in public.
 # At least every spelling fl_discord's cleaner catches, and repeated separators.
 BANNED = re.compile(r"x[\s\-_.]*f[i1l!|]re", re.I)
@@ -115,6 +118,7 @@ def parse_release_notes(body):
     items = []
     current, sticky = "uncategorised", None  # sticky = (heading level, category)
     bullet = None
+    top = None  # category of the last bullet that wasn't indented
     fenced = False
 
     def flush():
@@ -134,6 +138,7 @@ def parse_release_notes(body):
         head = re.match(r"^\s{0,3}(#{1,6})\s+(.*)$", line) or re.match(r"^()\*\*([^*]+)\*\*:?\s*$", line)
         if head:
             flush()
+            top = None
             level = len(head.group(1)) or 7
             name = " ".join(re.sub(r"[^a-z ]", " ", head.group(2).lower()).split())
             if sticky and level <= sticky[0]:
@@ -146,15 +151,23 @@ def parse_release_notes(body):
                     current = current if current in PRIVATE else "uncategorised"
                     sticky = (level, current)
             continue
-        start = re.match(r"^[-*+]\s+(.*)$", line)
-        if start:
+        # numbers only mark a list item when indented under a bullet
+        start = re.match(r"^()[-*+]\s+(.*)$", line) or re.match(r"^(\s+)(?:[-*+]|\d+[.)])\s+(.*)$", line)
+        nested = bool(start and start.group(1))
+        tag = TAG.match(start.group(2)) if start else None
+        # an indented bullet joins the one above, unless it has a tag of its own
+        if start and (tag or not nested):
             flush()
-            text = start.group(1)
-            tag = re.match(r"^\[(\w+)\]\s*(.*)$", text)
-            if tag and (tag.group(1).lower() in PUBLIC or tag.group(1).lower() in PRIVATE):
-                bullet = [sticky[1] if sticky else tag.group(1).lower(), tag.group(2)]
-            else:
-                bullet = [current, text]
+            category, text = current, start.group(2)
+            if tag:
+                category, text = _category(tag.group(1)), tag.group(2)
+                if sticky:
+                    category = sticky[1]
+                elif nested and top and top not in PUBLIC:
+                    category = top  # nothing under a private bullet goes public
+            bullet = [category, text]
+            if not nested:
+                top = category
         elif bullet and line[:1] in (" ", "\t") and line.strip():
             bullet[1] += " " + line.strip().lstrip("-*+ ")
         else:
@@ -166,7 +179,9 @@ def parse_release_notes(body):
 
 
 def messages(title, public, limit=LIMIT):
-    """The Discord message(s) for the public part; empty when there is nothing to say."""
+    """The Discord message(s) for the public part; empty when there is nothing to say.
+
+    A line longer than a message carries on in the next one; no text is dropped."""
     if not public:
         return []
     lines = [f"**{title}**"] if title else []
@@ -175,8 +190,16 @@ def messages(title, public, limit=LIMIT):
             lines.append(f"**{heading}**")
             lines.extend(f"- {t}" for t in public[heading])
     out, cur = [], ""
+    pieces = []
     for line in lines:
-        line = line[:limit]
+        while len(line) > limit:
+            cut = line.rfind(" ", 0, limit + 1)
+            if cut < limit // 2:  # no sensible space: cut mid-word
+                cut = limit
+            pieces.append(line[:cut].rstrip())
+            line = line[cut:].lstrip()
+        pieces.append(line)
+    for line in pieces:
         if cur and len(cur) + 1 + len(line) > limit:
             out.append(cur)
             cur = line
