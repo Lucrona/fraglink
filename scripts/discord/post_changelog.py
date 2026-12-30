@@ -9,7 +9,8 @@ category) is appended to the operator's private log and never sent anywhere.
 
 JSON: {"key": "optional", "title": "Fraglink website · 30 December 2026",
        "items": [{"category": "feature", "text": "..."}]}
-Markdown (GitHub release notes): headings decide the category, "- [security] text" overrides.
+Markdown (GitHub release notes): headings decide the category, "- [security] text" overrides,
+but a tag never makes anything under a private or unknown heading public.
 
 This repository copy is the source; /workspace/srv/discord/post_changelog.py must be identical.
 
@@ -115,10 +116,16 @@ def split(items, strict=False, warn=lambda m: None):
     return {h: v for h, v in public.items() if v}, private
 
 
+def _heading_name(title):
+    return " ".join(re.sub(r"[^a-z ]", " ", title.lower()).split())
+
+
 def parse_release_notes(body):
     """Release notes in Markdown -> [(category, text)]."""
     items = []
-    current, sticky = "uncategorised", None  # sticky = (heading level, category)
+    # current is None before the first heading; sticky = (heading level, category)
+    current, sticky = None, None
+    para = None  # where the paragraph being read starts in items
     bullet = None
     parents = []  # (column, category) of the list items the current line can be under
     fence = None  # (marker, deepest column that can close it, column of its list item)
@@ -133,6 +140,7 @@ def parse_release_notes(body):
     body = re.sub(r"<!--.*?-->", lambda m: "".join(
         "\n" + x for x in m[0].splitlines()[1:] if FENCE.match(x)), body or "", flags=re.S)
     for line in body.splitlines():
+        start_of_para, para = para, None
         found = FENCE.match(line)
         if fence:
             marker, deepest, inside = fence
@@ -156,12 +164,24 @@ def parse_release_notes(body):
                 fence = (found[3], column + 3 if listed else 3, column if listed else 0)
                 continue
         head = re.match(r"^\s{0,3}(#{1,6})\s+(.*)$", line) or re.match(r"^()\*\*([^*]+)\*\*:?\s*$", line)
-        if head:
+        # A paragraph underlined with === or --- is a heading too. This is only used to make
+        # things more private: it never names a public category or ends a private section.
+        under = None
+        if start_of_para is not None and not sticky:
+            under = re.match(r"^ {0,3}(=+|-+)\s*$", line)
+            title = " ".join(text for _, text in items[start_of_para:])
+            if HEADINGS.get(_heading_name(title)) in PUBLIC:
+                under = None
+        if head or under:
             flush()
             column = len(line) - len(line.lstrip())
             parents = [p for p in parents if p[0] < column]
-            level = len(head.group(1)) or 7
-            name = " ".join(re.sub(r"[^a-z ]", " ", head.group(2).lower()).split())
+            if under:
+                level = 1 if under[1][0] == "=" else 2
+                del items[start_of_para:]
+            else:
+                level, title = len(head[1]) or 7, head[2]
+            name = _heading_name(title)
             if sticky and level <= sticky[0]:
                 sticky = None
             if sticky:
@@ -186,13 +206,17 @@ def parse_release_notes(body):
         # an indented bullet joins the one above, unless it has a tag of its own
         if start and (tag or not nested):
             flush()
-            category, text = current, start.group(2)
+            category, text = current or "uncategorised", start.group(2)
             if tag:
                 category, text = _category(tag.group(1)), tag.group(2)
                 if sticky:
                     category = sticky[1]
                 elif parents and parents[-1][1] not in PUBLIC:
                     category = parents[-1][1]  # nothing under a private bullet goes public
+                elif current and current not in PUBLIC and category in PUBLIC:
+                    # nor does a tag under a private or unknown heading; with no heading
+                    # at all, the tag is the only category there is, so it counts
+                    category = current
             bullet = [category, text]
             parents.append((column, category))
         elif bullet and line[:1] in (" ", "\t") and line.strip():
@@ -200,6 +224,7 @@ def parse_release_notes(body):
         else:
             flush()
             if line.strip():
+                para = len(items) if start_of_para is None else start_of_para
                 items.append(("uncategorised", line.strip()))
     flush()
     return items

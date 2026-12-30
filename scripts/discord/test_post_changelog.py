@@ -108,6 +108,44 @@ class Split(unittest.TestCase):
         })
         self.assertEqual(private, [("security", "Rotated a key"), ("security", "Stays here")])
 
+    def test_tags_cannot_publish_under_private_or_unknown_headings(self):
+        for heading in ["### Secrurity", "## [Unreleased]", "# Changelog", "**Secrurity**",
+                        "### Security", "Secrurity\n---------"]:
+            for tag in ["feature", "improvement", "fix"]:
+                for body in [f"- [{tag}] Rotate", f"- [server] P\n- [{tag}] Rotate",
+                             f"- P\n  - [{tag}] Rotate"]:
+                    notes = f"### Fixes\n{heading}\n{body}"
+                    public, _ = pc.split(pc.parse_release_notes(notes), strict=True)
+                    self.assertEqual(public, {}, notes)
+        public, private = pc.split(pc.parse_release_notes("### Secrurity\n- [server] Worker"))
+        self.assertEqual((public, private), ({}, [("server", "Worker")]))
+
+    def test_public_subheadings_work_under_wrapper_headings(self):
+        for wrapper in ["# Changelog", "## [Unreleased]", "## [0.3.0-beta.11.4] - 2026-12-25",
+                        "Release 1.2\n===========", "## Secrurity"]:
+            notes = f"{wrapper}\n### New\n- A\n### Changes\n- B\n### Fixes\n- [fix] C"
+            public, private = pc.split(pc.parse_release_notes(notes), strict=True)
+            self.assertEqual(public, {"Features": ["A"], "Improvements": ["B"], "Fixes": ["C"]}, wrapper)
+            self.assertEqual(private, [], wrapper)
+
+    def test_tag_counts_before_any_heading(self):
+        public, private = pc.split(pc.parse_release_notes("- [fix] Shown\n- Untagged"))
+        self.assertEqual((public, private), ({"Fixes": ["Shown"]}, [("uncategorised", "Untagged")]))
+
+    def test_underlined_headings(self):
+        for heading in ["Security\n--------", "Security\n===", "Security\nchanges\n---"]:
+            notes = f"### Fixes\n- A\n\n{heading}\n- Rotate"
+            public, private = pc.split(pc.parse_release_notes(notes), strict=True)
+            self.assertEqual(public, {"Fixes": ["A"]}, heading)
+            self.assertEqual([text for _, text in private], ["Rotate"], heading)
+        # an underline never opens a public section or ends a private one
+        for notes in ["### Security\n- A\nfixes\n---\n- Rotate", "## Security\nfoo\n---\n### Fixes\n- Rotate",
+                      "### Secrurity\n\nFixes\n---\n- Rotate"]:
+            self.assertEqual(pc.split(pc.parse_release_notes(notes), strict=True)[0], {}, notes)
+        # a rule after a blank line or a bullet is not an underline
+        public, _ = pc.split(pc.parse_release_notes("### Fixes\n- A\n---\n- B\n\n---\n- C"))
+        self.assertEqual(public, {"Fixes": ["A", "B", "C"]})
+
     def test_tagged_sub_bullets_keep_their_own_category(self):
         notes = ("### Features\n- Game list\n  - with icons\n  - [secrurity] Rotate signing credentials\n"
                  "  1. [security] Rotated a key\n"
