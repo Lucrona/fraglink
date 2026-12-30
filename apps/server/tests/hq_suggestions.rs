@@ -558,7 +558,8 @@ async fn staff_changes_are_audited(pool: PgPool) {
     .await;
     assert_eq!(r.status, StatusCode::OK, "{}", r.text);
 
-    let rows: Vec<(String, String, String, Option<Value>, Option<Value>, String)> = sqlx::query_as(
+    type AuditRow = (String, String, String, Option<Value>, Option<Value>, String);
+    let rows: Vec<AuditRow> = sqlx::query_as(
         "SELECT actor_handle, action, target, before, after, source FROM admin_audit
          WHERE action LIKE 'hq_suggestion%' ORDER BY id",
     )
