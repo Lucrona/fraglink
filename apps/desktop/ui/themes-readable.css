@@ -53,9 +53,14 @@ html[class*="theme-flat"] body.skin-dark .xf-grid .xf-row.sel[data-friend]:not(.
   color: #39c77a; font-weight: 400;
 }
 /* Friend requests amber instead of red */
+/* A stronger tint plus the amber left edge, so the row reads as amber on navy and grey alike. */
 html.theme-flat-navy body.skin-dark .xf-grid .xf-row.pending:not(.sel),
 html.theme-flat-grey body.skin-dark .xf-grid .xf-row.pending:not(.sel) {
-  background: rgba(224, 168, 64, .14);
+  background: rgba(224, 168, 64, .26);
+}
+html.theme-flat-navy body.skin-dark .xf-grid .xf-row.pending,
+html.theme-flat-grey body.skin-dark .xf-grid .xf-row.pending {
+  box-shadow: inset 3px 0 0 #e0a840;
 }
 /* Small text: activity times are easier to read */
 html.theme-flat-navy body.skin-dark .side-scroll .ar-row small { font-size: 11px; color: #8ea6d4; }
@@ -63,3 +68,8 @@ html.theme-flat-grey body.skin-dark .side-scroll .ar-row small { font-size: 11px
 html.theme-flat-grey body.skin-dark .xf-head { color: #b4b6ba; }
 /* Username placeholder on the sign-in form */
 html[class*="theme-flat"] body.skin-dark input::placeholder { color: #9a9ea6; opacity: 1; }
+/* Request row text stays readable on the amber tint */
+html.theme-flat-navy body.skin-dark .xf-grid .xf-row.pending:not(.sel) > .c-status { color: #c3d0ea; }
+html.theme-flat-navy body.skin-dark .xf-grid .xf-row.pending:not(.sel) > .c-info { color: #a9c8ff; }
+html.theme-flat-grey body.skin-dark .xf-grid .xf-row.pending:not(.sel) > .c-status { color: #d5d7db; }
+html.theme-flat-grey body.skin-dark .xf-grid .xf-row.pending:not(.sel) > .c-info { color: #b9d3ff; }
