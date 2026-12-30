@@ -1785,7 +1785,7 @@ mod tests {
             "> - [admin] SECRET",
             "- &#91;security&#93; SECRET",
             r"- \[security\] SECRET",
-            "- ​[security] SECRET",
+            "- \u{200B}[security] SECRET",
             "- Public
 - [security] SECRET",
             "### Security
