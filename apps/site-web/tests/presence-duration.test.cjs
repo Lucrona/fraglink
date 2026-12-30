@@ -19,6 +19,7 @@ function renderer() {
     'const esc = s => String(s == null ? "" : s);',
     'const isUnlisted = g => !g || g === "unlisted";',
     'const icon = () => "";',
+    'const gameHref = id => "/games/" + id;',
     'const spotifyIco = () => "";',
     app.slice(start, end),
     '({ presenceLine })',

@@ -62,6 +62,7 @@ More server env vars and API notes: [`apps/server/README.md`](apps/server/README
 - [Design decisions](docs/decisions.md) · [Windows testing checklist](docs/testing-windows.md) · [Privacy notes](docs/privacy.md)
 - [Privacy Policy](https://playfraglink.com/privacy) · [Terms of Use](https://playfraglink.com/terms) · [FAQ](https://playfraglink.com/faq)
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+- [Claude Code guide](CLAUDE.md)
 
 ## License
 

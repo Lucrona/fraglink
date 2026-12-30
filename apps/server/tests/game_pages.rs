@@ -47,6 +47,167 @@ async fn sess(pool: &PgPool, handle: &str, game: &str, hours_ago: i32, secs: i32
     .unwrap();
 }
 
+fn days_ago(days: i64) -> String {
+    (chrono::Utc::now() - chrono::Duration::days(days)).to_rfc3339()
+}
+
+async fn imported(pool: &PgPool, handle: &str, game: &str, minutes: i32, days_ago: i32) {
+    sqlx::query(
+        "INSERT INTO hours_entries (id, user_id, game_id, tier, source, minutes, captured_at)
+         SELECT gen_random_uuid(), id, $2, 'imported', 'manual', $3,
+                now() - make_interval(days => $4)
+         FROM users WHERE handle = $1",
+    )
+    .bind(handle)
+    .bind(game)
+    .bind(minutes)
+    .bind(days_ago)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn game_stats(app: &axum::Router, slug: &str) -> serde_json::Value {
+    api(
+        app,
+        "GET",
+        &format!("/api/v1/games/page/{slug}"),
+        None,
+        None,
+    )
+    .await
+    .json()["stats"]
+        .clone()
+}
+
+/// What profiles add up to for a game, straight from the view they read.
+async fn profile_minutes(pool: &PgPool, game: &str, handles: &[&str]) -> i64 {
+    sqlx::query_scalar(
+        "SELECT coalesce(sum(g.display_min), 0)::bigint FROM user_game_stats g
+         JOIN users u ON u.id = g.user_id WHERE g.game_id = $1 AND u.handle = ANY($2)",
+    )
+    .bind(game)
+    .bind(handles)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+fn one_player_app(pool: PgPool) -> axum::Router {
+    fraglink_server::router(state_with(pool, |c| c.game_stats_min_players = 1))
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn game_totals_include_imported_hours_like_profiles(pool: PgPool) {
+    let app = one_player_app(pool.clone());
+    seed_games(&pool).await;
+    let names = ["pika", "nova", "ember"];
+    for h in names {
+        signup(&app, &format!("{h}@example.test"), h).await;
+    }
+    // Older import is replaced by the newer one; play after it is added on top.
+    imported(&pool, "pika", "wow_forever", 100, 9).await;
+    imported(&pool, "pika", "wow_forever", 600, 1).await;
+    sess(&pool, "pika", "wow_forever", 48, 1800).await;
+    sess(&pool, "pika", "wow_forever", 2, 3600).await;
+    // Imported only: no sessions at all.
+    imported(&pool, "nova", "wow_forever", 300, 1).await;
+    sess(&pool, "ember", "wow_forever", 2, 1200).await;
+
+    let s = game_stats(&app, "wow-forever").await;
+    let expected = profile_minutes(&pool, "wow_forever", &names).await;
+    assert_eq!(expected, 660 + 300 + 20);
+    assert_eq!(s["total_minutes"], expected, "{s}");
+    assert_eq!(s["total_seconds"], expected * 60, "{s}");
+    assert_eq!(s["tracked_seconds"], 1800 + 3600 + 1200, "{s}");
+    assert_eq!(s["tracked_minutes"], 110, "{s}");
+    assert_eq!(s["has_imported"], true, "{s}");
+    assert_eq!(s["sessions"], 3, "{s}");
+
+    // Steam playtime counts too, plus what was played after the snapshot.
+    sqlx::query(
+        "INSERT INTO steam_playtime (user_id, steam_appid, game_id, minutes_forever, minutes_2weeks, fetched_at)
+         SELECT id, 730, 'cs2', 500, 0, now() - interval '1 day' FROM users WHERE handle = 'nova'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sess(&pool, "nova", "cs2", 2, 600).await;
+    let s = game_stats(&app, "counter-strike-2").await;
+    assert_eq!(
+        s["total_minutes"],
+        profile_minutes(&pool, "cs2", &names).await
+    );
+    assert_eq!(s["total_minutes"], 510, "{s}");
+    assert_eq!(s["has_imported"], true, "{s}");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn game_totals_tracked_only(pool: PgPool) {
+    let app = one_player_app(pool.clone());
+    seed_games(&pool).await;
+    signup(&app, "pika@example.test", "pika").await;
+    sess(&pool, "pika", "wow_forever", 2, 3600).await;
+
+    let s = game_stats(&app, "wow-forever").await;
+    assert_eq!(s["has_imported"], false, "{s}");
+    assert_eq!(s["total_minutes"], 60, "{s}");
+    assert_eq!(s["tracked_minutes"], 60, "{s}");
+    assert_eq!(s["total_seconds"], 3600, "{s}");
+
+    // A game running right now is tracked time, not imported time.
+    sqlx::query(
+        "INSERT INTO presence (user_id, status, game_id, session_started_at, heartbeat_at)
+         SELECT id, 'online', 'wow_forever', now() - interval '20 minutes', now()
+         FROM users WHERE handle = 'pika'
+         ON CONFLICT (user_id) DO UPDATE SET status = 'online', game_id = 'wow_forever',
+             session_started_at = now() - interval '20 minutes', heartbeat_at = now()",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let s = game_stats(&app, "wow-forever").await;
+    assert_eq!(s["has_imported"], false, "{s}");
+    assert_eq!(s["total_minutes"], 80, "{s}");
+    assert_eq!(s["tracked_minutes"], 80, "{s}");
+    assert_eq!(s["sessions"], 1, "open play is not a session yet: {s}");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn game_totals_skip_accounts_that_do_not_count(pool: PgPool) {
+    let app = one_player_app(pool.clone());
+    seed_games(&pool).await;
+    let out = ["banned", "suspended", "deleted", "leaving", "botty"];
+    for h in out {
+        signup(&app, &format!("{h}@example.test"), h).await;
+        imported(&pool, h, "wow_forever", 5000, 1).await;
+        sess(&pool, h, "wow_forever", 2, 3600).await;
+    }
+    for (set, handle) in [
+        ("banned_at = now()", "banned"),
+        ("suspended_at = now()", "suspended"),
+        ("deleted_at = now()", "deleted"),
+        ("delete_after = now() + interval '7 days'", "leaving"),
+        ("is_test = true", "botty"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "UPDATE users SET {set} WHERE handle = $1"
+        )))
+        .bind(handle)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    assert!(game_stats(&app, "wow-forever").await.is_null());
+
+    signup(&app, "pika@example.test", "pika").await;
+    imported(&pool, "pika", "wow_forever", 120, 1).await;
+    let s = game_stats(&app, "wow-forever").await;
+    assert_eq!(s["total_minutes"], 120, "{s}");
+    assert_eq!(s["tracked_seconds"], 0, "{s}");
+    assert_eq!(s["sessions"], 0, "{s}");
+}
+
 async fn publicize(pool: &PgPool, handles: &[&str]) {
     sqlx::query("UPDATE users SET public_profile = true WHERE handle = ANY($1)")
         .bind(handles)
@@ -299,7 +460,10 @@ async fn admin_can_set_info_and_a_news_feed(pool: PgPool) {
          VALUES ('wow_forever', $1::jsonb, now(), true, 'rss')
          ON CONFLICT (game_id) DO UPDATE SET news_json = excluded.news_json, news_ok = true, news_kind = 'rss', news_fetched_at = now()",
     )
-    .bind(json!([{"title":"Hotfixes","url":"https://example.test/hotfixes","at":"2026-11-13T00:00:00Z"}]))
+    .bind(json!([
+        {"title":"Hotfixes","url":"https://example.test/hotfixes","at": days_ago(30)},
+        {"title":"Old patch","url":"https://example.test/old","at": days_ago(400)}
+    ]))
     .execute(&pool)
     .await
     .unwrap();
@@ -320,7 +484,8 @@ async fn admin_can_set_info_and_a_news_feed(pool: PgPool) {
     assert_eq!(news[0]["title"], "Hotfixes");
     // The stored Blizzard HTML news URL is ignored in code, so this is not
     // labelled as a custom "News feed".
-    assert_eq!(page["news_source"], "News");
+    assert!(page["news_source"].is_null(), "{page}");
+    assert_eq!(news.len(), 1, "items over a year old are dropped: {page}");
     assert_eq!(page["store"]["url"], "https://example.test/wow-shop");
     assert_eq!(page["store"]["label"], "Official site");
 
