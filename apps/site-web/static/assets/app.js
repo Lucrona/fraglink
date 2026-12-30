@@ -1526,6 +1526,155 @@ function geoEmblem(tier) {
   return `<svg class="emb" viewBox="0 0 32 32" aria-hidden="true"><path d="M11 3h10l-2.5 8h-5z" fill="none" stroke="currentColor" stroke-width="1.4"/><circle cx="16" cy="20" r="8.5" fill="none" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="20" r="4.5" fill="none" stroke="currentColor" stroke-width="1.2"/></svg>`;
 }
 
+/* Recent games for the signed-in home: newest sessions first, else the profile's games. */
+function recentGamesOf(wk, mineP, recentP) {
+  const gameById = Object.fromEntries([].concat((mineP && mineP.games) || [], (recentP && recentP.games) || []).map(g => [g.game_id, g]));
+  ((wk && wk.games) || []).forEach(g => {
+    const cur = gameById[g.game_id] || { game_id: g.game_id, name: g.name, total_min: 0 };
+    gameById[g.game_id] = { ...cur, tenths_7d: cur.tenths_7d || g.tenths || 0, minutes_7d: cur.minutes_7d || g.minutes || 0, last_played_at: cur.last_played_at || g.last_played_at };
+  });
+  const recentGames = [];
+  const seenRecent = new Set();
+  const lastSession = {};
+  ((mineP && mineP.recent) || []).forEach(r => {
+    if (r.game_id && lastSession[r.game_id] == null) lastSession[r.game_id] = r.duration_s;
+    if (!r.game_id || seenRecent.has(r.game_id)) return;
+    seenRecent.add(r.game_id);
+    const g = gameById[r.game_id] || { game_id: r.game_id, name: r.game_name, total_min: 0, tenths_7d: 0 };
+    recentGames.push({ ...g, last_played_at: r.ended_at || g.last_played_at, session_s: r.duration_s });
+  });
+  if (!recentGames.length) ((mineP && mineP.games) || []).slice().sort((a, b) => new Date(b.last_played_at || 0) - new Date(a.last_played_at || 0)).forEach(g => recentGames.push({ ...g, session_s: lastSession[g.game_id] }));
+  return recentGames.slice(0, 6);
+}
+
+/* "Your week" card on the signed-in home. With no hours in the past 7 days the middle column
+   says what to do next: "never" (no desktop app yet), "closed" (not running) or "idle"
+   (running, nothing played). If the week's hours or the app state didn't load, the normal
+   chart stays, so nobody with the app is told to download it. */
+function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
+  const pres = mineP && mineP.presence;
+  const line = presenceLine(pres);
+  const client = (h.me && h.me.client) || null;
+  const clientState = (client && client.state) || "";
+  const tracking = clientState === "tracking";
+  const connected = clientState === "connected" || tracking;
+  const appVer = (client && client.version) || "";
+  const trackLabel = tracking ? "Tracking" : connected ? "Connected" : "Not connected";
+  const appLine = appVer ? `Desktop app v${esc(appVer)}` : "Desktop app";
+  const weekReady = !!(wk && Array.isArray(wk.days) && wk.days.length);
+  const profileDays = !weekReady && mineP && mineP.overall && Array.isArray(mineP.overall.days) && mineP.overall.days.length ? weekDays(mineP) : null;
+  const days = weekReady ? wk.days : (profileDays || []);
+  const otherTenths = mineP && mineP.overall && mineP.overall.tenths_7d != null ? mineP.overall.tenths_7d : (h.me && h.me.tenths_7d != null ? h.me.tenths_7d : null);
+  const weekTenths = weekReady && wk.tenths != null ? wk.tenths : (otherTenths || 0);
+  const weekKnown = (weekReady && wk.tenths != null) || otherTenths != null;
+  let empty = "";
+  if (weekKnown && !(weekTenths > 0)) {
+    if (connected) empty = "idle";
+    else if (clientState === "not_connected") {
+      if (client.known || appVer || deviceOn) empty = "closed";
+      else if (client.known === false) empty = "never";
+    }
+  }
+  const range = (weekReady && wk.label) || (mineP && mineP.overall && mineP.overall.week_label) || "";
+  const totalMin = (h.me && h.me.total_min) || (mineP && mineP.overall && mineP.overall.total_min) || 0;
+  const newUser = !totalMin;
+  const recentGames = recentGamesOf(wk, mineP, recentP);
+  const mpWeek = ((wk && wk.games) || []).slice().sort((a, b) => b.seconds - a.seconds);
+  const topH = (mpWeek[0] && mpWeek[0].seconds) || 1;
+  const appStat = `<div class="appstat"><i class="sdot${connected ? "" : " off"}"></i><span>${appLine}</span><span class="trk${connected ? "" : " off"}">${trackLabel}</span></div>`;
+  const EMPTY = {
+    never: `<p>Install the app and your hours will show up here.</p>
+        <a class="btn pri" href="/download">Download Fraglink</a>`,
+    closed: `<p>Fraglink isn't running, so nothing is being tracked.</p>
+        <p class="wk-hint">Open Fraglink from your Start menu or tray.</p>`,
+    idle: `<p>Play a supported game to start tracking.</p>`
+  };
+  const columns = empty ? `<div class="mid"><div class="wk-act">
+        ${EMPTY[empty]}
+      </div></div>
+      <div class="side">
+        ${appStat}
+      </div>` : `<div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
+        <div class="bars">${barsHtml(days, 70)}</div>
+        <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span class="${dayStamp(d) ? "today" : ""}">${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
+      </div>
+      <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
+        ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
+        ${appStat}
+      </div>`;
+  return `<section class="yw${newUser ? " empty" : ""}${empty ? " week-empty" : ""}">
+    ${newUser ? "" : `<div class="art" style="background-image:url(${gartUrl((wk && wk.top_game && wk.top_game.game_id) || (recentGames[0] && recentGames[0].game_id) || "")})"></div><div class="fd"></div>`}
+    <div class="in">
+      <div class="me"><a class="av${newUser ? " init" : ""}" href="/u/${encodeURIComponent(u.handle)}" aria-label="View ${esc(u.display_name || u.handle)}'s profile">${newUser ? esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase()) : avatar(sessionAvatar(mineP, u), 64)}</a><div class="feat-id">
+        <a class="nm" href="/u/${encodeURIComponent(u.handle)}">${esc(u.display_name || u.handle)} <small>@${esc(u.handle)}</small></a>
+        <a class="go" href="/u/${encodeURIComponent(u.handle)}">View profile →</a>
+        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
+        <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
+        <div class="wl">${esc(range)}</div>
+        ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
+      </div></div>
+      ${columns}
+    </div></section>`;
+}
+
+/* Keeps the card current while the page stays open: once a minute while visible, on coming
+   back to the tab and on live friend events. One refresh at a time; a late answer, or one
+   for a different sign-in, is dropped. A failed refresh leaves the card as it is. */
+const WEEK_POLL_MS = 60000, WEEK_EVENT_GAP_MS = 30000, WEEK_HUNG_MS = 30000;
+let weekWatchStop = null;
+function watchWeekCard(root, data, html) {
+  if (weekWatchStop) weekWatchStop();
+  const owner = token();
+  let shown = html, seq = 0, busySince = 0, lastStart = Date.now(), timer = 0, stopped = false;
+  const stop = () => {
+    stopped = true;
+    clearInterval(timer);
+    document.removeEventListener("visibilitychange", onVisible);
+  };
+  const current = n => !stopped && n === seq && token() === owner;
+  const refresh = async gap => {
+    if (stopped) return;
+    if (token() !== owner || root.isConnected === false) { stop(); return; }
+    const now = Date.now();
+    if (document.visibilityState !== "visible" || now - lastStart < gap || (busySince && now - busySince < WEEK_HUNG_MS)) return;
+    const n = ++seq;
+    lastStart = busySince = now;
+    try {
+      const wk = await api("/home/week?tz=" + encodeURIComponent(TZ)).catch(() => null);
+      if (!current(n) || !wk || !Array.isArray(wk.days) || !wk.days.length || wk.tenths == null) return;
+      data.wk = wk;
+      if (wk.client && data.h.me) data.h = { ...data.h, me: { ...data.h.me, client: wk.client } };
+      /* presence, avatar and lifetime total: re-read every time so the presence stays current */
+      {
+        const p = await api("/users/" + encodeURIComponent(data.u.handle) + "/profile?limit=50&tz=" + encodeURIComponent(TZ)).catch(() => null);
+        if (!current(n)) return;
+        if (p) data.mineP = p;
+      }
+      await loadIcons([].concat((wk.games || []).map(g => g.game_id), wk.top_game ? [wk.top_game.game_id] : []));
+      if (!current(n)) return;
+      const next = weekCardHtml(data);
+      const card = $(".yw", root);
+      if (!card) { stop(); return; }
+      if (next === shown) return;
+      const t = document.createElement("template");
+      t.innerHTML = next;
+      const fresh = t.content.firstElementChild;
+      const focused = card.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+      card.replaceWith(fresh);
+      shown = next;
+      const again = focused && $$("a", fresh).find(a => a.getAttribute("href") === focused);
+      if (again) again.focus({ preventScroll: true });
+    } finally {
+      if (n === seq) busySince = 0;
+    }
+  };
+  const onVisible = () => { refresh(2000); };
+  document.addEventListener("visibilitychange", onVisible);
+  onFriendsLive(() => { refresh(WEEK_EVENT_GAP_MS); });
+  timer = setInterval(() => { refresh(WEEK_EVENT_GAP_MS); }, WEEK_POLL_MS);
+  weekWatchStop = stop;
+}
+
 pages.home = async () => {
   fillDownload();
   const u = token() ? me() : null;
@@ -1640,43 +1789,10 @@ pages.home = async () => {
   const obStore = obKey(u);
   if (played || deviceOn) localStorage.setItem(obStore, "1");
   const hideOb = played || deviceOn || localStorage.getItem(obStore) === "1";
-  const presNow = mineP && mineP.presence;
-  const clientState = (h.me && h.me.client && h.me.client.state) || "";
-  const tracking = clientState === "tracking";
-  const connected = clientState === "connected" || tracking;
-  const knownApp = !!(h.me && h.me.client && (h.me.client.known || h.me.client.version));
-  const appVer = (h.me && h.me.client && h.me.client.version) || "";
-  const trackLabel = tracking ? "Tracking" : connected ? "Connected" : "Not connected";
-  const appLine = appVer ? `Desktop app v${esc(appVer)}` : "Desktop app";
-  const weekReady = !!(wk && Array.isArray(wk.days) && wk.days.length);
-  const profileDays = !weekReady && mineP && mineP.overall && Array.isArray(mineP.overall.days) && mineP.overall.days.length ? weekDays(mineP) : null;
-  const days = weekReady ? wk.days : (profileDays || []);
-  const weekTenths = weekReady && wk.tenths != null ? wk.tenths : (mineP && mineP.overall && mineP.overall.tenths_7d != null ? mineP.overall.tenths_7d : 0);
-  const weekEmpty = !(weekTenths > 0);
-  const range = (weekReady && wk.label) || (mineP && mineP.overall && mineP.overall.week_label) || "";
-  const pres = presNow;
-  const line = presenceLine(pres);
+  const connected = ["connected", "tracking"].includes(h.me && h.me.client && h.me.client.state);
   const friends = (fl && fl.friends) || [];
   const nFriends = (fl && (fl.all || friends.length)) || 0;
-  const mpWeek = ((wk && wk.games) || []).slice().sort((a, b) => b.seconds - a.seconds);
-  const gameById = Object.fromEntries([].concat((mineP && mineP.games) || [], (recentP && recentP.games) || []).map(g => [g.game_id, g]));
-  ((wk && wk.games) || []).forEach(g => {
-    const cur = gameById[g.game_id] || { game_id: g.game_id, name: g.name, total_min: 0 };
-    gameById[g.game_id] = { ...cur, tenths_7d: cur.tenths_7d || g.tenths || 0, minutes_7d: cur.minutes_7d || g.minutes || 0, last_played_at: cur.last_played_at || g.last_played_at };
-  });
-  const recentGames = [];
-  const seenRecent = new Set();
-  const lastSession = {};
-  ((mineP && mineP.recent) || []).forEach(r => {
-    if (r.game_id && lastSession[r.game_id] == null) lastSession[r.game_id] = r.duration_s;
-    if (!r.game_id || seenRecent.has(r.game_id)) return;
-    seenRecent.add(r.game_id);
-    const g = gameById[r.game_id] || { game_id: r.game_id, name: r.game_name, total_min: 0, tenths_7d: 0 };
-    recentGames.push({ ...g, last_played_at: r.ended_at || g.last_played_at, session_s: r.duration_s });
-  });
-  if (!recentGames.length) ((mineP && mineP.games) || []).slice().sort((a, b) => new Date(b.last_played_at || 0) - new Date(a.last_played_at || 0)).forEach(g => recentGames.push({ ...g, session_s: lastSession[g.game_id] }));
-  recentGames.splice(6);
-  const topH = (mpWeek[0] && mpWeek[0].seconds) || 1;
+  const recentGames = recentGamesOf(wk, mineP, recentP);
   const comm = (h.most_played || []).slice(0, 6);
   const commTop = (comm[0] && comm[0].minutes) || 1;
   const newsSide = news.slice(0, 3).map(n => `<a href="${esc(n.url)}"><div class="th">${newsThumb(n.image)}</div><div><div class="d">${esc(newsDate(n.at))} · ${esc(n.kind)}</div><h4>${esc(n.title)}</h4></div></a>`).join("");
@@ -1693,28 +1809,6 @@ pages.home = async () => {
       <li><span class="n">3</span><div><b>Add friends and gaming preferences <span class="mut">(optional)</span></b><p>You can add friends by username and set genres, region and when you usually play whenever you like.</p><a class="lnk" href="/settings">Set gaming preferences →</a></div></li>
     </ol></section>` : "";
 
-  const weekCard = `<section class="yw${newUser ? " empty" : ""}${weekEmpty ? " week-empty" : ""}">
-    ${newUser ? "" : `<div class="art" style="background-image:url(${gartUrl((wk && wk.top_game && wk.top_game.game_id) || (recentGames[0] && recentGames[0].game_id) || "")})"></div><div class="fd"></div>`}
-    <div class="in">
-      <div class="me"><a class="av${newUser ? " init" : ""}" href="/u/${encodeURIComponent(u.handle)}" aria-label="View ${esc(u.display_name || u.handle)}'s profile">${newUser ? esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase()) : avatar(sessionAvatar(mineP, u), 64)}</a><div class="feat-id">
-        <a class="nm" href="/u/${encodeURIComponent(u.handle)}">${esc(u.display_name || u.handle)} <small>@${esc(u.handle)}</small></a>
-        <a class="go" href="/u/${encodeURIComponent(u.handle)}">View profile →</a>
-        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
-        <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
-        <div class="wl">${esc(range)}</div>
-        ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
-      </div></div>
-      <div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
-        <div class="bars">${barsHtml(days, weekEmpty ? 36 : 70)}</div>
-        ${weekEmpty ? `<p class="empty-note week-empty-note">No hours in the past 7 days. ${connected ? "Play a game with Fraglink running and today's bar will fill in." : `Install the desktop app and play a game to start tracking. <a href="/download">Download Fraglink</a>`}</p>` : ""}
-        <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span class="${dayStamp(d) ? "today" : ""}">${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
-      </div>
-      <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
-        ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
-        <div class="appstat"><i class="sdot${connected ? "" : " off"}"></i><span>${appLine}${knownApp || connected ? "" : ""}</span><span class="trk${tracking || connected ? "" : " off"}">${trackLabel}</span></div>
-      </div>
-    </div></section>`;
-
   const friendRows = friends.slice(0, 5).map(f => {
     const p = f.presence || { status: "offline" };
     const st = p.game_name ? "game" : p.status === "away" ? "away" : p.status === "offline" || !p.status ? "off" : "on";
@@ -1722,6 +1816,9 @@ pages.home = async () => {
     const badge = f.avatar ? avatar(f.avatar, 36) : esc((f.display_name || f.handle || "?").slice(0, 1).toUpperCase());
     return `<div class="fi"><span class="favl">${badge}<i class="pd ${st}"></i></span><div><div class="who"><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></div><div class="what"><span>${what}</span></div></div><div class="when"></div></div>`;
   }).join("");
+
+  const weekData = { u, h, wk, mineP, recentP, deviceOn };
+  const weekCard = weekCardHtml(weekData);
 
   inn.innerHTML = `<div class="wrap">${onboard}${weekCard}
     <div class="homegrid"><div class="hcol">
@@ -1777,6 +1874,7 @@ pages.home = async () => {
     location.href = "/friends";
   });
   fillDownload();
+  watchWeekCard(inn, weekData, weekCard);
 };
 
 pages.download = async () => {

@@ -110,11 +110,20 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
         e
     })?
     .flatten();
+    // Has this account ever had the app? A device sign-in (remembered on the user) or any
+    // session the app recorded.
+    let had_app: bool = sqlx::query_scalar(
+        "SELECT app_linked_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions WHERE user_id = $1)
+         FROM users WHERE id = $1",
+    )
+    .bind(user)
+    .fetch_one(&st.db)
+    .await?;
     Ok(json!({
         "state": state,
         "heartbeat_at": row.as_ref().map(|(_, hb, _)| hb),
         "version": version,
-        "known": device_seen.is_some() || version.is_some(),
+        "known": had_app || device_seen.is_some() || version.is_some(),
     }))
 }
 
@@ -167,9 +176,10 @@ async fn home_week(
         Duration::from_secs(600),
     )?;
     let tz = crate::week::zone(&st, Some(a.user.id), q.tz.as_deref()).await;
-    Ok(Json(
-        week_json(&st, a.user.id, &tz, chrono::Utc::now()).await?,
-    ))
+    let mut week = week_json(&st, a.user.id, &tz, chrono::Utc::now()).await?;
+    // your own app state, so the home page can follow it with one request
+    week["client"] = desktop_client_state(&st, a.user.id).await?;
+    Ok(Json(week))
 }
 
 fn hm(min: i64) -> String {
