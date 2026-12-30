@@ -3,14 +3,12 @@
    Main window laid out at the reference's native 290x381 px, then
    scaled with CSS zoom (--z). Palette sampled from the user's photo.
    ===================================================================== */
-@font-face { font-family: "FL Tahoma"; src: url(fonts/tahoma.ttf); font-weight: normal; }
 /* Brand lettering: Russo One (SIL OFL 1.1), bundled in fonts/ */
 @font-face { font-family: "Fraglink Russo"; src: url(fonts/RussoOne-Regular.ttf); }
-@font-face { font-family: "FL Tahoma"; src: url(fonts/tahomabd.ttf); font-weight: bold; }
 :root {
   --z: 2;
-  --vfont: Verdana, "DejaVu Sans", "FL Tahoma", sans-serif;
-  --font: Tahoma, "FL Tahoma", Verdana, "Segoe UI", Arial, sans-serif;
+  --vfont: Verdana, "DejaVu Sans", sans-serif;
+  --font: Tahoma, Verdana, "Segoe UI", Arial, sans-serif;
   /* sampled palette (see the private palette notes) */
   --desk-1: #5c79b1; --desk-2: #7f9dcf; --desk-3: #6a88ba;
   --list-bg: #000; --cyan: #04c1fa; --grey-txt: #bdbfbf;
@@ -613,7 +611,7 @@ body.compare .xf-app { left: 0 !important; top: 0 !important; }
 body.sig-only { background: #000; } body.sig-only #desktop, body.sig-only #taskbar { display: none; }
 .sig-host { position: absolute; left: 0; top: 0; } .sig-host .sig { display: block; }
 
-/* disable fi/fl ligatures in bundled Tahoma clone */
+/* disable fi/fl ligatures */
 *{font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0;}
 .sf-kv { display: flex; justify-content: space-between; gap: 8px; margin: 3px 0 2px; }
 .sf-kv b { font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -1369,7 +1369,7 @@
     'about': async () => { let v = ''; try { const st = await FLB.settings(); v = `${devVer(st.version)}${st.sim ? ' (simulation mode)' : ''}`; } catch (e) {}
       notice('About Fraglink', `<div class="about-box"><img class="about-lock" src="brand/v28-lockup.svg" alt="Fraglink" draggable="false"><b class="about-ver">Fraglink ${esc(v)}</b><div class="about-slogan">Time well played.</div>
         <p>Track your game hours and see what friends are playing.</p><p class="about-c">\u00a9 2026 Lucrona. All rights reserved.</p>
-        <p class="about-credits">Logo: <i>Split Orbit</i>. Fonts: Saira Expanded, Russo One (SIL OFL 1.1), Wine Tahoma clone (LGPL).</p></div>`); },
+        <p class="about-credits">Logo: <i>Split Orbit</i>. Fonts: Saira Expanded, Russo One (SIL OFL 1.1).</p></div>`); },
     'chat': () => { const f = friendsNow().find(x => x.id === state.sel); if (f && f.real) return; openChat(state.sel); },
     'join': () => notice('Join Game', 'Joining friends arrives with friends in a later update.'),
     'clear-sel': () => { state.sel = null; render(); },

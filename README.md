@@ -70,7 +70,7 @@ More server env vars and API notes: [`apps/server/README.md`](apps/server/README
 
 Third-party components keep their own licences:
 
-- App fonts: Russo One (SIL OFL 1.1) and the Wine Tahoma replacement fonts (LGPL 2.1 or later).
+- App fonts: Russo One (SIL OFL 1.1).
 - Website fonts: Space Grotesk and IBM Plex (SIL OFL 1.1).
 - Current Split Orbit logo: lettering from Saira Expanded Bold (SIL OFL 1.1), converted to outlines. The older chain-link wordmark, still used in the app, uses Russo One lettering.
 - Website country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT, see `apps/site-web/static/flags/LICENSE.txt`).
