@@ -135,9 +135,30 @@ pub fn cookie_value(headers: &axum::http::HeaderMap, name: &str) -> Option<Strin
         .map(|(_, v)| v.to_string())
 }
 
+/// The desktop app's version from its user agent (`fraglink-desktop/1.2.3`), if it
+/// is a plain version string.
+pub fn desktop_version(headers: &axum::http::HeaderMap) -> Option<&str> {
+    let v = headers
+        .get(header::USER_AGENT)?
+        .to_str()
+        .ok()?
+        .strip_prefix("fraglink-desktop/")?
+        .split(' ')
+        .next()?;
+    let ok = v.len() <= 40
+        && v.starts_with(|c: char| c.is_ascii_digit())
+        && v.chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'));
+    ok.then_some(v)
+}
+
+/// `app_version` is what [`desktop_version`] read from the request; it is kept on
+/// device sign-ins only. A changed version is written at most once a minute, so a
+/// client switching user agents can't force a write on every request.
 pub async fn user_for_token(
     state: &AppState,
     token: &str,
+    app_version: Option<&str>,
 ) -> ApiResult<Option<(User, Uuid, String)>> {
     let row: Option<(Uuid, String, Uuid, String, String, String)> = sqlx::query_as(
         "SELECT t.id, t.kind, u.id, u.email, u.handle, u.display_name
@@ -154,11 +175,16 @@ pub async fn user_for_token(
         return Ok(None);
     };
     crate::hq::lift_if_expired(state, id).await?;
+    let app_version = app_version.filter(|_| kind == "device");
     sqlx::query(
-        "UPDATE auth_tokens SET last_used_at = now()
-         WHERE id = $1 AND last_used_at < now() - interval '5 minutes'",
+        "UPDATE auth_tokens SET last_used_at = now(), app_version = coalesce($2, app_version)
+         WHERE id = $1 AND (last_used_at < now() - interval '5 minutes'
+                            OR ($2::text IS NOT NULL AND app_version IS DISTINCT FROM $2
+                                AND (app_version IS NULL
+                                     OR last_used_at < now() - interval '1 minute')))",
     )
     .bind(tid)
+    .bind(app_version)
     .execute(&state.db)
     .await?;
     Ok(Some((
@@ -181,7 +207,7 @@ impl FromRequestParts<AppState> for AuthUser {
         state: &AppState,
     ) -> Result<Self, Self::Rejection> {
         let (token, via_cookie) = bearer_or_cookie(parts).ok_or_else(AppError::unauthorized)?;
-        let (user, token_id, kind) = user_for_token(state, &token)
+        let (user, token_id, kind) = user_for_token(state, &token, desktop_version(&parts.headers))
             .await?
             .ok_or_else(AppError::unauthorized)?;
         if kind == "device" && web_only(&parts.method, parts.uri.path()) {

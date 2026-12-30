@@ -1017,7 +1017,7 @@ async fn auth_for_ws(st: &AppState, headers: &HeaderMap, q: &WsAuth) -> Result<A
         (None, Some(x)) => x,
         (None, None) => return Err(AppError::unauthorized()),
     };
-    let (user, token_id, kind) = auth::user_for_token(st, &token)
+    let (user, token_id, kind) = auth::user_for_token(st, &token, auth::desktop_version(headers))
         .await?
         .ok_or_else(AppError::unauthorized)?;
     Ok(AuthUser {
