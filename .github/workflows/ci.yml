@@ -80,6 +80,7 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
       - name: Build installers (unsigned; update files signed with the updater key)
+        id: build
         working-directory: apps/desktop
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -102,7 +103,11 @@ jobs:
           }
           $m | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM target/release/bundle/nsis/latest.json
           Get-Content target/release/bundle/nsis/latest.json
+      # Both uploads also run when a check after the build fails, so the files can
+      # be inspected. latest.json is then not written, so publish-update.sh
+      # refuses to publish that run.
       - name: Upload installers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v5
         with:
           name: fraglink-windows-installers-${{ github.sha }}
@@ -113,6 +118,7 @@ jobs:
             target/release/bundle/msi/*.msi
           if-no-files-found: error
       - name: Upload portable exe
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v5
         with:
           name: fraglink-windows-exe-${{ github.sha }}

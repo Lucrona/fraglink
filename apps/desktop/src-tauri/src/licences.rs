@@ -44,6 +44,25 @@ pub fn export(dir: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
 
+    /// The MSI installs each resource under its source file name, so a resource
+    /// cannot be renamed through `bundle.resources`.
+    #[test]
+    fn installer_resources_keep_their_source_file_names() {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let resources = conf["bundle"]["resources"].as_object().unwrap();
+        for (source, target) in resources {
+            let target = Path::new(target.as_str().unwrap());
+            assert_eq!(
+                Path::new(source).file_name(),
+                target.file_name(),
+                "{source}"
+            );
+        }
+        assert_eq!(resources["gen/LICENSE.txt"], "LICENSE.txt");
+        assert_eq!(include_str!("../gen/LICENSE.txt"), FILES[0].1);
+    }
+
     #[test]
     fn exports_every_file_and_never_overwrites() {
         let dir = std::env::temp_dir().join(format!("fraglink-licences-{}", std::process::id()));
