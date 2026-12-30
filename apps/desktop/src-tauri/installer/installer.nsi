@@ -692,6 +692,10 @@ Section Install
     File /a "/oname={{this.[1]}}" "{{no-escape @key}}"
   {{/each}}
 
+  ; Fraglink: remove the licence file of the Wine fonts, which older builds
+  ; installed and are no longer shipped. Updates install over the old folder.
+  Delete "$INSTDIR\fonts\LICENSE-wine-tahoma.txt"
+
   ; Copy external binaries
   {{#each binaries}}
     File /a "/oname={{this}}" "{{no-escape @key}}"

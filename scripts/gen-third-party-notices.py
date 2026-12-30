@@ -21,7 +21,6 @@ import json
 import os
 import pathlib
 import re
-import struct
 import subprocess
 import sys
 
@@ -169,28 +168,6 @@ def standard_text(crates: list[dict], licence: str) -> str:
     sys.exit(f"cannot find {name}/{file} for the {licence} text; update STANDARD")
 
 
-def vera_notice() -> str:
-    """The Bitstream Vera notice, read from the name table of a font in this repo."""
-    data = (ROOT / "apps/server/assets/DejaVuSans.ttf").read_bytes()
-    for i in range(struct.unpack(">H", data[4:6])[0]):
-        tag, _, offset, _ = struct.unpack(">4sIII", data[12 + i * 16:28 + i * 16])
-        if tag != b"name":
-            continue
-        _, count, strings = struct.unpack(">HHH", data[offset:offset + 6])
-        for j in range(count):
-            platform, _, _, name_id, length, start = struct.unpack(
-                ">6H", data[offset + 6 + j * 12:offset + 18 + j * 12])
-            if name_id != 13:
-                continue
-            raw = data[offset + strings + start:offset + strings + start + length]
-            text = raw.decode("utf-16-be" if platform in (0, 3) else "latin-1")
-            head, tail = "Bitstream Vera Fonts Copyright", "Arev Fonts Copyright"
-            if head in text and tail in text:
-                section = text[text.index(head):text.index(tail)]
-                return "\n".join(line.rstrip() for line in section.split("\n")).strip()
-    sys.exit("Bitstream Vera notice not found in DejaVuSans.ttf")
-
-
 def section(title: str, body: str) -> str:
     return f"{RULE}\n{title}\n{RULE}\n\n{body}\n"
 
@@ -243,22 +220,9 @@ Russo One, by Jovanny Lemonad
     File: fonts/RussoOne-Regular.ttf (inside fraglink.exe)
     Licence: SIL Open Font License 1.1, full text below.
     Also used for the lettering of the older chain-link Fraglink wordmark,
-    which the app still shows in places.
-
-Wine project Tahoma replacement fonts
-    Files: fonts/tahoma.ttf and fonts/tahomabd.ttf (inside fraglink.exe)
-    Copyright (c) 2004 Larry Snyder, based on Bitstream Vera Sans,
-    Copyright (c) 2003 by Bitstream, Inc.
-    Licence: GNU Lesser General Public License, version 2.1 or later,
-    full text below. The Bitstream Vera notice follows it.
-    The fonts are included unchanged. Their source is in the Wine project,
-    https://gitlab.winehq.org/wine/wine (fonts/tahoma.sfd and
-    fonts/tahomabd.sfd). tahoma.ttf matches Wine commit e2cbfb68 and
-    tahomabd.ttf matches Wine commit a04343a4."""),
+    which the app still shows in places."""),
 
         section("Russo One: SIL Open Font License 1.1", read(fonts / "RussoOne-OFL.txt")),
-        section("Wine fonts: GNU Lesser General Public License 2.1", read(fonts / "LICENSE-wine-tahoma.txt")),
-        section("Wine fonts: Bitstream Vera notice", vera_notice()),
 
         section("Logo lettering", """\
 The current Split Orbit logo uses lettering from Saira Expanded Bold, converted
