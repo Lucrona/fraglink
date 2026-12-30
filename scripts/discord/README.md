@@ -5,6 +5,19 @@ It posts only **Features**, **Improvements** and **Fixes**. Server, infrastructu
 deploy, admin/HQ and uncategorised items go to the private log and are never sent. Nothing is
 posted when there's nothing public.
 
+**What a post shows.** Up to 6 highlights, taken from Features, then Improvements, then Fixes (all
+of them when there are 6 or fewer), then a count of the rest (`Plus 2 more improvements and 3
+fixes`) and `Full changelog: https://playfraglink.com/changelog`. Long text is split across
+messages, never cut.
+
+`post_release.py` should build its embed from the same functions instead of its own "up to 8"
+list, "...and N more" and "Full release notes" link:
+
+```python
+public, _ = post_changelog.split(items, strict=True)
+descriptions = post_changelog.chunk(post_changelog.highlight_lines(public), 4096)  # [] if nothing
+```
+
 ```sh
 python3 scripts/discord/post_changelog.py entry.json --dry-run   # show the split, write nothing
 python3 scripts/discord/post_changelog.py entry.json --discord-dir /path/to/discord

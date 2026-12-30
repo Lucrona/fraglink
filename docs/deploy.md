@@ -35,6 +35,10 @@ The public changelog only holds what players notice, under Features, Improvement
   `apps/site-web/pages/changelog.html`; it has no entries of its own. Server, infrastructure,
   security, deploy and admin/HQ work goes in **Private notes**, which only admins can read.
   An entry with nothing public is never published.
-- **App releases:** in `CHANGELOG.md`, keep player-facing bullets under New, Changes and Fixes,
-  and everything else under `### Internal`.
-- **Discord:** post with [`scripts/discord/post_changelog.py`](../scripts/discord/README.md).
+- **App releases:** `CHANGELOG.md` and GitHub release notes hold only player-facing notes, under
+  Features, Improvements and Fixes. Internal notes go to the private log and are never committed.
+- **GitHub release:** draft it by hand with the output of
+  `python3 scripts/release_notes.py <version>` as the body. It only prints. Anything private,
+  unknown or technical is left out and listed on stderr, so read the warnings.
+- **Discord:** post with [`scripts/discord/post_changelog.py`](../scripts/discord/README.md). A post
+  shows up to 6 highlights, counts the rest and links to the full changelog.

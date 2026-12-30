@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
 """Post a changelog entry to Discord #changelog, keeping the private part private.
 
-Only what players notice is posted, under Features, Improvements and Fixes. Everything else
-(server, infrastructure, security, deploy, admin/HQ, and anything with a missing or unknown
+Only what players notice is posted, under Features, Improvements and Fixes: up to 6 highlights,
+a count of the rest and a link to the full changelog. Everything else
+(server,infrastructure, security, deploy, admin/HQ, and anything with a missing or unknown
 category) is appended to the operator's private log and never sent anywhere.
 
     post_changelog.py ENTRY.json|ENTRY.md [--dry-run]
@@ -40,6 +41,8 @@ PRIVATE_LOG = os.path.join(PRIVATE_DIR, "changelog-private.md")
 STATE_FILE = os.path.join(PRIVATE_DIR, "changelog-post-state.json")
 LIMIT = 2000  # Discord's message length
 HOOK = "Fraglink Releases"
+HIGHLIGHTS = 6  # bullets shown in a post; the rest are counted
+CHANGELOG_URL = "https://playfraglink.com/changelog"
 
 PUBLIC = {"feature": "Features", "improvement": "Improvements", "fix": "Fixes"}
 PRIVATE = ("server", "infrastructure", "security", "deploy", "admin")
@@ -466,7 +469,8 @@ def parse_release_notes(body):
                 hide(level=7)
                 keep(line)
             else:
-                joined = line.strip().lstrip("-*+ ")
+                # only list markers: a leading "**" is the text's own bold
+                joined = re.sub(r"^(?:[-*+](?:[ \t]+|$))+", "", line.strip())
                 marked = _marked_private(joined)
                 if marked and bullet[0] in PUBLIC:
                     bullet[0] = marked
@@ -489,17 +493,49 @@ def parse_release_notes(body):
     return [tuple(i) for i in items]
 
 
-def messages(title, public, limit=LIMIT):
-    """The Discord message(s) for the public part; empty when there is nothing to say.
+def highlights(public, most=HIGHLIGHTS):
+    """(the first `most` bullets as {heading: [text]}, a "Plus ..." line for the rest or "").
 
-    A line longer than a message carries on in the next one; no text is dropped."""
-    if not public:
+    Features come first, then Improvements, then Fixes."""
+    shown, rest, room = {}, [], most
+    for category, heading in PUBLIC.items():
+        texts = public.get(heading) or []
+        take = texts[:room]
+        room -= len(take)
+        if take:
+            shown[heading] = take
+        hidden = len(texts) - len(take)
+        if hidden:
+            rest.append((hidden, category if hidden == 1 else heading.lower()))
+    # "more" goes on every part but the last: "Plus 2 more improvements and 3 fixes"
+    parts = [f"{n} {'more ' if i == 0 or i < len(rest) - 1 else ''}{noun}"
+             for i, (n, noun) in enumerate(rest)]
+    if len(parts) > 1:
+        parts[-2:] = [f"{parts[-2]} and {parts[-1]}"]
+    return shown, f"Plus {', '.join(parts)}" if parts else ""
+
+
+def highlight_lines(public):
+    """The body of a #changelog post, one line each; empty when there is nothing public."""
+    shown, plus = highlights(public)
+    if not shown:
         return []
-    lines = [f"**{title}**"] if title else []
-    for heading in PUBLIC.values():
-        if public.get(heading):
-            lines.append(f"**{heading}**")
-            lines.extend(f"- {t}" for t in public[heading])
+    lines = []
+    for heading, texts in shown.items():
+        lines.append(f"**{heading}**")
+        lines.extend(f"- {t}" for t in texts)
+    if plus:
+        lines.append(plus)
+    lines.append(f"Full changelog: {CHANGELOG_URL}")
+    return lines
+
+
+def chunk(lines, limit=LIMIT):
+    """Lines packed into texts of at most `limit` characters.
+
+    A longer line carries on in the next one; no text is dropped."""
+    if not lines:
+        return []
     out, cur = [], ""
     pieces = []
     for line in lines:
@@ -518,6 +554,16 @@ def messages(title, public, limit=LIMIT):
             cur = f"{cur}\n{line}" if cur else line
     out.append(cur)
     return out
+
+
+def messages(title, public, limit=LIMIT):
+    """The Discord message(s) for the public part; empty when there is nothing to say.
+
+    Shows highlights and a link to the rest. Long text is split, never cut."""
+    lines = highlight_lines(public)
+    if lines and title:
+        lines.insert(0, f"**{title}**")
+    return chunk(lines, limit)
 
 
 def load(path):

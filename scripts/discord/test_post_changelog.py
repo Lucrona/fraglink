@@ -10,6 +10,8 @@ import unittest
 
 import post_changelog as pc
 
+LINK = "Full changelog: https://playfraglink.com/changelog"
+
 NOTES = """## [1.2.0] - 2026-12-30
 ### New
 - Friends can see the track you play
@@ -300,7 +302,8 @@ class Split(unittest.TestCase):
         out = pc.messages("T", {"Fixes": [words, "last"]})
         self.assertGreater(len(out), 2)
         self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
-        self.assertEqual(" ".join(out).split(), f"**T** **Fixes** - {words} - last".split())
+        self.assertEqual(" ".join(out).split(),
+                         f"**T** **Fixes** - {words} - last {LINK}".split())
         # nothing to break on: cut mid-word, still losing nothing
         solid = "q" * 4500
         out = pc.messages("", {"Fixes": [solid]})
@@ -313,6 +316,62 @@ class Split(unittest.TestCase):
         self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
         self.assertNotIn("Features", out[0])
         self.assertEqual(pc.messages("T", {}), [])
+        self.assertEqual(pc.messages("T", {"Fixes": []}), [])
+
+    def test_highlight_counts(self):
+        def make(features=0, improvements=0, fixes=0):
+            counts = {"Features": features, "Improvements": improvements, "Fixes": fixes}
+            return {h: [f"{h} {i}" for i in range(n)] for h, n in counts.items() if n}
+
+        for public, shown, plus in [
+            (make(), 0, ""),
+            (make(fixes=1), 1, ""),
+            (make(features=3), 3, ""),
+            (make(2, 2, 2), 6, ""),
+            (make(fixes=6), 6, ""),
+            (make(fixes=7), 6, "Plus 1 more fix"),
+            (make(fixes=8), 6, "Plus 2 more fixes"),
+            (make(features=7), 6, "Plus 1 more feature"),
+            (make(features=8), 6, "Plus 2 more features"),
+            (make(improvements=7), 6, "Plus 1 more improvement"),
+            (make(6, 1), 6, "Plus 1 more improvement"),
+            (make(6, 2, 3), 6, "Plus 2 more improvements and 3 fixes"),
+            (make(4, 3, 1), 6, "Plus 1 more improvement and 1 fix"),
+            (make(7, 2, 3), 6, "Plus 1 more feature, 2 more improvements and 3 fixes"),
+            (make(8, 0, 1), 6, "Plus 2 more features and 1 fix"),
+        ]:
+            lines = pc.highlight_lines(public)
+            self.assertEqual(sum(x.startswith("- ") for x in lines), shown, public)
+            self.assertEqual([x for x in lines if x.startswith("Plus ")], [plus] if plus else [])
+            if shown:
+                self.assertEqual(lines[-1], LINK)
+            else:
+                self.assertEqual(lines, [])
+
+    def test_highlight_order_and_message(self):
+        public = {"Fixes": ["f1", "f2"], "Features": ["a", "b", "c"], "Improvements": ["i1", "i2"]}
+        self.assertEqual(pc.messages("T", public), [
+            "**T**\n**Features**\n- a\n- b\n- c\n**Improvements**\n- i1\n- i2\n**Fixes**\n- f1\n"
+            f"Plus 1 more fix\n{LINK}"])
+
+    def test_nested_bold_keeps_its_markers(self):
+        notes = "### Fixes\n- Games:\n  - **Civilization VII** fixed"
+        public, _ = pc.split(pc.parse_release_notes(notes), strict=True)
+        self.assertEqual(public, {"Fixes": ["Games: **Civilization VII** fixed"]})
+        notes = "### Fixes\n- Parent\n  - **Security:** Rotate signing credentials"
+        self.assertNotIn("Rotate", str(pc.split(pc.parse_release_notes(notes), strict=True)[0]))
+
+    def test_every_real_changelog_bullet_is_public(self):
+        """CHANGELOG.md holds only player notes: nothing under another heading, tag or label."""
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "CHANGELOG.md"),
+                  encoding="utf-8") as f:
+            sections = f.read().split("\n## [")[1:]
+        for section in sections:
+            public, _ = pc.split(pc.parse_release_notes("## [" + section))
+            # sub-bullets join the one above, so only unindented ones count
+            self.assertEqual(sum(map(len, public.values())),
+                             sum(x.startswith("- ") for x in section.split("\n")),
+                             section.split("\n")[0])
 
 
 class Post(unittest.TestCase):
@@ -344,7 +403,7 @@ class Post(unittest.TestCase):
         for expected in ["posted", "already"]:
             self.assertEqual(pc.post({"key": "long"}, [("fix", text)], self.send, **self.kw), expected)
         self.assertGreater(len(self.sent), 1)
-        self.assertTrue(self.sent[-1].endswith("the-end"))
+        self.assertTrue(self.sent[-1].endswith(f"the-end\n{LINK}"))
         self.assertEqual(" ".join(self.sent).split().count("word"), 1000)
 
     def test_private_only_posts_nothing(self):
