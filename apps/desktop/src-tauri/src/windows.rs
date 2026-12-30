@@ -82,6 +82,27 @@ pub fn side_extra(app: &AppHandle) -> f64 {
 const TOAST_W: f64 = 283.0 + 8.0;
 const TOAST_H: f64 = 90.0 + 8.0;
 
+/// The theme ids the UI knows; anything else is shown as Cobalt ("blue").
+fn theme_id(saved: Option<&str>) -> &'static str {
+    match saved {
+        Some("charcoal") => "charcoal",
+        Some("flat-navy") => "flat-navy",
+        Some("flat-grey") => "flat-grey",
+        _ => "blue",
+    }
+}
+
+/// A page URL carrying the saved theme, so `theme-boot.js` can apply it before the first
+/// paint. Reads the setting only; it never rewrites it.
+fn themed(app: &AppHandle, page: &str) -> WebviewUrl {
+    let state = app.state::<AppState>();
+    let e = state.engine.lock_ok();
+    let saved = e.tracker.store.get_setting("theme").ok().flatten();
+    let sep = if page.contains('?') { '&' } else { '?' };
+    let theme = theme_id(saved.as_deref());
+    WebviewUrl::App(format!("{page}{sep}theme={theme}").into())
+}
+
 /// A "1"/"0" checkbox setting from Options.
 pub fn flag(app: &AppHandle, key: &str) -> bool {
     let state = app.state::<AppState>();
@@ -135,7 +156,7 @@ fn work_area_logical(app: &AppHandle) -> (f64, f64) {
 }
 
 fn create_main(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
-    let cfg = app
+    let mut cfg = app
         .config()
         .app
         .windows
@@ -143,6 +164,7 @@ fn create_main(app: &AppHandle) -> tauri::Result<tauri::WebviewWindow> {
         .find(|w| w.label == "main")
         .cloned()
         .ok_or(tauri::Error::WindowNotFound)?;
+    cfg.url = themed(app, "index.html");
     let b = WebviewWindowBuilder::from_config(app, &cfg)?;
     *app.state::<AppState>().side_open.lock_ok() = false;
     let (bw, bh) = dark_base(app);
@@ -218,7 +240,7 @@ pub fn show_splash(app: &AppHandle) {
         if app.get_webview_window("splash").is_some() {
             return;
         }
-        let r = WebviewWindowBuilder::new(app, "splash", WebviewUrl::App("splash.html".into()))
+        let r = WebviewWindowBuilder::new(app, "splash", themed(app, "splash.html"))
             .title("Fraglink")
             .inner_size(SPLASH_W, SPLASH_H)
             .decorations(false)
@@ -307,7 +329,7 @@ pub fn show_options(app: &AppHandle, page: Option<String>) {
             return;
         }
         let (ow, oh) = work_area_logical(app);
-        let r = WebviewWindowBuilder::new(app, "options", WebviewUrl::App(url.into()))
+        let r = WebviewWindowBuilder::new(app, "options", themed(app, &url))
             .title("Fraglink Options")
             .decorations(false)
             .inner_size(600.0_f64.min(ow), 580.0_f64.min(oh))
@@ -382,18 +404,17 @@ pub fn show_toast(app: &AppHandle, mut payload: ToastPayload) {
             return;
         }
         let (w, h) = (TOAST_W, TOAST_H);
-        let mut builder =
-            WebviewWindowBuilder::new(app, "toast", WebviewUrl::App("toast.html".into()))
-                .title("Fraglink")
-                .inner_size(w, h)
-                .decorations(false)
-                .transparent(true)
-                .shadow(false)
-                .resizable(false)
-                .always_on_top(true)
-                .skip_taskbar(true)
-                .focused(false)
-                .visible(true);
+        let mut builder = WebviewWindowBuilder::new(app, "toast", themed(app, "toast.html"))
+            .title("Fraglink")
+            .inner_size(w, h)
+            .decorations(false)
+            .transparent(true)
+            .shadow(false)
+            .resizable(false)
+            .always_on_top(true)
+            .skip_taskbar(true)
+            .focused(false)
+            .visible(true);
         if let Ok(Some(m)) = app.primary_monitor() {
             let sf = m.scale_factor();
             let wa = m.work_area();
@@ -421,6 +442,16 @@ pub fn show_toast(app: &AppHandle, mut payload: ToastPayload) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unknown_saved_themes_are_cobalt() {
+        for id in ["blue", "charcoal", "flat-navy", "flat-grey"] {
+            assert_eq!(theme_id(Some(id)), id);
+        }
+        for old in [None, Some(""), Some("Charcoal"), Some("crimson")] {
+            assert_eq!(theme_id(old), "blue");
+        }
+    }
 
     #[test]
     fn saved_size_is_clamped_to_the_minimum() {
