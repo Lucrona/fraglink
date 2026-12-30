@@ -1,11 +1,10 @@
 //! Staff-started catalogue banner backfill: one pick query, no auto-start,
 //! stop/resume, miss backoff, off switch, and a disk cap.
+//! Restarts are in `art_backfill_resume.rs`.
 mod common;
 use axum::http::StatusCode;
 use common::*;
-use fraglink_server::art_backfill::{
-    pause_on_boot, pick_due, pick_sql_count, reset_pick_sql_count, status,
-};
+use fraglink_server::art_backfill::{pick_due, pick_sql_count, reset_pick_sql_count};
 use serde_json::json;
 use sqlx::PgPool;
 use std::collections::HashMap;
@@ -151,44 +150,6 @@ async fn pick_query_count_is_constant_regardless_of_queue_size(pool: PgPool) {
         large_queries, small_queries,
         "a 10,000-row queue must not issue more pick queries than a 50-row queue"
     );
-}
-
-#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
-async fn new_state_does_not_start_a_run_and_boot_marks_it_stopped(pool: PgPool) {
-    sqlx::query(
-        "INSERT INTO art_backfill_run (status, started_by, remaining)
-         VALUES ('running', 'old', 12)",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
-        "INSERT INTO art_backfill_queue (game_id, state, next_due_at)
-         VALUES ('left_over', 'pending', '-infinity')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-
-    let st = state(pool.clone());
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let mid = status(&st).await.unwrap();
-    assert_eq!(
-        mid["worker_alive"], false,
-        "AppState::new must not spawn a backfill worker: {mid}"
-    );
-    let before = status(&st).await.unwrap();
-    assert_eq!(before["status"], "running");
-    assert_eq!(before["can_resume"], false);
-
-    pause_on_boot(&st).await;
-    tokio::time::sleep(Duration::from_millis(80)).await;
-    let after = status(&st).await.unwrap();
-    assert_eq!(after["status"], "stopped");
-    assert_eq!(after["remaining"], 12);
-    assert_eq!(after["can_resume"], true);
-    assert_eq!(after["can_start"], true);
-    assert_eq!(after["worker_alive"], false);
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]

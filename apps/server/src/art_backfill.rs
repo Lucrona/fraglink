@@ -1,10 +1,11 @@
 //! Staff-started walk of catalogue games that have no /games banner.
 //!
-//! Nothing starts on its own. An admin clicks "Fetch all missing" (or Resume)
+//! A run only begins when an admin clicks "Fetch all missing" (or Resume)
 //! on the Missing artwork page. The next due game is picked with one indexed
 //! query against `art_backfill_queue`. Failed looks write a `.miss` and are
 //! not tried again this run (and a fresh miss is not retried in a tight loop).
-//! After a process restart a running job is marked stopped; staff can resume it.
+//! A run that was going when the process stopped (a deploy, a crash) carries on by
+//! itself after the next boot. A run staff stopped stays stopped.
 
 use crate::admin::bad;
 use crate::error::ApiResult;
@@ -78,23 +79,26 @@ impl Status {
     }
 }
 
-/// After a process start: a job that was running is stopped, not resumed.
-pub async fn pause_on_boot(st: &AppState) {
-    let res = sqlx::query(
-        "UPDATE art_backfill_run SET status = 'stopped', updated_at = now()
-         WHERE status = 'running'",
-    )
-    .execute(&st.db)
-    .await;
-    match res {
-        Ok(r) if r.rows_affected() > 0 => {
+/// Boot-resumed runs wait this many pacing intervals (a minute at the default 5 s) before
+/// the first fetch, so the games list is loaded and a quick restart loop can't hammer.
+const BOOT_SETTLE_PACES: u64 = 12;
+
+/// After a process start: the latest run, if it was still going, gets its worker back.
+/// Stopped and finished runs are left alone, as is everything when the feature is off.
+pub async fn resume_on_boot(st: &AppState) {
+    if !st.cfg.art_backfill {
+        return;
+    }
+    match current(st).await {
+        Ok(s) if s.status == "running" => {
             tracing::info!(
-                "art backfill: marked {} running job(s) stopped after restart",
-                r.rows_affected()
+                remaining = s.remaining,
+                "art backfill: resuming after restart"
             );
+            spawn_worker_after(st, st.cfg.art_backfill_every_secs * BOOT_SETTLE_PACES);
         }
-        Err(e) => tracing::debug!("art backfill boot: {e}"),
         Ok(_) => {}
+        Err(e) => tracing::warn!("art backfill boot: {}", e.message),
     }
 }
 
@@ -154,7 +158,8 @@ pub async fn start(st: &AppState, by: &str) -> ApiResult<Value> {
         return Ok(cur.json());
     }
     if cur.status == "running" && !cur.worker_alive {
-        // DB said running but no worker (should not happen after pause_on_boot).
+        // Running in the database but with no worker here (for example the feature was
+        // switched off at boot): give it one.
         return resume(st, by).await;
     }
     let queued = build_queue(st).await?;
@@ -289,58 +294,84 @@ async fn build_queue(st: &AppState) -> ApiResult<usize> {
 }
 
 fn spawn_worker(st: &AppState) {
+    spawn_worker_after(st, 0);
+}
+
+/// Start the one worker (a no-op while one exists), after `delay_secs`.
+fn spawn_worker_after(st: &AppState, delay_secs: u64) {
     if !st.cfg.art_backfill {
         return;
     }
     if st.art_backfill.worker.swap(true, Ordering::SeqCst) {
         return;
     }
-    let gen = st.art_backfill.gen.load(Ordering::SeqCst);
     let st = st.clone();
     tokio::spawn(async move {
-        let mut since_log = 0u64;
+        let gen = st.art_backfill.gen.load(Ordering::SeqCst);
+        if delay_secs == 0 || wait_or_stop(&st, gen, delay_secs).await {
+            work(&st, gen).await;
+        }
         loop {
-            if !alive(&st, gen).await {
+            st.art_backfill.worker.store(false, Ordering::SeqCst);
+            // A Resume or Start that arrived while this worker was still winding down
+            // found it busy, so look once more before leaving.
+            let wanted = matches!(current(&st).await, Ok(s) if s.status == "running");
+            if !wanted || st.art_backfill.worker.swap(true, Ordering::SeqCst) {
                 break;
             }
-            match step(&st).await {
-                Ok(Step::Did) => {
-                    since_log += 1;
-                    if since_log.is_multiple_of(25) {
-                        if let Ok(s) = current(&st).await {
-                            tracing::info!(
-                                done = s.done,
-                                found = s.found,
-                                failed = s.failed,
-                                remaining = s.remaining,
-                                "art backfill: progress"
-                            );
-                        }
-                    }
-                    if !wait_or_stop(&st, gen).await {
-                        break;
+            let gen = st.art_backfill.gen.load(Ordering::SeqCst);
+            // keep the pacing across the hand-over
+            if wait_or_stop(&st, gen, st.cfg.art_backfill_every_secs).await {
+                work(&st, gen).await;
+            }
+        }
+    });
+}
+
+/// Fetch until the run stops or finishes, or a newer generation takes over.
+async fn work(st: &AppState, gen: u64) {
+    let every = st.cfg.art_backfill_every_secs;
+    let mut since_log = 0u64;
+    loop {
+        if !alive(st, gen).await {
+            break;
+        }
+        match step(st).await {
+            Ok(Step::Did) => {
+                since_log += 1;
+                if since_log.is_multiple_of(25) {
+                    if let Ok(s) = current(st).await {
+                        tracing::info!(
+                            done = s.done,
+                            found = s.found,
+                            failed = s.failed,
+                            remaining = s.remaining,
+                            "art backfill: progress"
+                        );
                     }
                 }
-                Ok(Step::Idle) => {
-                    if pending_count(&st).await.unwrap_or(1) == 0 {
-                        let _ = finish(&st).await;
-                        tracing::info!("art backfill: finished");
-                        break;
-                    }
-                    if !wait_or_stop(&st, gen).await {
-                        break;
-                    }
+                if !wait_or_stop(st, gen, every).await {
+                    break;
                 }
-                Err(e) => {
-                    tracing::debug!("art backfill: {e}");
-                    if !wait_or_stop(&st, gen).await {
-                        break;
-                    }
+            }
+            Ok(Step::Idle) => {
+                if pending_count(st).await.unwrap_or(1) == 0 {
+                    let _ = finish(st).await;
+                    tracing::info!("art backfill: finished");
+                    break;
+                }
+                if !wait_or_stop(st, gen, every).await {
+                    break;
+                }
+            }
+            Err(e) => {
+                tracing::debug!("art backfill: {e}");
+                if !wait_or_stop(st, gen, every).await {
+                    break;
                 }
             }
         }
-        st.art_backfill.worker.store(false, Ordering::SeqCst);
-    });
+    }
 }
 
 enum Step {
@@ -434,8 +465,7 @@ async fn alive(st: &AppState, gen: u64) -> bool {
     }
 }
 
-async fn wait_or_stop(st: &AppState, gen: u64) -> bool {
-    let secs = st.cfg.art_backfill_every_secs;
+async fn wait_or_stop(st: &AppState, gen: u64, secs: u64) -> bool {
     if secs == 0 {
         return alive(st, gen).await;
     }

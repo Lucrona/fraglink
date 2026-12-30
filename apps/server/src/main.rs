@@ -31,9 +31,6 @@ async fn main() -> anyhow::Result<()> {
     );
     let listener = tokio::net::TcpListener::bind(&bind).await?;
     let state = AppState::new(db, cfg);
-    // A run that was in progress is left stopped; staff can resume it.
-    // Do not spawn a worker here — nothing starts on its own.
-    fraglink_server::art_backfill::pause_on_boot(&state).await;
     fraglink_server::presence::reset_all(&state)
         .await
         .map_err(|e| anyhow::anyhow!(e.message))?;
@@ -41,6 +38,8 @@ async fn main() -> anyhow::Result<()> {
     tokio::spawn(fraglink_server::game_history::watch_external_edits(
         state.clone(),
     ));
+    // An artwork fetch that was running when the last process stopped carries on.
+    fraglink_server::art_backfill::resume_on_boot(&state).await;
     tokio::spawn(fraglink_server::account::purge_loop(state.clone()));
     tokio::spawn(fraglink_server::alerts::run(state.clone()));
     tokio::spawn(fraglink_server::hq_history::run(state.clone()));

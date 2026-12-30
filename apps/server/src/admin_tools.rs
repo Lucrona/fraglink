@@ -23,7 +23,7 @@ use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::{DateTime, NaiveDate, Utc};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
@@ -1528,7 +1528,12 @@ async fn open_session_close(
 // ---------------------------------------------------------------------------
 // Health
 
+/// Where the dumps are. Only shown: the folder is closed to the web server.
 const BACKUP_DIR: &str = "/var/backups/fraglink";
+/// The nightly dump is late once the newest one is older than this.
+const BACKUP_STALE_HOURS: i64 = 30;
+/// The summary is a few hundred bytes; anything far bigger isn't ours.
+const BACKUP_STATUS_MAX: u64 = 64 * 1024;
 
 fn mtime(p: &std::path::Path) -> Option<DateTime<Utc>> {
     std::fs::metadata(p)
@@ -1537,37 +1542,60 @@ fn mtime(p: &std::path::Path) -> Option<DateTime<Utc>> {
         .map(DateTime::<Utc>::from)
 }
 
-/// Newest database dump in the backup folder, plus how many dumps are there.
-fn backups(dir: &str) -> Value {
-    let rd = match std::fs::read_dir(dir) {
-        Ok(rd) => rd,
-        Err(e) => {
-            let why = match e.kind() {
-                std::io::ErrorKind::NotFound => "folder not found".to_string(),
-                std::io::ErrorKind::PermissionDenied => {
-                    "no permission to read the folder".to_string()
-                }
-                k => k.to_string(),
-            };
-            return json!({ "dir": dir, "readable": false, "error": why });
+/// The summary `deploy/fraglink-backup.sh` writes after each successful run.
+#[derive(Deserialize)]
+struct BackupStatus {
+    count: u64,
+    newest: Option<BackupDump>,
+    written_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct BackupDump {
+    name: String,
+    modified: DateTime<Utc>,
+    bytes: u64,
+}
+
+fn read_backup_status(path: &std::path::Path) -> Result<BackupStatus, String> {
+    let why = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => "no backup summary yet".to_string(),
+        std::io::ErrorKind::PermissionDenied => {
+            "no permission to read the backup summary".to_string()
+        }
+        k => format!("can't read the backup summary: {k}"),
+    };
+    let meta = std::fs::metadata(path).map_err(why)?;
+    if !meta.is_file() || meta.len() > BACKUP_STATUS_MAX {
+        return Err("the backup summary isn't valid".into());
+    }
+    let text = std::fs::read(path).map_err(why)?;
+    let s: BackupStatus =
+        serde_json::from_slice(&text).map_err(|_| "the backup summary isn't valid".to_string())?;
+    if s.count > 0 && s.newest.is_none() {
+        return Err("the backup summary isn't valid".into());
+    }
+    Ok(s)
+}
+
+/// Newest database dump and how many there are. `readable: false` when the summary can't
+/// be trusted; `stale` and `warning` when the newest dump is overdue.
+fn backups(status: &std::path::Path, now: DateTime<Utc>) -> Value {
+    let s = match read_backup_status(status) {
+        Ok(s) => s,
+        Err(why) => {
+            return json!({ "dir": BACKUP_DIR, "readable": false, "error": why, "warning": why });
         }
     };
-    let mut dumps: Vec<(DateTime<Utc>, String, u64)> = rd
-        .filter_map(|e| e.ok())
-        .filter_map(|e| {
-            let name = e.file_name().to_string_lossy().to_string();
-            if !name.ends_with(".dump") {
-                return None;
-            }
-            let m = e.metadata().ok()?;
-            Some((DateTime::<Utc>::from(m.modified().ok()?), name, m.len()))
-        })
-        .collect();
-    dumps.sort_by_key(|a| std::cmp::Reverse(a.0));
-    let newest = dumps
-        .first()
-        .map(|(t, n, b)| json!({ "name": n, "modified": t, "bytes": b }));
-    json!({ "dir": dir, "readable": true, "count": dumps.len(), "newest": newest })
+    let age = s.newest.as_ref().map(|n| now - n.modified);
+    let stale = age.is_some_and(|a| a > chrono::Duration::hours(BACKUP_STALE_HOURS));
+    let warning = match age {
+        None => Some("no backup found".to_string()),
+        Some(a) if stale => Some(format!("newest backup is {} hours old", a.num_hours())),
+        Some(_) => None,
+    };
+    json!({ "dir": BACKUP_DIR, "readable": true, "count": s.count, "newest": s.newest,
+            "written_at": s.written_at, "stale": stale, "warning": warning })
 }
 
 /// `GET /api/v1/admin/health`: one page to see whether the server is well.
@@ -1581,7 +1609,7 @@ async fn health(State(st): State<AppState>, s: Staff) -> ApiResult<Json<Value>> 
             .fetch_all(&st.db)
             .await?;
     let now = Utc::now();
-    let jobs_json: Vec<Value> = jobs
+    let mut jobs_json: Vec<Value> = jobs
         .iter()
         .map(|(j, run, ok, d)| {
             let failing = ok.is_none_or(|o| o < *run);
@@ -1619,13 +1647,23 @@ async fn health(State(st): State<AppState>, s: Staff) -> ApiResult<Json<Value>> 
         sqlx::query_scalar("SELECT max(sent_at) FROM alert_log WHERE ok")
             .fetch_one(&st.db)
             .await?;
+    let backups = backups(&st.cfg.backup_status, now);
+    // HQ and Admin both count late jobs, so an overdue dump is also listed as one.
+    if backups["stale"] == true {
+        let at = &backups["newest"]["modified"];
+        jobs_json.push(
+            json!({ "job": "database_backup", "last_run_at": at, "last_ok_at": at,
+                "detail": backups["warning"], "failing": false, "scheduled": true,
+                "stale": true }),
+        );
+    }
     let errors = crate::admin::recent_errors().await;
     Ok(Json(json!({
         "version": env!("CARGO_PKG_VERSION"),
         "started_at": crate::admin::STARTED.get().map(|t| now - chrono::Duration::from_std(t.elapsed()).unwrap_or_default()),
         "deploy": { "binary_at": binary_at, "site_at": site_at },
         "migration": migration.map(|(v, d, at)| json!({ "version": v, "description": d, "installed_on": at })),
-        "backups": backups(BACKUP_DIR),
+        "backups": backups,
         "jobs": jobs_json,
         "errors": errors,
         "email": {
@@ -1750,6 +1788,56 @@ async fn bulk_preview(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn backup_summary_is_read_and_late_or_broken_ones_warn() {
+        use chrono::{Duration, TimeZone, Utc};
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("status.json");
+        let now = Utc.with_ymd_and_hms(2026, 12, 30, 12, 0, 0).unwrap();
+        let summary = |hours: i64| {
+            let at = (now - Duration::hours(hours)).to_rfc3339();
+            format!(
+                r#"{{"count":14,"newest":{{"name":"fraglink-1.dump","modified":"{at}","bytes":2048}},"written_at":"{at}"}}"#
+            )
+        };
+        let read = |text: &str| {
+            std::fs::write(&file, text).unwrap();
+            super::backups(&file, now)
+        };
+
+        let missing = super::backups(&file, now);
+        assert_eq!(missing["readable"], false);
+        assert_eq!(missing["error"], "no backup summary yet");
+
+        let ok = read(&summary(9));
+        assert_eq!(ok["readable"], true);
+        assert_eq!(ok["count"], 14);
+        assert_eq!(ok["newest"]["name"], "fraglink-1.dump");
+        assert_eq!(ok["newest"]["bytes"], 2048);
+        assert_eq!(ok["stale"], false);
+        assert!(ok["warning"].is_null());
+        assert_eq!(ok["dir"], "/var/backups/fraglink");
+
+        assert_eq!(read(&summary(30))["stale"], false);
+        let late = read(&summary(31));
+        assert_eq!(late["stale"], true);
+        assert_eq!(late["warning"], "newest backup is 31 hours old");
+
+        for bad in [
+            "",
+            "{",
+            "[]",
+            r#"{"count":1,"newest":null,"written_at":"2026-12-30T00:00:00Z"}"#,
+            r#"{"count":1,"newest":{"name":"a","modified":"yesterday","bytes":1},"written_at":"2026-12-30T00:00:00Z"}"#,
+        ] {
+            assert_eq!(read(bad)["readable"], false, "{bad}");
+        }
+        assert_eq!(read(&"x".repeat(70_000))["readable"], false);
+        let none = read(r#"{"count":0,"newest":null,"written_at":"2026-12-30T00:00:00Z"}"#);
+        assert_eq!(none["count"], 0);
+        assert_eq!(none["warning"], "no backup found");
+    }
+
     #[test]
     fn banned_words_are_caught() {
         assert!(super::banned_words("Now like XFire"));

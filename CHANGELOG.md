@@ -6,9 +6,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Features
+- Your activity on game pages: your playtime, past 7 days, last played, recent sessions and the friends who play, shown when you are signed in.
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
+- Game pages show Latest news and Game info side by side, header art is no longer cropped, and the hours figure is labelled Community total.
+- A friend's current game has its icon and links to the game page on the home and profile Friends cards.
+- Report profile and Report profile picture are now in the ··· menu next to Share.
 - Profile location and country flag now show in About, and only when you have set them.
 - The profile Miniprofile, signature image and embed codes now live on the Media tab.
 - Profile connection icons keep their square badges and show a verified tick.
@@ -27,6 +31,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- The Games list shows its rows sooner, and its game icons are the right size on phones.
+- Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.
 - Release dates on the website no longer show a day early.
 - Game page artwork shows the whole picture instead of being cropped.

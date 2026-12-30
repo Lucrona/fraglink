@@ -330,6 +330,13 @@ function gameMetaHtml(g) {
   const rows = [["Genre", g && genreLabel(g.genre || g.genres)], ["Developer", g && g.developer], ["Released", g && releaseYear(g.release_date)]].filter(([, v]) => v && String(v).trim() && v !== "—");
   return `<dl class="gmeta" id="ap-meta"${rows.length ? "" : " hidden"}>${rows.map(([k, v]) => `<div><dt>${k}</dt><dd>${esc(String(v).trim())}</dd></div>`).join("")}</dl>`;
 }
+/* A friend's current game: 20px icon (letter when there is none) and name, one link to the game
+   page. Unlisted games, and names the server withholds, stay as the plain text it sent. */
+function friendGameHtml(id, name) {
+  const href = String(id || "").startsWith("manual:") ? "" : gameHref(id, name);
+  if (!href) return esc(name || "");
+  return `<a class="glink fgame" href="${href}" title="${esc(name || "")}">${icon(id, name)}<span>${esc(name || "")}</span></a>`;
+}
 function iconLink(id, name, cls, slug) {
   const inner = icon(id, name, cls);
   const href = gameHref(id, name, slug);
@@ -1679,6 +1686,24 @@ function watchWeekCard(root, data, html) {
   weekWatchStop = stop;
 }
 
+/* The order /friends/page lists them in (in a game, online, away, the rest; then by name), so a
+   live update from /friends shows the same five as the first paint. */
+function homeFriendOrder(list) {
+  const rank = f => { const p = f.presence || {}, here = p.status === "online" || p.status === "away"; return here && p.game_name ? 0 : p.status === "online" ? 1 : p.status === "away" ? 2 : 3; };
+  const name = f => String(f.display_name || "").toLowerCase();
+  return (list || []).slice().sort((x, y) => rank(x) - rank(y) || (name(x) < name(y) ? -1 : name(x) > name(y) ? 1 : 0));
+}
+const homeGameIds = list => (list || []).slice(0, 5).map(f => f.presence && f.presence.game_id);
+function homeFriendRows(list) {
+  return (list || []).slice(0, 5).map(f => {
+    const p = f.presence || { status: "offline" };
+    const st = p.game_name ? "game" : p.status === "away" ? "away" : p.status === "offline" || !p.status ? "off" : "on";
+    const what = p.game_name ? friendGameHtml(p.game_id, p.game_name) : listenText(p) ? listenStatusHtml(listenText(p)) : (p.status === "away" ? "Away" : p.status === "online" ? "Online" : "Offline");
+    const badge = f.avatar ? avatar(f.avatar, 36) : esc((f.display_name || f.handle || "?").slice(0, 1).toUpperCase());
+    return `<div class="fi"><span class="favl">${badge}<i class="pd ${st}"></i></span><div><div class="who"><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></div><div class="what"><span>${what}</span></div></div><div class="when"></div></div>`;
+  }).join("");
+}
+
 pages.home = async () => {
   fillDownload();
   const u = token() ? me() : null;
@@ -1781,7 +1806,8 @@ pages.home = async () => {
     wk && wk.games ? wk.games.map(g => g.game_id) : [],
     mineP && mineP.games ? mineP.games.map(g => g.game_id) : [],
     recentP && recentP.games ? recentP.games.map(g => g.game_id) : [],
-    mineP && mineP.recent ? mineP.recent.map(r => r.game_id) : []
+    mineP && mineP.recent ? mineP.recent.map(r => r.game_id) : [],
+    homeGameIds(fl && fl.friends)
   );
   await loadIcons(ids);
   const totalMin = (h.me && h.me.total_min) || (mineP && mineP.overall && mineP.overall.total_min) || 0;
@@ -1813,13 +1839,7 @@ pages.home = async () => {
       <li><span class="n">3</span><div><b>Add friends and gaming preferences <span class="mut">(optional)</span></b><p>You can add friends by username and set genres, region and when you usually play whenever you like.</p><a class="lnk" href="/settings">Set gaming preferences →</a></div></li>
     </ol></section>` : "";
 
-  const friendRows = friends.slice(0, 5).map(f => {
-    const p = f.presence || { status: "offline" };
-    const st = p.game_name ? "game" : p.status === "away" ? "away" : p.status === "offline" || !p.status ? "off" : "on";
-    const what = p.game_name ? esc(p.game_name) : listenText(p) ? listenStatusHtml(listenText(p)) : (p.status === "away" ? "Away" : p.status === "online" ? "Online" : "Offline");
-    const badge = f.avatar ? avatar(f.avatar, 36) : esc((f.display_name || f.handle || "?").slice(0, 1).toUpperCase());
-    return `<div class="fi"><span class="favl">${badge}<i class="pd ${st}"></i></span><div><div class="who"><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a></div><div class="what"><span>${what}</span></div></div><div class="when"></div></div>`;
-  }).join("");
+  const friendRows = homeFriendRows(friends);
 
   const weekData = { u, h, wk, mineP, recentP, deviceOn };
   const weekCard = weekCardHtml(weekData);
@@ -1859,16 +1879,35 @@ pages.home = async () => {
       </div></section>
     </aside></div></div>`;
 
-  $$("[data-ff]", inn).forEach(b => b.addEventListener("click", () => {
-    $$("[data-ff]", inn).forEach(x => x.classList.toggle("on", x === b));
-    const mode = b.dataset.ff;
+  let shownFriends = friends, friendPaint = 0;
+  const filterFriends = () => {
+    const on = $("[data-ff].on", inn), mode = on ? on.dataset.ff : "all";
     $$("[data-friends] .fi", inn).forEach((row, i) => {
-      const f = friends[i], p = (f && f.presence) || {};
+      const f = shownFriends[i], p = (f && f.presence) || {};
       const online = p.status && p.status !== "offline";
       const game = !!p.game_name;
       row.hidden = mode === "online" ? !online : mode === "game" ? !game : false;
     });
+  };
+  $$("[data-ff]", inn).forEach(b => b.addEventListener("click", () => {
+    $$("[data-ff]", inn).forEach(x => x.classList.toggle("on", x === b));
+    filterFriends();
   }));
+  onFriendsLive(async live => {
+    const raw = live.list && live.list.friends, feed = $("[data-friends]", inn);
+    if (!raw || !feed) return;
+    const list = homeFriendOrder(raw);
+    const n = ++friendPaint;
+    await loadIcons(homeGameIds(list));
+    if (n !== friendPaint || !feed.isConnected) return; // a newer update is on its way
+    const focused = feed.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
+    shownFriends = list;
+    feed.innerHTML = homeFriendRows(list);
+    const count = $(".friends-n", inn); if (count) count.textContent = `(${live.list.all || list.length})`;
+    filterFriends();
+    const again = focused && $$("a", feed).find(a => a.getAttribute("href") === focused);
+    if (again) again.focus({ preventScroll: true });
+  });
   const obHide = $("[data-ob-hide]", inn);
   if (obHide) obHide.addEventListener("click", () => { localStorage.setItem(obStore, "1"); const box = $(".onboard", inn); if (box) box.remove(); });
   const addFriend = $("[data-add-friend]", inn);
@@ -1962,8 +2001,6 @@ pages.games = async () => {
     pager.hidden = true;
     return;
   }
-  await loadIcons(all.slice(0, 40).map(g => g.id));
-
   const filtered = () => {
     const term = fold((q && q.value) || "");
     const gen = genreSel && genreSel.value;
@@ -1977,12 +2014,13 @@ pages.games = async () => {
     }
     return rows;
   };
-  const render = async () => {
+  let painted = 0;
+  const render = () => {
+    const mine = ++painted;
     const rows = filtered();
     const pagesN = Math.max(1, Math.ceil(rows.length / PER));
     if (page > pagesN) page = pagesN;
     const slice = rows.slice((page - 1) * PER, page * PER);
-    await loadIcons(slice.map(g => g.id));
     const top = Math.max(1, ...rows.map(g => hours[g.id] || 0));
     const weeklySort = ((sortSel && sortSel.value) || "week") === "week";
     if (view === "grid") {
@@ -2000,6 +2038,14 @@ pages.games = async () => {
           return `<tr><td class="rk">${rank}</td><td class="g"><div class="gi">${icon(g.id, g.name, "ic")}<span class="gname-m">${gameLink(g.id, g.name, g.slug)}<span class="gsub-m">${esc(sub)}</span></span></div></td><td class="gen">${esc(g.genre || "—")}</td><td class="plat">${esc(g.plat || "Windows")}</td><td class="bar"><div class="hb">${mins ? `<i class="${idx === 0 && ranked ? "top" : ""}" style="width:${Math.max(3, Math.round(mins / top * 100))}%"></i>` : ""}</div></td><td class="n${mins ? "" : " dim"}">${mins ? (mins / 60).toFixed(1) + " h" : "–"}</td></tr>`;
         }).join("") || `<tr><td colspan="6" class="empty">No games match.</td></tr>`}
       </tbody></table>`;
+      // Rows show at once with letters; icons fill in when they arrive.
+      loadIcons(slice.map(g => g.id)).then(() => {
+        if (mine !== painted) return;
+        $$("table.gl td.g > .gi", list).forEach((box, i) => {
+          const g = slice[i];
+          if (g && iconCache[g.id] && box.firstElementChild) box.firstElementChild.outerHTML = icon(g.id, g.name, "ic");
+        });
+      });
     }
     const from = rows.length ? (page - 1) * PER + 1 : 0, to = Math.min(page * PER, rows.length);
     pager.hidden = false;
@@ -2073,6 +2119,63 @@ let gpResize = null;
 /* Staff-verified tick: the same mark and wording as the desktop app. */
 const VTICK_TIP = "Fraglink has verified this game's details and confirmed that playtime tracking works.";
 const VTICK = `<i class="vtick" title="${VTICK_TIP.replace("'", "&#39;")}" aria-label="${VTICK_TIP.replace("'", "&#39;")}" role="img"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="#3b82f6" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8.2l2 2 4-4.2"/></svg></i>`;
+/* ---------- game page: "Your activity" (signed in only) ---------- */
+const clock = iso => new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", hour12: true, timeZone: ZONE }).format(new Date(iso));
+/* "21 Dec", with the year once it is not this one. */
+const actDate = iso => (dayKey(iso).slice(0, 4) === dayKey(Date.now()).slice(0, 4) ? dateFmt : fullDate).format(new Date(iso));
+function yourActivityHtml(name, a) {
+  if (!a.played) {
+    return `<section class="ya-none" aria-label="Your activity"><div><b>You haven't tracked ${esc(name)} yet</b><p>Launch the game with the Fraglink desktop app running to record your sessions here.</p></div>${a.app_linked ? "" : `<a class="btn pri" href="/download">Download Fraglink</a>`}</section>`;
+  }
+  const wow = a.game_id === "wow" || a.game_id === "wow_forever";
+  const week = weekHours(a);
+  const stat = (v, l) => `<div><b>${v}</b><span>${l}</span></div>`;
+  const sessions = (a.recent || []).length ? `<div><div class="ya-h">Recent sessions</div><ul class="ya-sess">${a.recent.map(r => `<li><span class="d">${actDate(r.started_at)} · ${clock(r.started_at)}</span><span class="h">${durShort(r.duration_s)}</span></li>`).join("")}</ul></div>` : "";
+  const friends = (a.friends || []).length ? `<div class="ya-fr"><div class="ya-h" title="Only friends whose game history is visible to you are shown.">Friends who play</div>${a.friends.map(f => {
+    const nm = f.display_name || f.handle, href = "/u/" + encodeURIComponent(f.handle);
+    return `<div class="fr"><a href="${href}" tabindex="-1" aria-hidden="true">${friendListAvatar(f.avatar, 28, f.handle, nm)}</a><a href="${href}">${esc(nm)}</a><span class="hrs">${totalLabel(f.total_min)}</span></div>`;
+  }).join("")}</div>` : "";
+  return `<section class="panel ya" aria-label="Your activity">
+    <h2><span class="tab">Your activity</span><a class="more gp-allnews" href="/u/${encodeURIComponent(a.handle)}/activity">View my activity →</a></h2>
+    <div class="body">
+      <div class="ya-stats">
+        ${stat(totalLabel(a.total_min), wow ? "Your playtime (incl. /played)" : "Your playtime")}
+        ${stat(week === "–" ? "0 h" : week, "Past 7 days")}
+        ${stat(a.last_played_at ? actDate(a.last_played_at) : "–", "Last played")}
+        ${stat(a.last_session_s ? durShort(a.last_session_s) : "–", "Last session")}
+      </div>
+      ${sessions || friends ? `<div class="ya-cols">${sessions}${friends}</div>` : ""}
+      ${wow ? `<div class="ya-foot"><a href="/connect/wow${a.game_id === "wow_forever" ? "?version=forever" : ""}">Import WoW /played →</a><a href="/connect/battlenet">Linked characters →</a></div>` : ""}
+    </div>
+  </section>`;
+}
+function hideYourActivity() {
+  $$("[data-ya]").forEach(box => { box.hidden = true; box.innerHTML = ""; });
+}
+// Signed out or switched account in another tab, or back to a page kept from before that.
+let yaShownFor = null;
+addEventListener("storage", e => { if ((e.key === TK || e.key === null) && token() !== yaShownFor) hideYourActivity(); });
+addEventListener("pageshow", e => { if (e.persisted && token() !== yaShownFor) hideYourActivity(); });
+let yaAsked = null; // one request per page view, shared by the page's own redraws
+async function showYourActivity(root, slug, d) {
+  const t = token();
+  if (!t || !me()) return;
+  let asked = yaAsked, a;
+  try {
+    if (!asked || asked.key !== t + slug) asked = yaAsked = { key: t + slug, answer: api("/games/page/" + encodeURIComponent(slug) + "/me?tz=" + encodeURIComponent(TZ)) };
+    a = await asked.answer;
+  } catch (e) { if (yaAsked === asked) yaAsked = null; return; }
+  const box = $("[data-ya]", root);
+  // signed out (or another account) while we waited, or the page was redrawn
+  if (!box || token() !== t || a.game_id !== d.game_id) return;
+  box.innerHTML = yourActivityHtml(d.name, a);
+  box.hidden = false;
+  yaShownFor = t;
+  // the compact prompt takes the place of an empty community stats block
+  const empty = $(".gp-stats-empty", root);
+  if (!a.played && empty) empty.remove();
+}
+
 pages.game = async () => {
   const root = document.querySelector("[data-game-root]");
   if (!root) return;
@@ -2110,7 +2213,7 @@ pages.game = async () => {
     const imported = !!(s.has_imported || s.total_minutes > s.tracked_minutes);
     const note = imported ? `Includes imported${s.tracked_minutes > 0 ? ` · ${gpTime(s.tracked_minutes)} tracked on Fraglink` : ""}` : "";
     stats = `<div class="stats gp-stats" aria-label="Game stats">
-        <div><b>${gpTime(s.total_minutes)}</b><span>${imported ? "Total hours" : "Hours tracked on Fraglink"}</span>${note ? `<small class="gp-sup">${note}</small>` : ""}</div>
+        <div><b>${gpTime(s.total_minutes)}</b><span>Community total</span>${note ? `<small class="gp-sup">${note}</small>` : ""}</div>
         <div><b>${nf.format(s.players_this_week || 0)}</b><span>Players</span><small class="gp-sup">Past 7 days</small></div>
         <div><b>${nf.format(s.sessions || 0)}</b><span>${s.sessions === 1 ? "Tracked session" : "Tracked sessions"}</span></div>
       </div>`;
@@ -2140,11 +2243,11 @@ pages.game = async () => {
   }).join("");
   const news = newsItems
     ? `<section class="panel">
-        <h2><span class="tab">News</span>${d.news_source && d.news_source.trim().toLowerCase() !== "news" ? `<span class="more">${esc(d.news_source)}</span>` : ""}<a class="more gp-allnews" href="/news">All news →</a></h2>
+        <h2><span class="tab">Latest news</span>${d.news_source && d.news_source.trim().toLowerCase() !== "news" ? `<span class="more">${esc(d.news_source)}</span>` : ""}<a class="more gp-allnews" href="/news">All news →</a></h2>
         <div class="body"><ul class="g-upd">${newsItems}</ul></div>
       </section>`
     : `<section class="panel">
-        <h2><span class="tab">News</span></h2>
+        <h2><span class="tab">Latest news</span></h2>
         <div class="body"><p class="empty">No news for this game yet.</p></div>
       </section>`;
   const info = d.info || {};
@@ -2166,6 +2269,7 @@ pages.game = async () => {
       ${store}
     </div>
   </section>
+  <div data-ya hidden></div>
   ${stats}
   <div class="g2v">
     <div class="col stack">${top}${news}</div>
@@ -2195,6 +2299,7 @@ pages.game = async () => {
       img.replaceWith(Object.assign(document.createElement("span"), { className: "g-letter", textContent: (d.name || "?").trim().charAt(0).toUpperCase() || "?" }));
     });
   }
+  showYourActivity(root, slug, d);
   const thin = !d.description && !(info.developer || info.publisher || info.release_date || info.genres || info.platforms) && !(d.news || []).length;
   const tries = Number(root.getAttribute("data-gp-tries") || "0");
   if (thin && tries < 2) {
@@ -2680,7 +2785,8 @@ pages.profile = async () => {
   }).join("")}</div>` : "";
   const np = "";
   const sec = (title, body, right, cls, id) => `<section class="card sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><div class="ch"><h2>${title}</h2>${right ? `<span class="more">${right}</span>` : ""}</div>${body}</section>`;
-  const report = !self && token() ? `<div class="avlinks">${p.avatar && p.avatar.kind === "upload" ? `<a href="#" class="report" data-report>Report picture</a>` : ""}<a href="#" class="report flagit" data-report-profile>&#9873; Report this profile</a></div>` : "";
+  // Reporting lives behind "···": only signed in, on someone else's profile.
+  const pmore = !self && token() ? `<span class="pmore"><button type="button" class="btn pmore-btn" aria-haspopup="menu" aria-expanded="false" aria-label="More profile actions">&#8943;</button><div class="pmore-menu" role="menu" aria-label="Profile actions" hidden><button type="button" role="menuitem" tabindex="-1" data-report-profile>Report profile</button>${p.avatar && p.avatar.kind === "upload" ? `<button type="button" role="menuitem" tabindex="-1" data-report>Report profile picture</button>` : ""}</div></span>` : "";
   const kpi = `<div class="kpi">${p.history_visible ? `<div><b>${total > 0 && total < 60 ? "&lt;1" : nf.format(Math.round(total / 60))}</b><span>Total hours</span></div><div${p.overall.week_label ? ` title="Tracked hours, ${esc(p.overall.week_label)}"` : ""}><b>${p.overall.tenths_7d != null ? (p.overall.tenths_7d / 10).toFixed(1) : hrsShort(p.overall.minutes_7d)}</b><span>Past 7 days</span></div>` : ""}${self || Array.isArray(p.friends) ? `<a href="${self ? "/friends" : "#friends"}" class="kf"><b>${p.friend_count}</b><span>Friends</span></a>` : `<div><b>${p.friend_count}</b><span>Friends</span></div>`}</div>`;
   const nick = p.display_name || p.handle, prevs = (p.previous_names || []).filter(n => n.toLowerCase() !== nick.toLowerCase() && n.toLowerCase() !== p.handle.toLowerCase());
   const loc = p.location || p.country ? [p.location ? esc(p.location) : esc(countryName(p.country)), flag(p.country)].filter(Boolean).join(" ") : "";
@@ -2692,9 +2798,9 @@ pages.profile = async () => {
       <div class="pinfo"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
         <div class="status hero-status${line.kind === "listen" ? " listen" : ""}" title="${esc(line.title)}">${presenceMark(line, pres)}${presenceHtml(line)}</div>
         <div class="meta">${[p.member_since ? "Member since " + fullDate.format(new Date(p.member_since)) : "", p.friend_count != null ? p.friend_count + " friend" + (p.friend_count === 1 ? "" : "s") : ""].filter(Boolean).join(" · ")}</div>
-        ${links}${report}
+        ${links}
       </div>
-      <div class="pright"><div class="pacts">${actions}</div>
+      <div class="pright"><div class="pacts">${actions}${pmore}</div>
         <div class="pstats">${p.history_visible ? `<div><b>${total > 0 && total < 60 ? "&lt;1" : nf.format(Math.round(total / 60))}<small class="hrs-suf">hrs</small></b><span>Total hours</span></div><div><b>${p.overall.tenths_7d != null ? (p.overall.tenths_7d / 10).toFixed(1) : hrsShort(p.overall.minutes_7d)}</b><span>Past 7 days</span></div>` : ""}<div><b>${nf.format(p.games_total || (p.games || []).length)}</b><span>Games</span></div></div>
       </div>
     </div>
@@ -2830,7 +2936,7 @@ pages.profile = async () => {
     const name = f.display_name || f.handle;
     const href = `/u/${encodeURIComponent(f.handle)}`;
     let label = "Offline", cls = "off", title = "", raw = false;
-    if (f.game_name) { label = f.game_name; cls = "ingame"; }
+    if (f.game_name) { label = friendGameHtml(f.game_id, f.game_name); cls = "ingame"; raw = true; }
     else {
       const listen = f.status !== "offline" ? listenOf(f) : "";
       if (listen) { label = listenStatusHtml(listen); cls = "listen"; title = "Listening to " + listen; raw = true; }
@@ -2838,7 +2944,7 @@ pages.profile = async () => {
       else if (f.status === "away") { label = "Away"; cls = "away"; }
     }
     const badge = f.avatar ? friendListAvatar(f.avatar, 36, f.handle, name) : `<span class="fav c${(name.length % 4) + 1}">${esc((name || "?").slice(0, 1).toUpperCase())}</span>`;
-    return `<div class="fr"><a href="${href}">${badge}</a><a href="${href}">${esc(name)}</a><span class="st ${cls}"${title ? ` title="${esc(title)}"` : ""}>${raw ? label : esc(label)}</span></div>`;
+    return `<div class="fr pfr"><a href="${href}">${badge}</a><a href="${href}">${esc(name)}</a><span class="st ${cls}"${title ? ` title="${esc(title)}"` : ""}>${raw ? label : esc(label)}</span></div>`;
   };
   const friendCap = () => overviewMobile() ? 5 : 8;
   const friendBody = list => `<div>${list.length ? list.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`;
@@ -2882,6 +2988,7 @@ pages.profile = async () => {
   }));
   WOWAV.fill(root, p.handle);
   wireConnIcons(root);
+  wireProfileMenu(root);
   const onTab = $(".stabs a.on", root);
   if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
   if (wowc) pullFreshWowCards();
@@ -2993,6 +3100,42 @@ pages.profile = async () => {
     if (head) head.addEventListener("click", () => rigBox.classList.toggle("open"));
   }
 };
+/* The profile's "···" menu: arrows move, Enter/Space use an item (they are buttons), Escape
+   closes and returns to "···", a click or tap anywhere else closes. */
+function wireProfileMenu(root) {
+  const wrap = $(".pmore", root);
+  if (!wrap) return;
+  const btn = $(".pmore-btn", wrap), menu = $(".pmore-menu", wrap), items = $$('[role="menuitem"]', menu);
+  const outside = e => { if (!wrap.isConnected || !wrap.contains(e.target)) close(false); };
+  const escape = e => { if (e.key === "Escape") { e.preventDefault(); close(true); } };
+  const close = refocus => {
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape);
+    if (refocus) btn.focus();
+  };
+  const open = at => {
+    const share = $(".share-menu", root); if (share) share.remove();
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    if (at != null) items[at].focus();
+  };
+  // detail is 0 for a keyboard "click", which moves into the menu
+  btn.addEventListener("click", e => { if (menu.hidden) open(e.detail === 0 ? 0 : null); else close(false); });
+  btn.addEventListener("keydown", e => {
+    if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+    e.preventDefault(); open(e.key === "ArrowDown" ? 0 : items.length - 1);
+  });
+  menu.addEventListener("keydown", e => {
+    const at = items.indexOf(document.activeElement), n = items.length;
+    const to = e.key === "ArrowDown" ? (at + 1) % n : e.key === "ArrowUp" ? (at - 1 + n) % n : e.key === "Home" ? 0 : e.key === "End" ? n - 1 : -1;
+    if (to >= 0) { e.preventDefault(); items[to].focus(); }
+    else if (e.key === "Tab") close(false);
+  });
+}
 function rank(p) { return !p ? 0 : p.status === "online" ? (p.game_name ? 3 : 2) : p.status === "away" ? 1 : 0; }
 function friendRow(f, opts) {
   const p = f.presence || {};
@@ -3652,7 +3795,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
   if (f) Promise.resolve(f()).catch(e => { console.error(e); }).finally(ready); else ready();
   // keep the header in sync with the real account (handle/display name changes)
-  if (token() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(token(), { id: m.user.id, handle: m.user.handle, display_name: m.user.display_name, email: m.user.email, staff_role: m.user.staff_role || null, avatar: m.user.avatar, email_verified: m.user.email_verified, mail_live: m.user.mail_live, timezone: m.user.timezone || null }); renderHeader(); verifyBar(); /* saved zone changed (another device, or first visit after sign-in): redraw with it */ if ((m.user.timezone || null) !== SAVED0 && okZone(m.user.timezone || "UTC")) location.reload(); }).catch(() => { if (!token()) renderHeader(); });
+  if (token() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(token(), { id: m.user.id, handle: m.user.handle, display_name: m.user.display_name, email: m.user.email, staff_role: m.user.staff_role || null, avatar: m.user.avatar, email_verified: m.user.email_verified, mail_live: m.user.mail_live, timezone: m.user.timezone || null }); renderHeader(); verifyBar(); /* saved zone changed (another device, or first visit after sign-in): redraw with it */ if ((m.user.timezone || null) !== SAVED0 && okZone(m.user.timezone || "UTC")) location.reload(); }).catch(() => { if (!token()) { renderHeader(); hideYourActivity(); } });
   else verifyBar();
   if (token()) {
     startFriendsLive();

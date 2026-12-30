@@ -137,7 +137,7 @@ pub struct AppState {
     pub game_slugs: Arc<Mutex<crate::game_pages::SlugIndex>>,
     /// Process-wide cap on outbound store / news fetches.
     pub feed_gate: Arc<crate::game_pages::FeedGate>,
-    /// Staff-started /games banner backfill. Never starts a run by itself.
+    /// Staff-started /games banner backfill. Only staff begin a run.
     pub art_backfill: Arc<crate::art_backfill::Ctl>,
     /// Signs the HQ sign-in page's CSRF tokens. New on every start.
     pub(crate) hq_key: Arc<[u8; 32]>,

@@ -112,19 +112,25 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     .flatten();
     // Has this account ever had the app? A device sign-in (remembered on the user) or any
     // session the app recorded.
-    let had_app: bool = sqlx::query_scalar(
-        "SELECT app_linked_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions WHERE user_id = $1)
-         FROM users WHERE id = $1",
-    )
-    .bind(user)
-    .fetch_one(&st.db)
-    .await?;
+    let had_app = had_app(st, user).await?;
     Ok(json!({
         "state": state,
         "heartbeat_at": row.as_ref().map(|(_, hb, _)| hb),
         "version": version,
         "known": had_app || device_seen.is_some() || version.is_some(),
     }))
+}
+
+/// Whether this account has ever had the desktop app: a device sign-in (remembered on the
+/// user) or any session the app recorded.
+pub(crate) async fn had_app(st: &AppState, user: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT app_linked_at IS NOT NULL OR EXISTS (SELECT 1 FROM sessions WHERE user_id = $1)
+         FROM users WHERE id = $1",
+    )
+    .bind(user)
+    .fetch_one(&st.db)
+    .await?)
 }
 
 /// Signed out, the page is cached and its "this week" figures use the default timezone
