@@ -2,10 +2,10 @@
    every action is checked again on the server and written to the audit log. */
 window.FLAdmin = function (who) {
 "use strict";
-const { api, esc, $, $$, hours, fullDate, token, icon, loadIcons } = window.FL;
+const { api, esc, $, $$, hours, fullDate, shortMonthFmt, token, icon, loadIcons } = window.FL;
 const can = who.can || {};
 const root = $("#admin-root");
-const dt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const dt = shortMonthFmt({ day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const when = iso => iso ? dt.format(new Date(iso)) : "-";
 const day = iso => iso ? fullDate.format(new Date(iso)) : "-";
 const th = t => (Number(t || 0) / 10).toFixed(1) + " h";
