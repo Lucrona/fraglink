@@ -56,6 +56,39 @@ class Split(unittest.TestCase):
         self.assertIn(("security", "Token check tightened"), private)
         self.assertIn(("uncategorised", "Mystery line"), private)
 
+    def test_fenced_blocks_stay_private(self):
+        blocks = [
+            "```\n- SECRET\n```",
+            "~~~\n- SECRET\n~~~",
+            "~~~sh `x`\n- SECRET\n~~~~",
+            "```\n~~~\n- SECRET\n~~~\n```",
+            "~~~\n```\n- SECRET\n```\n~~~",
+            "````\n```\n- SECRET\n```\n````",
+            "~~~~\n~~~\n- SECRET\n~~~~",
+            "```\n``` not a closer\n- SECRET\n```",
+            "~~~\n    ~~~\n- SECRET\n~~~",
+            "- ~~~\n  - SECRET\n  ~~~",
+            "1. ```\n   - SECRET\n   ```",
+            "<!--\n~~~\n-->\n- SECRET\n~~~",
+            "~~~\n<!--\n~~~\n-->",
+            "    ```\n```\n- SECRET\n```",
+            "  ~~~\n     ~~~\n- SECRET\n~~~",
+        ]
+        for block in blocks:
+            public, private = pc.split(
+                pc.parse_release_notes(f"### Features\n{block}\n- Shown"), strict=True)
+            self.assertEqual(public, {"Features": ["Shown"]}, block)
+        # never closed, or closed only after its list item ended
+        for block in ["~~~\n- SECRET", "```\n- SECRET\n~~~", "- ~~~\n- a\n~~~\n- SECRET",
+                      "- a\n  ~~~\n- b\n~~~\n- SECRET"]:
+            public, _ = pc.split(pc.parse_release_notes(f"### Features\n{block}"), strict=True)
+            self.assertNotIn("SECRET", str(public), block)
+
+    def test_inline_backticks_do_not_open_a_fence(self):
+        notes = "### Features\n```x``` explained\n```\n- SECRET\n```\n- Shown"
+        public, _ = pc.split(pc.parse_release_notes(notes), strict=True)
+        self.assertEqual(public, {"Features": ["Shown"]})
+
     def test_unknown_inline_tags_are_private(self):
         for tag in ["[secrurity]", "[security fix]", "[sec-urity]", "[]", "**[secrurity]**",
                     "`[secrurity]`", "[secrurity]:"]:

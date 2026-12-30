@@ -232,6 +232,70 @@ async fn changelog_edit_keeps_unchanged_private_notes(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn changelog_export_waits_for_uncommitted_notes(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let boss = signup(&app, "cle@example.com", "cleboss").await;
+    role(&pool, "cleboss", "admin").await;
+    // Stalls a save after its note has an id but before it commits.
+    for sql in [
+        "CREATE FUNCTION stall_note() RETURNS trigger LANGUAGE plpgsql AS $$
+         BEGIN PERFORM pg_advisory_xact_lock(7); RETURN NEW; END $$",
+        "CREATE TRIGGER stall AFTER INSERT ON changelog_private_items
+         FOR EACH ROW WHEN (NEW.body = 'Slow') EXECUTE FUNCTION stall_note()",
+    ] {
+        sqlx::query(sql).execute(&pool).await.unwrap();
+    }
+    let mut gate = pool.begin().await.unwrap();
+    sqlx::query("SELECT pg_advisory_xact_lock(7)")
+        .execute(&mut *gate)
+        .await
+        .unwrap();
+    let save = |note: &str| {
+        let body = json!({ "area": "Website", "date": "2026-12-30",
+            "private": [{ "category": "server", "text": note }] });
+        let (app, boss) = (app.clone(), boss.clone());
+        async move {
+            let path = "/api/v1/admin/changelog";
+            let r = api(&app, "POST", path, Some(&boss), Some(body)).await;
+            assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+        }
+    };
+    let slow = tokio::spawn(save("Slow"));
+    let stalled = "SELECT count(*) FROM pg_locks l JOIN pg_database d ON d.oid = l.database
+         WHERE d.datname = current_database() AND l.locktype = 'advisory'
+           AND l.objid = 7 AND NOT l.granted";
+    let mut tries = 0;
+    while sqlx::query_scalar::<_, i64>(stalled)
+        .fetch_one(&mut *gate)
+        .await
+        .unwrap()
+        == 0
+    {
+        tries += 1;
+        assert!(tries < 500, "the save never reached its insert");
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // Other saves aren't held up, and get a higher id that commits first.
+    save("Fast").await;
+    let export = tokio::spawn({
+        let (app, boss) = (app.clone(), boss.clone());
+        async move {
+            let path = "/api/v1/admin/changelog/private?format=markdown&after=0";
+            api(&app, "GET", path, Some(&boss), None).await.json()
+        }
+    });
+    tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    assert!(!export.is_finished(), "exported past an uncommitted note");
+    gate.commit().await.unwrap();
+    slow.await.unwrap();
+    let md = export.await.unwrap()["markdown"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(md.contains("Slow") && md.contains("Fast"), "{md}");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn changelog_drafts_publish_and_public(pool: PgPool) {
     let app = fraglink_server::router(state(pool.clone()));
     let boss = signup(&app, "clb@example.com", "clboss").await;

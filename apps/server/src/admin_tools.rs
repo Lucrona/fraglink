@@ -69,6 +69,10 @@ const MAX_ITEM_LEN: usize = 240;
 const MAX_PRIVATE: usize = 100;
 const MAX_PRIVATE_LEN: usize = 1000;
 const EXPORT_PAGE: i64 = 1000;
+/// Advisory lock that makes the export's id cursor commit-safe. Ids are handed out before
+/// commit, so saves adding private notes hold it shared until they commit, and the export
+/// takes it exclusively: every id below one it returns is then committed or rolled back.
+const PRIVATE_LOCK: &str = "hashtext('fraglink.changelog_private')";
 
 /// Where a changelog bullet goes. Public ones land in the entry itself; everything else,
 /// including a missing or unknown category, goes to the private log.
@@ -290,12 +294,21 @@ async fn changelog_private_log(
     let no_store = (header::CACHE_CONTROL, "private, no-store");
     if q.format.as_deref() == Some("markdown") {
         // Oldest first and capped, so `after=<x-last-id>` can walk the whole log.
+        // Waits for outstanding inserts (see PRIVATE_LOCK). The read is a separate statement,
+        // so under read committed it sees what they committed.
+        let mut tx = st.db.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT pg_advisory_xact_lock({PRIVATE_LOCK})"
+        )))
+        .execute(&mut *tx)
+        .await?;
         let rows: Vec<LogRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "{LOG_SQL} WHERE id > $1 ORDER BY id LIMIT {EXPORT_PAGE}"
         )))
         .bind(q.after.unwrap_or(0))
-        .fetch_all(&st.db)
+        .fetch_all(&mut *tx)
         .await?;
+        tx.commit().await?;
         let mut out = String::new();
         let mut head = String::new();
         for r in &rows {
@@ -556,6 +569,15 @@ async fn changelog_save(
             .bind(&removed)
             .execute(&mut *tx)
             .await?;
+        // Taken before any id is allocated. It is the last lock a save waits for, and the
+        // export holds no row locks, so the two can't deadlock.
+        if !added.is_empty() {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT pg_advisory_xact_lock_shared({PRIVATE_LOCK})"
+            )))
+            .execute(&mut *tx)
+            .await?;
+        }
         for (cat, body) in added {
             sqlx::query(
                 "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)

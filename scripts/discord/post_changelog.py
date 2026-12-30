@@ -72,6 +72,8 @@ TECHNICAL = re.compile(
     r"|\bbackups?\b|\bpostgres\w*|\bsqlx\b|\bcaddy\b|\bnginx\b|\bcloudflare\b|\bsystemd\b",
     re.I,
 )
+# A code fence, possibly opened on a list item's own line.
+FENCE = re.compile(r"^(\s*)((?:(?:[-*+]|\d+[.)])\s+)*)(`{3,}|~{3,})(.*)$")
 
 
 class Unsure(Exception):
@@ -119,7 +121,7 @@ def parse_release_notes(body):
     current, sticky = "uncategorised", None  # sticky = (heading level, category)
     bullet = None
     top = None  # category of the last bullet that wasn't indented
-    fenced = False
+    fence = None  # (marker, deepest column that can close it, column of its list item)
 
     def flush():
         nonlocal bullet
@@ -127,14 +129,32 @@ def parse_release_notes(body):
             items.append(tuple(bullet))
         bullet = None
 
-    for line in re.sub(r"<!--.*?-->", "", body or "", flags=re.S).splitlines():
-        if line.lstrip().startswith("```"):
-            flush()
-            fenced = not fenced
-            continue
-        if fenced:
+    # a comment keeps any fence lines it spans, or a block could close early
+    body = re.sub(r"<!--.*?-->", lambda m: "".join(
+        "\n" + x for x in m[0].splitlines()[1:] if FENCE.match(x)), body or "", flags=re.S)
+    for line in body.splitlines():
+        found = FENCE.match(line)
+        if fence:
+            marker, deepest, inside = fence
+            column = len(line[:len(line) - len(line.lstrip())].expandtabs(4))
+            if line.strip() and column < inside:
+                # the list item ended without closing its block: nothing after it is public
+                fence = (marker, -1, inside)
+            elif (found and not found[2] and found[3].startswith(marker)
+                    and not found[4].strip() and column <= deepest):
+                fence = None
+                continue
             items.append(("uncategorised", line))
             continue
+        # backticks later on the line make it inline code, not a fence
+        if found and not (found[3][0] == "`" and "`" in found[4]):
+            column = len((found[1] + found[2]).expandtabs(4))
+            listed = found[2] or (column >= 2 and top is not None)
+            # 4+ spaces outside a list is an indented code block, not a fence
+            if listed or column < 4:
+                flush()
+                fence = (found[3], column + 3 if listed else 3, column if listed else 0)
+                continue
         head = re.match(r"^\s{0,3}(#{1,6})\s+(.*)$", line) or re.match(r"^()\*\*([^*]+)\*\*:?\s*$", line)
         if head:
             flush()
