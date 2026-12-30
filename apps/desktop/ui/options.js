@@ -43,11 +43,12 @@
   const PAGES = { notifications: 'general', advanced: 'general', tracking: 'connections' }; // old page names
 
   // Options always uses the dark look (Dark is the only skin since 0.2.0-dev.20), plus the chosen theme.
-  const THEMES = ['blue', 'flat-navy', 'flat-grey'];
+  const THEMES = ['blue', 'charcoal', 'flat-navy', 'flat-grey'];
   const applyTheme = (t) => {
     document.body.classList.add('dark');
     const root = document.documentElement;
     root.classList.toggle('theme-flat-navy', t === 'flat-navy'); root.classList.toggle('theme-flat-grey', t === 'flat-grey');
+    root.classList.toggle('theme-charcoal', t === 'charcoal');
   };
 
   function show(page) {
@@ -73,7 +74,7 @@
       milestone_toasts: on(s, 'milestone_toasts'), show_spotify_status: on(s, 'show_spotify_status'),
       sound_signin: on(s, 'sound_signin', '0'), sound_signout: on(s, 'sound_signout', '0'), sound_pack: s.sound_pack || 'default', sound_request: on(s, 'sound_request', '1'),
       zoom: ['1', '1.5', '2'].includes(s.zoom) ? s.zoom : '1.5',
-      theme: THEMES.includes(s.theme) ? s.theme : 'blue', always_on_top: on(s, 'always_on_top', '0'),
+      theme: pending.get('theme') || (THEMES.includes(s.theme) ? s.theme : 'blue'), always_on_top: on(s, 'always_on_top', '0'),
       text_size: ['small', 'normal', 'large', 'larger'].includes(s.text_size) ? s.text_size : 'normal',
     };
     $$('[data-key]').forEach(el => {
@@ -498,8 +499,21 @@
     else if (e.key === 'Enter' && !['INPUT', 'SELECT', 'BUTTON'].includes(e.target.tagName)) acts.ok();
   });
 
+  // Follow a theme chosen elsewhere (the main window's menu), unless one is being previewed
+  // here: that stays on screen and is what OK saves. Subscribed first: the sign-in checks below can take a while.
+  let newTheme;
+  FLB.on && FLB.on('fraglink://settings', ([k, v]) => {
+    if (k !== 'theme') return;
+    newTheme = v;
+    if (!st) return;
+    st.settings.theme = v;
+    if (pending.has('theme')) return;
+    $('[data-key=theme]').value = THEMES.includes(v) ? v : 'blue';
+    applyTheme(v);
+  });
+
   (async () => {
-    try { st = await FLB.settings(); load(); } catch (e) { fail(e); }
+    try { st = await FLB.settings(); if (newTheme !== undefined) st.settings.theme = newTheme; load(); } catch (e) { fail(e); }
     // Notification switches the website also shows (Settings > Notifications > Desktop app): the
     // account's choice wins, so a change on the site shows up here.
     if (await signedIn()) {
@@ -513,7 +527,7 @@
     }
     if (FLB.tauri) document.body.classList.add('tauri');
     const ts = st && st.settings && st.settings.text_size; if (ts) document.body.style.zoom = { large: 1.1, larger: 1.2 }[ts] || '';
-    applyTheme(st && st.settings && st.settings.theme);
+    applyTheme($('[data-key=theme]').value);
     renderDetail();
     show(params.get('page') || 'general');
     if (FLB.on) {

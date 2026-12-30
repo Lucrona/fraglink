@@ -1399,11 +1399,12 @@
   /* Themes (0.3.0-beta.9): Cobalt is the classic look; Flat Navy / Flat Grey are flat recolours
      without the banner (themes-flat.css, scoped by a class on <html>). Crimson, Emerald and
      Graphite were removed: anyone still on one falls back to Cobalt and the setting is rewritten. */
-  const THEMES = { blue: ['#4b82d6', '#1f4f9e', '#173d7c'], 'flat-navy': null, 'flat-grey': null };
+  const THEMES = { blue: ['#4b82d6', '#1f4f9e', '#173d7c'], charcoal: null, 'flat-navy': null, 'flat-grey': null };
   function applyTheme(t, migrate) {
     if (!(t in THEMES)) { if (migrate && t) saveSetting('theme', 'blue'); t = 'blue'; }
     const root = document.documentElement, r = root.style, pal = THEMES[t];
     root.classList.toggle('theme-flat-navy', t === 'flat-navy'); root.classList.toggle('theme-flat-grey', t === 'flat-grey');
+    root.classList.toggle('theme-charcoal', t === 'charcoal');
     if (pal) { r.setProperty('--dk-blue1', pal[0]); r.setProperty('--dk-blue2', pal[1]); r.setProperty('--dk-blue3', pal[2]); }
     else ['--dk-blue1', '--dk-blue2', '--dk-blue3'].forEach(k => r.removeProperty(k));
     $$('.theme-opt').forEach(x => x.classList.toggle('checked', x.dataset.theme === t));

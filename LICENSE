@@ -12,6 +12,9 @@ and under their terms, including:
 - Russo One font (apps/desktop/ui/fonts/RussoOne-Regular.ttf and
   assets/brand/RussoOne-Regular.ttf): SIL Open Font License 1.1, see
   RussoOne-OFL.txt next to each file.
+- Desktop app Charcoal theme fonts (apps/desktop/ui/fonts/*.woff2): Space Grotesk
+  and IBM Plex, SIL Open Font License 1.1, see OFL-SpaceGrotesk.txt and
+  OFL-IBMPlex.txt in that folder.
 - Website fonts (apps/site-web/static/assets/fonts/): Space Grotesk and
   IBM Plex, SIL Open Font License 1.1, see OFL-SpaceGrotesk.txt and
   OFL-IBMPlex.txt in that folder.

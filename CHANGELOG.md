@@ -6,10 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Features
+- New Charcoal theme that matches the website.
 - Your activity on game pages: your playtime, past 7 days, last played, recent sessions and the friends who play, shown when you are signed in.
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
+- Friends who are playing stand out more, and friend requests are amber, in every theme.
 - Game pages show Latest news and Game info side by side, header art is no longer cropped, and the hours figure is labelled Community total.
 - A friend's current game has its icon and links to the game page on the home and profile Friends cards.
 - Report profile and Report profile picture are now in the ··· menu next to Share.

@@ -224,6 +224,21 @@ Russo One, by Jovanny Lemonad
 
         section("Russo One: SIL Open Font License 1.1", read(fonts / "RussoOne-OFL.txt")),
 
+        section("Charcoal theme fonts", """\
+Latin subsets, inside fraglink.exe. SIL Open Font License 1.1, full texts below.
+
+Space Grotesk
+    File: fonts/SpaceGrotesk-latin.woff2
+IBM Plex Sans, renamed Fraglink Sans ("Plex" is a Reserved Font Name)
+    File: fonts/FraglinkSans-latin.woff2
+IBM Plex Mono, renamed Fraglink Mono
+    Files: fonts/FraglinkMono-Regular-latin.woff2,
+           fonts/FraglinkMono-Medium-latin.woff2"""),
+
+        section("Space Grotesk: SIL Open Font License 1.1", read(fonts / "OFL-SpaceGrotesk.txt")),
+
+        section("IBM Plex Sans and Mono: SIL Open Font License 1.1", read(fonts / "OFL-IBMPlex.txt")),
+
         section("Logo lettering", """\
 The current Split Orbit logo uses lettering from Saira Expanded Bold, converted
 to outlines, so no Saira font file is included. Saira is Copyright 2016 The

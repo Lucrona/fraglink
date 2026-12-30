@@ -9,6 +9,8 @@ $files = [ordered]@{
   'LICENSE.txt'                   = 'LICENSE'
   'THIRD-PARTY-NOTICES.txt'       = 'THIRD-PARTY-NOTICES.txt'
   'fonts/RussoOne-OFL.txt'        = 'apps/desktop/ui/fonts/RussoOne-OFL.txt'
+  'fonts/OFL-IBMPlex.txt'         = 'apps/desktop/ui/fonts/OFL-IBMPlex.txt'
+  'fonts/OFL-SpaceGrotesk.txt'    = 'apps/desktop/ui/fonts/OFL-SpaceGrotesk.txt'
 }
 
 # No longer shipped: must not appear anywhere in a package (any letter case).

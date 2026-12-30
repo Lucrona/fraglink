@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::Path;
 
 /// Path inside the export folder (the installed layout) and contents.
-const FILES: [(&str, &str); 3] = [
+const FILES: [(&str, &str); 5] = [
     ("LICENSE.txt", include_str!("../../../../LICENSE")),
     (
         "THIRD-PARTY-NOTICES.txt",
@@ -17,6 +17,14 @@ const FILES: [(&str, &str); 3] = [
     (
         "fonts/RussoOne-OFL.txt",
         include_str!("../../ui/fonts/RussoOne-OFL.txt"),
+    ),
+    (
+        "fonts/OFL-IBMPlex.txt",
+        include_str!("../../ui/fonts/OFL-IBMPlex.txt"),
+    ),
+    (
+        "fonts/OFL-SpaceGrotesk.txt",
+        include_str!("../../ui/fonts/OFL-SpaceGrotesk.txt"),
     ),
 ];
 
