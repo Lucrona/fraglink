@@ -43,6 +43,7 @@ pub mod home;
 pub mod hours;
 pub mod hours_review;
 pub mod hq;
+pub mod hq_history;
 pub mod icons;
 pub mod mailer;
 pub mod merge_preview;
@@ -265,6 +266,7 @@ pub fn router(state: AppState) -> Router {
         .merge(profile::routes())
         .merge(admin::routes())
         .merge(hq::routes())
+        .merge(hq_history::routes())
         .merge(detection_aliases::routes())
         .merge(merge_suggest::routes())
         .merge(news::routes())

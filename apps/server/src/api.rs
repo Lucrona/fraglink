@@ -1275,7 +1275,7 @@ pub async fn export_json(st: &AppState, user: &User, tz: &str) -> ApiResult<Valu
         "hours_entries": q("SELECT coalesce(jsonb_agg(to_jsonb(h) - 'user_id' ORDER BY captured_at), '[]'::jsonb) FROM hours_entries h WHERE user_id = $1").await?,
         "wow_characters": q("SELECT coalesce(jsonb_agg(to_jsonb(c) - 'user_id' || jsonb_build_object('played_history', (SELECT coalesce(jsonb_agg(jsonb_build_object('played_s', p.played_s, 'at', p.at) ORDER BY p.at), '[]'::jsonb) FROM wow_played_snaps p WHERE p.char_id = c.id)) ORDER BY c.game_id, c.played_s DESC), '[]'::jsonb) FROM wow_characters c WHERE c.user_id = $1").await?,
         "game_stats": game_stats,
-        "devices": q("SELECT coalesce(jsonb_agg(jsonb_build_object('device_name', device_name, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at)), '[]'::jsonb) FROM auth_tokens WHERE user_id = $1 AND kind = 'device'").await?,
+        "devices": q("SELECT coalesce(jsonb_agg(jsonb_build_object('device_name', device_name, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at, 'app_version', app_version)), '[]'::jsonb) FROM auth_tokens WHERE user_id = $1 AND kind = 'device'").await?,
         "friends": crate::friends::export(st, user.id).await?,
     }))
 }
