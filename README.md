@@ -66,7 +66,17 @@ More server env vars and API notes: [`apps/server/README.md`](apps/server/README
 
 ## License
 
-**All rights reserved; license to be decided before a stable public release.** See [`LICENSE`](LICENSE). Bundled fonts keep their own licences (Russo One: SIL OFL 1.1; Wine Tahoma-metric fonts: LGPL 2.1+). The wordmark is Saira Expanded Bold (SIL OFL 1.1), converted to outlines. Website country flags come from [flag-icons](https://github.com/lipis/flag-icons) (MIT, see `apps/site-web/static/flags/LICENSE.txt`). IP geolocation data by [DB-IP](https://db-ip.com) (CC BY 4.0).
+**Proprietary, all rights reserved.** The source is publicly viewable, but no permission is given to use, copy, modify or distribute it without written permission, except what GitHub's terms allow. See [`LICENSE`](LICENSE).
+
+Third-party components keep their own licences:
+
+- App fonts: Russo One (SIL OFL 1.1) and the Wine Tahoma replacement fonts (LGPL 2.1 or later).
+- Website fonts: Space Grotesk and IBM Plex (SIL OFL 1.1).
+- Current Split Orbit logo: lettering from Saira Expanded Bold (SIL OFL 1.1), converted to outlines. The older chain-link wordmark, still used in the app, uses Russo One lettering.
+- Website country flags: [flag-icons](https://github.com/lipis/flag-icons) (MIT, see `apps/site-web/static/flags/LICENSE.txt`).
+- IP geolocation data by [DB-IP](https://db-ip.com) (CC BY 4.0).
+
+Desktop app notices are in [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt). The installers place it next to `LICENSE.txt`. The portable exe carries the same files inside it: to write them out, run `fraglink.exe --export-licences <folder>`, using the name of the file you downloaded. After changing `Cargo.lock` or the app fonts, refresh the notices with `python3 scripts/gen-third-party-notices.py`.
 
 ## Independent project
 

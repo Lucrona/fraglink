@@ -13,6 +13,7 @@ mod friends;
 mod gamelist;
 mod health;
 mod icons;
+mod licences;
 mod milestones;
 mod sounds;
 mod spotify;
@@ -1041,6 +1042,21 @@ fn start_tracker(app: AppHandle) {
         // No tracker thread means nothing gets detected; say so loudly rather than
         // taking the whole app (friends, chat, tray) down with it.
         log::error!("could not start the tracker thread: {e}");
+    }
+}
+
+/// Write the bundled licence files into `folder`. Returns the process exit code.
+pub fn export_licences(folder: Option<&std::path::Path>) -> i32 {
+    let Some(folder) = folder else {
+        eprintln!("usage: fraglink --export-licences <folder>");
+        return 2;
+    };
+    match licences::export(folder) {
+        Ok(()) => 0,
+        Err(e) => {
+            eprintln!("could not write the licence files: {e}");
+            1
+        }
     }
 }
 

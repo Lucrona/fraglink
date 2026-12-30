@@ -45,6 +45,8 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: 20
+      - name: Third-party notices are up to date
+        run: python3 scripts/gen-third-party-notices.py --check
       - name: UI regression tests
         run: node --test apps/site-web/tests/*.test.cjs
       - name: cargo fmt
@@ -78,11 +80,15 @@ jobs:
         working-directory: apps/desktop
         run: npm ci
       - name: Build installers (unsigned; update files signed with the updater key)
+        id: build
         working-directory: apps/desktop
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: npx tauri build --ci
+      - name: Licence files ship in both installers and the portable exe
+        shell: pwsh
+        run: ./scripts/verify-windows-licences.ps1
       - name: Write latest.json (updater manifest, served from https://playfraglink.com/updates/ and http://119.42.54.86/updates/)
         shell: pwsh
         run: |
@@ -97,7 +103,11 @@ jobs:
           }
           $m | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8NoBOM target/release/bundle/nsis/latest.json
           Get-Content target/release/bundle/nsis/latest.json
+      # Both uploads also run when a check after the build fails, so the files can
+      # be inspected. latest.json is then not written, so publish-update.sh
+      # refuses to publish that run.
       - name: Upload installers
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v5
         with:
           name: fraglink-windows-installers-${{ github.sha }}
@@ -108,6 +118,7 @@ jobs:
             target/release/bundle/msi/*.msi
           if-no-files-found: error
       - name: Upload portable exe
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@v5
         with:
           name: fraglink-windows-exe-${{ github.sha }}

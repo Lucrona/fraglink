@@ -50,7 +50,8 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../../LICENSE": "LICENSE.txt",
+      "gen/LICENSE.txt": "LICENSE.txt",
+      "../../../THIRD-PARTY-NOTICES.txt": "THIRD-PARTY-NOTICES.txt",
       "../ui/fonts/RussoOne-OFL.txt": "fonts/RussoOne-OFL.txt",
       "../ui/fonts/LICENSE-wine-tahoma.txt": "fonts/LICENSE-wine-tahoma.txt"
     },

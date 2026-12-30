@@ -184,7 +184,7 @@ Hours are Fraglink's trophy, so every number carries an honest label. Profiles, 
 
 ### 5.3 WoW /played capture (Imported)
 - **Blizzard's Profile API does not expose played time.** The character profile covers level, class, spec, equipment, achievements and so on, but there is no /played field. The only official source is the game client.
-- **Fraglink Played addon** (tiny, free, open source, Lua): on login it calls `RequestTimePlayed()`, handles the `TIME_PLAYED_MSG` event (total and this-level seconds) and stores `{name, realm, total, level, class, captured_at}` in its SavedVariables. WoW writes SavedVariables to `WTF\Account\<ACCOUNT>\SavedVariables\FraglinkPlayed.lua` on logout/reload. Each character has to be logged in once to be captured (true of every played-time addon).
+- **Fraglink Played addon** (tiny, free, Lua, source readable): on login it calls `RequestTimePlayed()`, handles the `TIME_PLAYED_MSG` event (total and this-level seconds) and stores `{name, realm, total, level, class, captured_at}` in its SavedVariables. WoW writes SavedVariables to `WTF\Account\<ACCOUNT>\SavedVariables\FraglinkPlayed.lua` on logout/reload. Each character has to be logged in once to be captured (true of every played-time addon).
 - **The tray reads the file from disk** (only when WoW isn't running, or on file change after exit) with a strict Lua-table parser. It never touches game memory or the game process. Existing addons that already store /played in SavedVariables (e.g. Altoholic/DataStore, AccountPlayed) can be read too, opt-in, once their formats are checked (open decision).
 - Follow Blizzard's UI Add-On Development Policy (addons must be free, code not obfuscated, no in-game ads). Publish on CurseForge/Wago and GitHub.
 
@@ -342,7 +342,7 @@ The Steam Web API Terms cap usage at **100,000 calls/day** and require the key t
 | Discord (OAuth, RPC / Social SDK) | Use API data only for the stated function, no scraping, no impersonation ([Developer Policy](https://support-dev.discord.com/hc/en-us/articles/8563934450327-Discord-Developer-Policy)); Social SDK: 13+ and review rights ([SDK Terms](https://support-dev.discord.com/hc/en-us/articles/30225844245271-Discord-Social-SDK-Terms)) | `identify` scope only; RP labelled as Fraglink. |
 | Twitch | No selling/monetising/sharing Twitch Data; minimal scopes; honour revocation ([DSA](https://legal.twitch.com/legal/developer-agreement)) | Twitch features free; never in the Supporter tier. |
 | IGDB | Non-commercial free; commercial needs a partnership ([docs](https://api-docs.igdb.com/)) | Contact before Supporter launch, or use fallbacks. |
-| WoW add-on policy | Addons free, code not obfuscated, no in-game ads | Fraglink Played is free and open source. |
+| WoW add-on policy | Addons free, code not obfuscated, no in-game ads | Fraglink Played is free and its code is readable. |
 | Anti-cheat vendors | Injection/memory reads trigger bans | Read-only process enumeration; documented file reads only; public "what Fraglink reads" page. |
 
 **Anti-abuse / hours integrity**

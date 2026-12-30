@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 19 October 2026
+Last updated 23 November 2026
 
 Fraglink is a small, independent project that helps you track your game hours and see what your friends are playing. This page explains, in plain words, what we collect, why, who can see it and what you can do about it.
 
@@ -69,7 +69,8 @@ When you create an account we store:
 - **Your profile** at playfraglink.com is **public by default**. Anyone, including people who aren't signed in, can see what your privacy switches allow. Public profiles can also appear in lists on the home page and on leaderboards, and you can share a signature image or a small profile card.
 - **Privacy switches.** You choose what your profile shows: what you're playing now, your games and hours, recent activity, friends, achievements, leaderboards, your gaming rig, previous nicknames, the names of your connected accounts (Show connected account names, on by default), and each personal detail, including whether to show your age (hidden by default). The same switches are in the app (Options > Privacy) and on the website, and changing one changes the other.
 - **If you're 13–17,** your profile starts private. You can make it public yourself after a short confirmation, and then it works like any other public profile.
-- **Private profile.** Turn this on and only your friends can see your profile. You're taken off the home-page lists, and your signature image and profile card are switched off.
+- **Private profile.** Turn this on and only your friends can see your profile. You're taken off the home-page and game-page lists, and your signature image and profile card are switched off.
+- **Game pages.** Each game's page shows totals (hours, sessions, players this week) from everyone's play on Fraglink, including private profiles and hidden games. Private profiles never show up there by name. Only public profiles can appear in Top players.
 - **Finding you.** Any signed-in player can find you in player search by username or nickname, or by typing your exact email address. **That includes private profiles.** Search shows only your username and nickname, and your email is never shown to anyone. Players you've blocked (or who blocked you) can't find you.
 - **Blocking** is silent. A blocked player can't send you requests or see your status.
 - **Reports.** Players can report a profile or a profile picture. Reports, including the reported username and the reason, go to our team by email for review.

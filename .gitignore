@@ -1,6 +1,9 @@
 /target/
 **/node_modules/
 apps/desktop/src-tauri/gen/schemas/
+# Written by the desktop build.rs from the root LICENSE.
+apps/desktop/src-tauri/gen/LICENSE.txt
+apps/desktop/src-tauri/gen/LICENSE.txt.*.tmp
 *.db
 *.db-wal
 *.db-shm
