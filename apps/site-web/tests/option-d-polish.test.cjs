@@ -28,6 +28,7 @@ test('signed-out hero uses the fraglink fallback, rotation keys, and directional
   assert.match(download, /hero-fraglink\.webp/);
   assert.doesNotMatch(home, /hero-art-static\.jpg/);
   assert.doesNotMatch(download, /hero-art-static\.jpg/);
+  assert.equal(fs.existsSync(path.join(root, 'static', 'assets', 'hero-art-static.jpg')), false);
   for (const name of ['hero-fraglink.webp', 'hero-sci-fi.webp', 'hero-rpg-mmo.webp', 'hero-survival.webp', 'hero-shooter.webp', 'hero-building-sim.webp']) {
     assert.ok(fs.existsSync(path.join(root, 'static', 'assets', name)), name);
   }

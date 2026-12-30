@@ -29,6 +29,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Signed-in homepage: Playing or Listening to sits under the username, recent games shows four titles with a collage for the rest, Friends online is one list through offline friends, and Friends' activity groups repeat sessions.
 - Profile: flush Playing or Listening to line, linked Steam / Battle.net / Discord / Spotify icons, Recent activity up to 12 rows, and a 46-milestone trophy case.
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
+- Refreshed the sign-in and sign-out sounds.
 
 ### Fixes
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
