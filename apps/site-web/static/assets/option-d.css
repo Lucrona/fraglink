@@ -1020,3 +1020,22 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
    and a footer that moves is a large layout shift; one that only becomes visible is not. */
 body:has(#profile [data-skel],#profile .sk-plain) footer{visibility:hidden}
 .sk-sr{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+/* Wide screens: the hero photos are 1920 px wide, so past that the cover crop would blow them up
+   (about 1.8x at 3440). Keep the photo at its real size, centred, and fade its sides into the page. */
+@media (min-width:1921px){
+  .hero .bg,.dlhero .bg{left:50%;right:auto;width:1920px;max-width:1920px;transform:translateX(-50%);
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%)}
+}
+
+/* Homepage screenshot viewer */
+html.shotbox-open,html.shotbox-open body{overflow:hidden}
+dialog.shotbox{position:fixed;inset:0;margin:auto;padding:0;border:0;border-radius:4px;background:transparent;max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);overflow:visible;display:flex;flex-direction:column;align-items:flex-end;gap:8px}
+dialog.shotbox:not([open]){display:none}
+dialog.shotbox::backdrop{background:rgba(8,9,10,.86)}
+dialog.shotbox img{display:block;width:auto;height:auto;max-width:min(969px,calc(100vw - 34px));max-height:calc(100dvh - 86px);border:1px solid #3d4045;border-radius:4px;background:#111;box-shadow:0 24px 60px rgba(0,0,0,.7)}
+dialog.shotbox .shotbox-x{flex:none;width:36px;height:36px;display:flex;align-items:center;justify-content:center;padding:0;border:1px solid rgba(255,255,255,.22);border-radius:3px;background:#22252a;color:#F1F0ED;cursor:pointer}
+dialog.shotbox .shotbox-x:hover{background:#2b2f35;color:#fff}
+dialog.shotbox .shotbox-x:focus-visible,a.appshot:focus-visible{outline:2px solid var(--or);outline-offset:2px}
+@media (max-width:480px){dialog.shotbox .shotbox-x{width:40px;height:40px}}
