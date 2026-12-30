@@ -117,6 +117,33 @@ class Split(unittest.TestCase):
         self.assertEqual(private, [("uncategorised", "Rotate signing credentials"),
                                    ("security", "Rotated a key"), ("server", "Worker"), ("server", "Restarts cleanly")])
 
+    def public_bullets(self, body):
+        return pc.split(pc.parse_release_notes(f"### Features\n{body}"), strict=True)[0]
+
+    def test_nothing_under_a_private_bullet_goes_public(self):
+        child = "[fix] Rotate signing credentials"
+        for body in [
+            f"- Parent\n  - [security] P\n    - {child}",
+            f"- Parent\n  - [security] P\n    - untagged\n      - [feature] deeper\n        - {child}",
+            f"- Parent\n  - [security] P\n    - [feature] a\n    - {child}",
+            f"- Parent\n\t- [security] P\n\n\t\t- {child}",
+            f"- Parent\n  - [security] P\n\n    Note\n\n    - {child}",
+            f"- [security] P\n  ## Fixes\n  - {child}",
+            f"1. [security] P\n   - {child}",
+            f"- Parent\n  1. [security] P\n     - {child}",
+            f"- Parent\n  - [security] P\n    ```\n    x\n    ```\n    - {child}",
+        ]:
+            self.assertNotIn("Rotate", str(self.public_bullets(body)), body)
+
+    def test_siblings_after_a_private_nested_bullet_resume(self):
+        body = ("- Parent\n  - [security] P\n    - [fix] hidden\n  - [fix] Sibling\n"
+                "    - [improvement] Grandchild\n\t- [security] Q\n\n\t- [fix] Tabbed\n- Next")
+        self.assertEqual(self.public_bullets(body), {
+            "Features": ["Parent", "Next"],
+            "Improvements": ["Grandchild"],
+            "Fixes": ["Sibling", "Tabbed"],
+        })
+
     def test_oversized_lines_are_split_not_cut(self):
         words = " ".join(f"word{i}" for i in range(700))
         out = pc.messages("T", {"Fixes": [words, "last"]})

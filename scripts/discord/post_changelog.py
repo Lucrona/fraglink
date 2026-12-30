@@ -120,7 +120,7 @@ def parse_release_notes(body):
     items = []
     current, sticky = "uncategorised", None  # sticky = (heading level, category)
     bullet = None
-    top = None  # category of the last bullet that wasn't indented
+    parents = []  # (column, category) of the list items the current line can be under
     fence = None  # (marker, deepest column that can close it, column of its list item)
 
     def flush():
@@ -149,7 +149,7 @@ def parse_release_notes(body):
         # backticks later on the line make it inline code, not a fence
         if found and not (found[3][0] == "`" and "`" in found[4]):
             column = len((found[1] + found[2]).expandtabs(4))
-            listed = found[2] or (column >= 2 and top is not None)
+            listed = found[2] or (column >= 2 and parents)
             # 4+ spaces outside a list is an indented code block, not a fence
             if listed or column < 4:
                 flush()
@@ -158,7 +158,8 @@ def parse_release_notes(body):
         head = re.match(r"^\s{0,3}(#{1,6})\s+(.*)$", line) or re.match(r"^()\*\*([^*]+)\*\*:?\s*$", line)
         if head:
             flush()
-            top = None
+            column = len(line) - len(line.lstrip())
+            parents = [p for p in parents if p[0] < column]
             level = len(head.group(1)) or 7
             name = " ".join(re.sub(r"[^a-z ]", " ", head.group(2).lower()).split())
             if sticky and level <= sticky[0]:
@@ -174,6 +175,13 @@ def parse_release_notes(body):
         # numbers only mark a list item when indented under a bullet
         start = re.match(r"^()[-*+]\s+(.*)$", line) or re.match(r"^(\s+)(?:[-*+]|\d+[.)])\s+(.*)$", line)
         nested = bool(start and start.group(1))
+        item = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s", line)
+        if item:
+            column = len(item[1].expandtabs(4))
+            while parents and parents[-1][0] >= column:
+                parents.pop()
+            if not start:  # an unindented numbered item: kept private, so its children are too
+                parents.append((column, "uncategorised"))
         tag = TAG.match(start.group(2)) if start else None
         # an indented bullet joins the one above, unless it has a tag of its own
         if start and (tag or not nested):
@@ -183,11 +191,10 @@ def parse_release_notes(body):
                 category, text = _category(tag.group(1)), tag.group(2)
                 if sticky:
                     category = sticky[1]
-                elif nested and top and top not in PUBLIC:
-                    category = top  # nothing under a private bullet goes public
+                elif parents and parents[-1][1] not in PUBLIC:
+                    category = parents[-1][1]  # nothing under a private bullet goes public
             bullet = [category, text]
-            if not nested:
-                top = category
+            parents.append((column, category))
         elif bullet and line[:1] in (" ", "\t") and line.strip():
             bullet[1] += " " + line.strip().lstrip("-*+ ")
         else:
