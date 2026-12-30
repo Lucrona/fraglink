@@ -17,7 +17,6 @@ function helpers() {
     'const spotifyIco = () => `<svg class="sp-ico"></svg>`;',
     'const isUnlisted = () => false;',
     'const icon = () => "";',
-    'const playMins = () => "";',
     'const nf = { format: n => String(n) };',
     app.slice(app.indexOf('function listenText'), app.indexOf('function qs(')),
     app.slice(app.indexOf('const GENRE_SHORT'), app.indexOf('function platLabel')),

@@ -720,7 +720,7 @@ body.cp-lock{overflow:hidden}
 .pv3 .avlinks{display:flex;flex-direction:column;align-items:center;gap:4px;margin-top:8px}
 .pv3 .avlinks .report{font-size:12px;color:var(--gold)}
 .pv3 .flagit{color:#ff9b6b!important}
-.mp{text-align:center}.mp .mpt{color:var(--gold);font-size:12px;margin-bottom:8px}
+.body.mp{text-align:center}.mp .mpt{color:var(--gold);font-size:12px;margin-bottom:8px}
 .mp .sigimg{display:block;margin:0 auto 10px;max-width:100%;height:auto;border:1px solid rgba(255,255,255,.14);border-radius:3px}
 .mp .mpcodes .code{display:flex;gap:6px;align-items:center;margin:4px 0}.mp .mpcodes b{width:56px;text-align:right;font-size:12px;color:#B3B5B8}
 .mp .mpcodes input{flex:1;font-family:ui-monospace,Consolas,monospace;font-size:12px}
@@ -761,7 +761,7 @@ table.achs td:nth-child(2){width:34%}
 .flag,.inset img,.inset .gico{display:inline-block!important}/* Miniprofile: the image centred at 1.25x (575 x 125; the PNG is 460 x 100, so it's scaled
    modestly), then for the owner the embed text and copy rows stacked full width underneath. */
 
-.mp{display:block;text-align:center}
+.body.mp{display:block;text-align:center}
 .mp .sigprev{display:inline-block;max-width:100%}
 .mp .sigimg,.mp .sigprev .sigph{width:575px;max-width:100%;height:auto;margin:0 auto}
 .mp .sigprev .sigph{height:125px}
@@ -1721,3 +1721,11 @@ a.glink-art{width:auto;height:auto;max-width:100%}
 @media(max-width:760px){.conn{grid-template-columns:40px 1fr}.conn-actions{grid-column:2;justify-content:flex-start}.conn-spotify{grid-column:1/-1}}
 @media(max-width:640px){.ms-cat{grid-template-columns:1fr}.news.news-two{grid-template-columns:1fr}}
 @media(min-width:1024px){.ms-cat{grid-template-columns:repeat(3,minmax(0,1fr))}}
+
+/* Wide screens: the hero photos are 1920 px wide, so past that the cover crop would blow them up
+   (about 1.8x at 3440). Keep the photo at its real size, centred, and fade its sides into the page. */
+@media (min-width:1921px){
+  .hero .bg,.dlhero .bg{left:50%;right:auto;width:1920px;max-width:1920px;transform:translateX(-50%);
+    -webkit-mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%);
+    mask-image:linear-gradient(90deg,transparent 0,#000 12%,#000 88%,transparent 100%)}
+}

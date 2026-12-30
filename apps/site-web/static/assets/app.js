@@ -230,6 +230,13 @@ function presenceHtml(line) {
   if (!line) return "";
   return line.kind === "listen" ? line.html : line.html;
 }
+const playMins = iso => {
+  if (!iso) return "";
+  const m = Math.max(1, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60), r = m % 60;
+  return r ? `${h}h ${r}m` : `${h}h`;
+};
 function presenceLine(p, withDur) {
   if (!p || p.status === "offline") return { html: `<span class="st-txt">Offline</span>`, title: "Offline", kind: "offline" };
   if (p.game_name) {
@@ -3653,4 +3660,41 @@ const WOWPOP = (() => {
   st.addEventListener("touchstart", e => { x0 = e.touches[0].clientX; }, { passive: true });
   st.addEventListener("touchend", e => { if (x0 !== null) { const dx = e.changedTouches[0].clientX - x0; if (Math.abs(dx) > 40) go(i + (dx < 0 ? 1 : -1)); } x0 = null; });
   go(0);
+})();
+
+/* Homepage "Click to expand": show the full app screenshot in a dialog on top of the page.
+   Without JS the link still opens the image itself. */
+(() => {
+  const link = document.querySelector("a.appshot[data-shotbox]");
+  if (!link || typeof HTMLDialogElement !== "function" || !HTMLDialogElement.prototype.showModal) return;
+  let box = null, trigger = null;
+  const build = () => {
+    box = document.createElement("dialog");
+    box.className = "shotbox";
+    box.setAttribute("aria-label", "Fraglink app screenshot");
+    box.innerHTML = `<button type="button" class="shotbox-x" aria-label="Close screenshot"><svg viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg></button><img src="${link.getAttribute("href")}" width="969" height="1122" alt="The Fraglink tray app showing friends online and what they are playing" decoding="async">`;
+    box.querySelector(".shotbox-x").addEventListener("click", () => box.close());
+    // A click on the backdrop lands on the dialog itself, outside its content box.
+    box.addEventListener("click", e => {
+      if (e.target !== box) return;
+      const r = box.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) box.close();
+    });
+    box.addEventListener("close", () => {
+      document.documentElement.classList.remove("shotbox-open");
+      if (trigger && document.contains(trigger)) trigger.focus({ preventScroll: true });
+      trigger = null;
+    });
+    document.body.appendChild(box);
+  };
+  link.addEventListener("click", e => {
+    if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (!box) build();
+    if (box.open) return;
+    trigger = link;
+    box.showModal();
+    document.documentElement.classList.add("shotbox-open");
+    box.querySelector(".shotbox-x").focus({ preventScroll: true });
+  });
 })();
