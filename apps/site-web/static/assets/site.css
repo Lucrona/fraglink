@@ -1399,7 +1399,7 @@ a.glink-art{width:auto;height:auto;max-width:100%}
 .g-thumb a.glink-art{width:100%;height:100%}
 .trend-tag{display:inline-block;margin-left:6px;border:1px solid var(--orange,#e09040);color:var(--orange,#e09040);background:#0006;border-radius:2px;padding:0 5px;font-size:12px;letter-spacing:.4px;text-transform:uppercase;vertical-align:middle}
 .tile2 .trend-tag{position:absolute;top:4px;right:5px;left:auto;margin:0}
-.gp .head{align-items:center}
+.gp .head{align-items:flex-start}
 /* Game page header art: a landscape frame that shows the whole picture, whatever its shape. */
 .gp-art{flex:0 1 320px;width:100%;max-width:320px;min-width:0;aspect-ratio:16/9;background:#14161a;border:1px solid var(--line2);border-radius:3px;overflow:hidden;display:flex;align-items:center;justify-content:center}
 .gp-art img{width:100%;height:100%;max-height:none;min-height:0;object-fit:contain;display:block}
@@ -1425,7 +1425,85 @@ a.glink-art{width:auto;height:auto;max-width:100%}
 .gp-stats-empty .gp-note{flex:1 1 240px;min-width:0;margin:0;font-size:13.5px;color:var(--mu)}
 
 .gp-store{margin:.7rem 0 0}
-.gp-store .btn{display:inline-block}/* ---------- v6/v7: slogan, landing, your week, new user, profile ---------- */
+.gp-store .btn{display:inline-flex;align-items:center;justify-content:center}
+.gp [data-gp-more]{margin-top:.7rem}
+
+/* Game page: Latest news and Game info side by side, about 65/35. */
+.gp .g2v{display:grid;grid-template-columns:minmax(0,1.85fr) minmax(0,1fr);gap:20px;align-items:start}
+.gp .g2v > .col{min-width:0}
+@media (max-width:900px){.gp .g2v{grid-template-columns:1fr;gap:16px}}
+
+/* Game page: "Your activity" (signed in). */
+.ya{margin:0}
+.ya .ya-stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.ya .ya-stats > div{border:1px solid var(--line);padding:10px 12px;background:#101114;min-width:0}
+.ya .ya-stats b{display:block;font-family:"Space Grotesk";font-size:22px;font-weight:500;color:var(--tx)}
+.ya .ya-stats span{display:block;color:#C4C6C8;font-size:13.5px;margin-top:2px}
+.ya .ya-cols{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:0 32px;margin-top:18px}
+.ya .ya-cols > div{min-width:0}
+.ya .ya-h{display:flex;justify-content:space-between;align-items:baseline;font-family:"Space Grotesk";font-size:14px;font-weight:500;color:#DCDDDB;margin:0 0 4px}
+.ya ul.ya-sess{list-style:none;margin:0;padding:0}
+.ya ul.ya-sess li{display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid rgba(255,255,255,.08);font-size:13.5px;color:#C9CBCD}
+.ya ul.ya-sess li:last-child{border-bottom:0}
+.ya ul.ya-sess .d{font-family:"Fraglink Mono";font-size:12.5px;color:#B3B5B8}
+.ya ul.ya-sess .h{font-family:"Fraglink Mono";font-size:13px;color:var(--tx);font-variant-numeric:tabular-nums}
+.ya .ya-fr .fr{padding-left:0;padding-right:0;grid-template-columns:28px minmax(0,1fr) auto}
+.ya .ya-fr .fr > a:nth-child(2){overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ya .ya-fr .fr .hrs{font-family:"Fraglink Mono";font-size:13px;color:var(--tx);font-variant-numeric:tabular-nums}
+.ya .ya-foot{display:flex;justify-content:flex-end;gap:18px;margin-top:14px;padding-top:12px;border-top:1px solid var(--line);font-size:13.5px}
+.ya .ya-foot a{color:#B5D6F2}
+.ya-none{display:flex;align-items:center;justify-content:space-between;gap:16px;border:1px solid var(--line);background:var(--bg2);padding:14px 18px}
+.ya-none b{display:block;font-family:"Space Grotesk";font-size:17px;font-weight:500;color:var(--tx)}
+.ya-none p{margin:3px 0 0;font-size:13.5px;color:#C4C6C8}
+.ya-none .btn{flex:none}
+@media (max-width:768px){
+  .stats.gp-stats{grid-template-columns:1fr 1fr}
+  .stats.gp-stats > div:first-child{grid-column:1/-1}
+  .ya .ya-stats{grid-template-columns:1fr 1fr}
+  .ya .ya-cols{grid-template-columns:1fr;gap:16px}
+  .ya .ya-foot{justify-content:flex-start;flex-wrap:wrap;gap:8px 18px}
+  .ya-none{flex-direction:column;align-items:stretch;padding:14px 16px}
+  .ya-none .btn{align-self:flex-start;min-height:44px}
+  /* 44px touch targets that look the same: the hit area grows, the text doesn't move. */
+  .ya .gp-allnews,.ya .ya-foot a{position:relative}
+  .ya .gp-allnews::after,.ya .ya-foot a::after{content:"";position:absolute;left:0;right:0;top:50%;height:44px;transform:translateY(-50%)}
+  .ya .ya-fr .fr > a:nth-child(2){padding:13px 0;margin:-13px 0}
+}
+
+/* Friends cards: a friend's game is its icon and name, linked, cut off when long. */
+.fgame{display:inline-flex;align-items:center;gap:8px;min-width:0;max-width:100%;vertical-align:middle}
+.fgame > img,.fgame > .gi,.feed .what .fgame > img{width:20px;height:20px;object-fit:contain;border-radius:2px;flex:none}
+.fgame > span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* Profile Friends card: 36px avatars in a column their own size. */
+.fr.pfr{grid-template-columns:36px minmax(0,1fr) fit-content(60%);padding-top:7px;padding-bottom:7px}
+.fr.pfr > a:first-child{display:flex;width:36px;height:36px}
+.fr.pfr .av,.fr.pfr .fa,.fr.pfr .fav{width:36px;height:36px}
+.fr.pfr > a:nth-child(2){min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fr.pfr .st.ingame{display:flex;justify-content:flex-end;min-width:0;max-width:100%}
+.friends .fi .what > span{min-width:0;max-width:100%}
+@media (max-width:768px){
+  /* Taller touch targets for the game links without moving anything. On the home card the
+     area grows downwards only, so it never covers the friend's name above. */
+  .fr.pfr .st.ingame:has(.fgame){overflow:visible}
+  .fr.pfr .fgame{padding:12px 0;margin:-12px 0}
+  .friends .fi .what > span:has(.fgame){overflow:visible}
+  .friends .fi .what .fgame{padding:2px 0 12px;margin:-2px 0 -12px}
+}
+
+/* Profile "···" menu, styled like the account menu. */
+.pmore{position:relative;display:inline-flex}
+.pacts .pmore-btn{width:36px;padding:0;flex:none;justify-content:center;color:#DCDDDB;font-size:20px;line-height:1;letter-spacing:1px}
+.pacts .pmore-btn[aria-expanded="true"]{background:#22252a;border-color:rgba(255,255,255,.28)}
+.pacts .pmore-btn:focus-visible{outline:2px solid #FF9418;outline-offset:2px}
+.pmore-menu{position:absolute;right:0;top:calc(100% + 4px);min-width:200px;background:#181a1e;border:1px solid var(--line2);border-radius:2px;box-shadow:0 10px 28px #000a;padding:4px 0;z-index:30}
+.pmore-menu button{display:flex;align-items:center;width:100%;min-height:36px;text-align:left;padding:8px 12px;color:var(--tx);background:none;border:0;font:inherit;font-size:14px;cursor:pointer;white-space:nowrap}
+.pmore-menu button:hover,.pmore-menu button:focus-visible{background:#22252a}
+.pmore-menu button:focus-visible{outline:2px solid #FF9418;outline-offset:-2px}
+@media (max-width:768px){
+  .pacts .pmore{flex:none}
+  .pacts .pmore-btn{width:44px;height:44px;min-height:44px}
+  .pmore-menu button{min-height:44px;padding:10px 14px}
+}/* ---------- v6/v7: slogan, landing, your week, new user, profile ---------- */
 
 .slogan-line{display:flex;align-items:center;gap:10px;margin:8px 0 10px}
 .slogan-line i{font-style:italic;color:#f0a040;font-weight:600;font-size:15px;white-space:nowrap}

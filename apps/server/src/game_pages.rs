@@ -97,6 +97,7 @@ pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/games/tab", get(tab))
         .route("/api/v1/games/page/{slug}", get(page_api))
+        .route("/api/v1/games/page/{slug}/me", get(page_me))
         .route("/games/{slug}", get(page_html))
 }
 
@@ -511,10 +512,13 @@ async fn build_tab(st: &AppState) -> ApiResult<Value> {
     let (this_w, prev_w) = windows(st);
     let min = min_players(st);
     maybe_refresh_feeds(st);
-    let most = most_played(st, &index, &this_w, min).await?;
-    let ranked = ranked_played(st, &index, &this_w, min).await?;
+    // Loading the public list reads the whole catalogue: once for all three lists, not
+    // once each (that was most of the wait for a cold Games tab).
+    let cat = crate::game_history::public_catalogue(st).await?;
+    let most = most_played(st, &index, &cat, &this_w, min).await?;
+    let ranked = ranked_played(st, &index, &cat, &this_w, min).await?;
     let trending = trending_ids(st, &this_w, &prev_w, min).await?;
-    let new_to_list = new_to_list(st, &index).await?;
+    let new_to_list = new_to_list(st, &index, &cat).await?;
     Ok(json!({
         "week_tz": st.cfg.public_week_tz,
         "min_players": min,
@@ -528,6 +532,7 @@ async fn build_tab(st: &AppState) -> ApiResult<Value> {
 async fn most_played(
     st: &AppState,
     index: &SlugIndex,
+    cat: &[crate::game_history::CatalogueEntry],
     w: &week::Window,
     min: i64,
 ) -> ApiResult<Vec<Value>> {
@@ -550,13 +555,14 @@ async fn most_played(
         .bind(MOST_PLAYED)
         .fetch_all(&st.db)
         .await?;
-    played_rows(st, index, rows).await
+    Ok(played_rows(index, cat, rows))
 }
 
 /// Every game with public weekly hours, same ranking rules as [`most_played`].
 async fn ranked_played(
     st: &AppState,
     index: &SlugIndex,
+    cat: &[crate::game_history::CatalogueEntry],
     w: &week::Window,
     min: i64,
 ) -> ApiResult<Vec<Value>> {
@@ -577,17 +583,16 @@ async fn ranked_played(
         .bind(w.bounds[week::DAYS])
         .fetch_all(&st.db)
         .await?;
-    played_rows(st, index, rows).await
+    Ok(played_rows(index, cat, rows))
 }
 
-async fn played_rows(
-    st: &AppState,
+fn played_rows(
     index: &SlugIndex,
+    cat: &[crate::game_history::CatalogueEntry],
     rows: Vec<(String, i64, i64)>,
-) -> ApiResult<Vec<Value>> {
-    let names = names_for(st, rows.iter().map(|(id, _, _)| id.as_str())).await?;
-    Ok(rows
-        .into_iter()
+) -> Vec<Value> {
+    let names = names_for(cat, rows.iter().map(|(id, _, _)| id.as_str()));
+    rows.into_iter()
         .filter(|(id, _, _)| names.contains_key(id))
         .map(|(id, s, n)| {
             json!({
@@ -599,7 +604,7 @@ async fn played_rows(
                 "players": n,
             })
         })
-        .collect())
+        .collect()
 }
 
 async fn trending_ids(
@@ -676,7 +681,11 @@ pub fn is_trending(now: i64, prev: i64, ratio: f64, min_secs: i64) -> bool {
     (now as f64) >= (prev as f64) * ratio.max(1.0)
 }
 
-async fn new_to_list(st: &AppState, index: &SlugIndex) -> ApiResult<Vec<Value>> {
+async fn new_to_list(
+    st: &AppState,
+    index: &SlugIndex,
+    cat: &[crate::game_history::CatalogueEntry],
+) -> ApiResult<Vec<Value>> {
     let rows: Vec<(String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
         "SELECT DISTINCT ON (game_id) game_id, game_name, created_at
          FROM game_catalogue_history
@@ -692,7 +701,7 @@ async fn new_to_list(st: &AppState, index: &SlugIndex) -> ApiResult<Vec<Value>> 
     rows.truncate(NEW_TO_LIST as usize);
     // Only games still on the public list.
     let live: HashSet<String> = index.canonical.keys().cloned().collect();
-    let names = names_for(st, rows.iter().map(|(id, _, _)| id.as_str())).await?;
+    let names = names_for(cat, rows.iter().map(|(id, _, _)| id.as_str()));
     Ok(rows
         .into_iter()
         .filter(|(id, _, _)| live.contains(id) && names.contains_key(id))
@@ -711,27 +720,26 @@ async fn new_to_list(st: &AppState, index: &SlugIndex) -> ApiResult<Vec<Value>> 
         .collect())
 }
 
-async fn names_for(
-    st: &AppState,
-    ids: impl IntoIterator<Item = &str>,
-) -> ApiResult<HashMap<String, String>> {
-    let wanted: Vec<String> = ids.into_iter().map(|s| s.to_string()).collect();
-    if wanted.is_empty() {
-        return Ok(HashMap::new());
-    }
-    let cat = crate::game_history::public_catalogue(st).await?;
+fn names_for<'a>(
+    cat: &[crate::game_history::CatalogueEntry],
+    ids: impl IntoIterator<Item = &'a str>,
+) -> HashMap<String, String> {
+    let wanted: HashSet<&str> = ids.into_iter().collect();
     let mut map = HashMap::new();
+    if wanted.is_empty() {
+        return map;
+    }
     for g in cat {
-        if wanted.iter().any(|id| id == &g.id) {
+        if wanted.contains(g.id.as_str()) {
             map.insert(g.id.clone(), g.name.clone());
         }
         for alias in &g.aliases {
-            if wanted.iter().any(|id| id == alias) {
+            if wanted.contains(alias.as_str()) {
                 map.insert(alias.clone(), g.name.clone());
             }
         }
     }
-    Ok(map)
+    map
 }
 
 // ------------------------------------------------------------------ game page API + HTML
@@ -752,6 +760,135 @@ async fn page_api(
         return Err(AppError::not_found());
     }
     Ok(Json(page_payload(&st, &index, &game_id, viewer).await?))
+}
+
+/// How many of your own finished sessions "Your activity" lists.
+const MY_RECENT_SESSIONS: i64 = 5;
+/// How many friends "Friends who play" lists.
+const FRIENDS_WHO_PLAY: i64 = 5;
+
+/// The signed-in viewer's side of a game page ("Your activity"). Kept apart from
+/// [`page_api`] so that response is never built from, or cached with, anyone's own data.
+async fn page_me(
+    State(st): State<AppState>,
+    a: crate::auth::AuthUser,
+    Path(slug): Path<String>,
+    axum::extract::Query(wq): axum::extract::Query<crate::home::WeekQuery>,
+) -> ApiResult<impl IntoResponse> {
+    let me = a.user.id;
+    st.rate_limit(format!("game-me:{me}"), 240, Duration::from_secs(600))?;
+    let index = ensure_slugs(&st).await?;
+    let Some(game_id) = resolve_slug(&index, &slug).map(|s| s.to_string()) else {
+        return Err(AppError::not_found());
+    };
+    if crate::game_flags::is_adult(&st, &game_id).await?
+        && !crate::game_flags::may_open_page(&st, Some(me), &game_id).await?
+    {
+        return Err(AppError::not_found());
+    }
+    // The same rows the viewer's own profile is built from, so the hours and the
+    // "Past 7 days" share always match it.
+    let tz = week::zone(&st, Some(me), wq.tz.as_deref()).await;
+    let mine = crate::api::game_stats(&st, me, &tz)
+        .await?
+        .into_iter()
+        .find(|g| g.game_id == game_id);
+    let recent: Vec<(DateTime<Utc>, DateTime<Utc>, i64)> = sqlx::query_as(
+        "SELECT started_at, ended_at, duration_s::bigint FROM sessions
+         WHERE user_id = $1 AND game_id = $2 AND duration_s >= 60
+         ORDER BY ended_at DESC LIMIT $3",
+    )
+    .bind(me)
+    .bind(&game_id)
+    .bind(MY_RECENT_SESSIONS)
+    .fetch_all(&st.db)
+    .await?;
+    let total_min = mine.as_ref().map_or(0, |g| g.display_min);
+    let minutes_7d = mine.as_ref().map_or(0, |g| g.minutes_7d);
+    let tenths_7d = mine.as_ref().map_or(0, |g| g.tenths_7d);
+    let played = total_min > 0 || minutes_7d > 0 || tenths_7d > 0 || !recent.is_empty();
+    let body = json!({
+        "game_id": game_id,
+        "handle": a.user.handle,
+        "played": played,
+        "app_linked": crate::home::had_app(&st, me).await?,
+        "total_min": total_min,
+        "minutes_7d": minutes_7d,
+        "tenths_7d": tenths_7d,
+        "last_played_at": mine.as_ref().and_then(|g| g.last_played_at),
+        "last_session_s": recent.first().map(|r| r.2),
+        "recent": recent
+            .iter()
+            .map(|(started, ended, secs)| json!({ "started_at": started, "ended_at": ended, "duration_s": secs }))
+            .collect::<Vec<_>>(),
+        "friends": friends_who_play(&st.db, me, &game_id).await?,
+    });
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)))
+}
+
+/// SQL for [`friends_who_play`]: `$1` the viewer, `$2` the game, `$3` the limit.
+///
+/// Only accepted friends, and only what the friend's own profile would show this viewer:
+/// their games and history are shared, the game is not hidden, neither side blocked the
+/// other, the account is in good standing and the 18+ rule allows it. A private profile
+/// is still open to friends. Hours are `user_game_stats.display_min`, the profile's number,
+/// read per friend for this one game.
+/// `OFFSET 0` keeps the planner from flattening that into one sum over everyone who has
+/// played the game: each friend is looked up by (user, game) instead.
+pub fn friends_who_play_sql() -> String {
+    format!(
+        "SELECT u.id, u.handle, u.display_name, u.avatar_kind, u.avatar_hash, u.avatar_preset,
+                s.display_min
+         FROM (SELECT user_b AS id FROM friendships WHERE user_a = $1 AND status = 'accepted'
+               UNION ALL
+               SELECT user_a FROM friendships WHERE user_b = $1 AND status = 'accepted') f
+         JOIN users u ON u.id = f.id
+         CROSS JOIN LATERAL (SELECT g.display_min FROM user_game_stats g
+                             WHERE g.user_id = u.id AND g.game_id = $2 OFFSET 0) s
+         WHERE s.display_min > 0
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL
+           AND u.age_review_at IS NULL
+           AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+           AND (NOT u.is_test OR (SELECT is_test FROM users WHERE id = $1))
+           AND u.share_activity AND {games}
+           AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $2)
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $1)
+                                                     OR (b.blocker = $1 AND b.blocked = u.id))
+           AND {adult_ok}
+         ORDER BY s.display_min DESC, u.handle
+         LIMIT $3",
+        games = crate::account::sql_shows("games"),
+        adult_ok = crate::game_flags::sql_visible("$2", "u.id", "$1"),
+    )
+}
+
+async fn friends_who_play(db: &PgPool, me: uuid::Uuid, game_id: &str) -> ApiResult<Vec<Value>> {
+    type Row = (
+        uuid::Uuid,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+        Option<i16>,
+        i64,
+    );
+    let rows: Vec<Row> = sqlx::query_as(sqlx::AssertSqlSafe(friends_who_play_sql()))
+        .bind(me)
+        .bind(game_id)
+        .bind(FRIENDS_WHO_PLAY)
+        .fetch_all(db)
+        .await?;
+    Ok(rows
+        .into_iter()
+        .map(|(id, handle, display_name, kind, hash, preset, total_min)| {
+            json!({
+                "handle": handle,
+                "display_name": display_name,
+                "avatar": crate::avatars::avatar_json(id, kind.as_deref(), hash.as_deref(), preset),
+                "total_min": total_min,
+            })
+        })
+        .collect())
 }
 
 async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Response {

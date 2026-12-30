@@ -53,15 +53,15 @@ const stats = s => game({ stats_visible: true, stats: { players_this_week: 1, se
 
 test('1: imported hours are labelled, with tracked time alongside', async () => {
   const { html } = await renderGame(stats({ total_minutes: 6000, tracked_minutes: 5, has_imported: true, sessions: 1 }));
-  assert.match(html, /<b>100 h<\/b><span>Total hours<\/span><small class="gp-sup">Includes imported · 5 min tracked on Fraglink</);
+  assert.match(html, /<b>100 h<\/b><span>Community total<\/span><small class="gp-sup">Includes imported · 5 min tracked on Fraglink</);
   assert.match(html, /<span>Tracked session<\/span>/);
   const none = await renderGame(stats({ total_minutes: 600, tracked_minutes: 0, has_imported: true }));
   assert.match(none.html, /<small class="gp-sup">Includes imported<\/small>/);
 });
 
-test('1: tracked-only games say so and show minutes under an hour', async () => {
+test('1: tracked-only games have no imported line and show minutes under an hour', async () => {
   const { html } = await renderGame(stats({ total_minutes: 5, tracked_minutes: 5, has_imported: false }));
-  assert.match(html, /<b>5 min<\/b><span>Hours tracked on Fraglink<\/span>/);
+  assert.match(html, /<b>5 min<\/b><span>Community total<\/span>/);
   assert.match(html, /<span>Tracked sessions<\/span>/);
   assert.doesNotMatch(html, /Includes imported|0\.1 h/);
 });

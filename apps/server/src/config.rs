@@ -38,6 +38,9 @@ pub struct Config {
     /// `FRAGLINK_DATA_DIR` (default `/var/lib/fraglink`): cached game lists and the
     /// optional `detect-overrides.json`.
     pub data_dir: std::path::PathBuf,
+    /// `FRAGLINK_BACKUP_STATUS` (default `/var/lib/fraglink-backup/status.json`): the
+    /// summary `deploy/fraglink-backup.sh` writes. The server can't open the dumps.
+    pub backup_status: std::path::PathBuf,
     /// `FRAGLINK_DETECTABLE_URL` (default Discord's public detectable list).
     pub detectable_url: String,
     /// `STEAM_STORE_URL` (default `https://store.steampowered.com`, `off` disables):
@@ -171,6 +174,9 @@ impl Config {
             data_dir: var("FRAGLINK_DATA_DIR")
                 .unwrap_or_else(|| "/var/lib/fraglink".into())
                 .into(),
+            backup_status: var("FRAGLINK_BACKUP_STATUS")
+                .unwrap_or_else(|| "/var/lib/fraglink-backup/status.json".into())
+                .into(),
             detectable_url: var("FRAGLINK_DETECTABLE_URL")
                 .unwrap_or_else(|| crate::games::DISCORD_URL.into()),
             steam_store_url: match var("STEAM_STORE_URL").as_deref() {
@@ -302,6 +308,7 @@ impl Config {
             steam_cdn_url: "http://127.0.0.1:9/apps".into(),
             steam_community_assets_url: "http://127.0.0.1:9/community_assets".into(),
             data_dir: std::env::temp_dir().join("fraglink-server-tests"),
+            backup_status: std::env::temp_dir().join("fraglink-server-tests/backup-status.json"),
             detectable_url: "http://127.0.0.1:9/detectable".into(),
             steam_store_url: None,
             turnstile_secret: None,
