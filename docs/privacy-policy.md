@@ -61,7 +61,7 @@ When you create an account we store:
 - **Date of birth,** which you give when you sign up. We use it to check you're old enough for Fraglink and to set up the right account for your age (see "Children and teens"). It's private by default. You can choose to show your age on your profile (never the date itself). You can't change your date of birth yourself after sign-up. If it's wrong, email support@playfraglink.com and we'll fix it.
 - **Optional profile details** you choose to add: about me, location, country, gaming style, your gaming PC (rig), real name and gender.
 - **Two-step sign-in,** if you turn it on: the authenticator secret and your backup codes (scrambled).
-- **Sign-ins:** for each browser or copy of the app you sign in with, its name or browser type, its IP address, and when it was created and last used. You can see your active sign-ins (with the IP partly hidden) and sign them out under Settings > Security. For new sign-ins we also record a rough country, worked out on our own server from the IP address (no outside service is asked). A website sign-in lasts 30 days. An app sign-in stays active until you sign out, remove it, or don't use that copy of the app for 180 days.
+- **Sign-ins:** for each browser or copy of the app you sign in with, its name or browser type, its IP address, and when it was created and last used. You can see your active sign-ins (with the IP partly hidden) and sign them out under Settings > Security. For new sign-ins we also record a rough country, worked out on our own server from the IP address (no outside service is asked). A website sign-in lasts 30 days. An app sign-in stays active until you sign out, remove it, or don't use that copy of the app for 180 days. For the desktop app we also keep which version it is running.
 
 ## Friends, profiles and who sees what
 
@@ -86,7 +86,7 @@ Verified linked accounts can show on your profile with their name and icon. If y
 
 ## Email
 
-- **Emails we send** are account emails only: confirming your email, password resets and new sign-in alerts. They go out from no-reply@playfraglink.com through **Cloudflare Email Sending**.
+- **Emails we send** are account emails only: confirming your email, password resets, new sign-in alerts, and a notice to your old address when the email on the account is changed. They go out from no-reply@playfraglink.com through **Cloudflare Email Sending**.
 - **Emails you send us** at support@playfraglink.com (or hello@) are received and stored in **Google Workspace**.
 - Our own admin alerts (for example about new reports or game suggestions) also go to that mailbox. We keep a log of which alerts were sent, with their recipient and subject.
 

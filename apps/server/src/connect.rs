@@ -18,9 +18,9 @@ use crate::api;
 use crate::auth::AuthUser;
 use crate::error::{ApiResult, AppError};
 use crate::AppState;
-use axum::extract::{Path, Query, State};
-use axum::http::{HeaderMap, StatusCode};
-use axum::response::{IntoResponse, Redirect, Response};
+use axum::extract::{Form, Path, Query, State};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
+use axum::response::{Html, IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use rand::RngCore;
@@ -32,19 +32,60 @@ use uuid::Uuid;
 
 const PROVIDERS: [&str; 3] = ["steam", "discord", "bnet"];
 const STATE_TTL: Duration = Duration::from_secs(600);
+/// Cookie holding the state of the link this browser started.
+const STATE_COOKIE: &str = "fl_connect";
 
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/connect", get(status))
         .route("/api/v1/connect/{provider}/start", post(start))
         .route("/api/v1/connect/{provider}/return", get(finish))
+        .route("/api/v1/connect/{provider}/confirm", post(confirm))
         .route("/api/v1/connect/{provider}", delete(unlink))
 }
 
-fn pending() -> &'static Mutex<HashMap<String, (Uuid, String, Instant)>> {
-    static P: std::sync::OnceLock<Mutex<HashMap<String, (Uuid, String, Instant)>>> =
-        std::sync::OnceLock::new();
+struct Pending {
+    user: Uuid,
+    handle: String,
+    provider: String,
+    /// Where the link was started from (`limit_ip` form).
+    ip: String,
+    at: Instant,
+    /// The provider's answer, held while the user confirms (see [`finish`]).
+    answer: Option<HashMap<String, String>>,
+}
+
+fn pending() -> &'static Mutex<HashMap<String, Pending>> {
+    static P: std::sync::OnceLock<Mutex<HashMap<String, Pending>>> = std::sync::OnceLock::new();
     P.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn take(key: &str, provider: &str) -> Option<Pending> {
+    pending()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .remove(key)
+        .filter(|p| p.provider == provider && p.at.elapsed() < STATE_TTL)
+}
+
+fn random_state() -> String {
+    let mut b = [0u8; 24];
+    rand::thread_rng().fill_bytes(&mut b);
+    b.iter().map(|x| format!("{x:02x}")).collect()
+}
+
+/// A 10-minute, HttpOnly cookie for an outside sign-in round trip. SameSite=Lax so it
+/// comes back with the provider's redirect.
+pub(crate) fn state_cookie(base: &str, name: &str, path: &str, value: &str) -> HeaderValue {
+    let secure = if base.starts_with("https://") {
+        "; Secure"
+    } else {
+        ""
+    };
+    HeaderValue::from_str(&format!(
+        "{name}={value}; Path={path}; HttpOnly; SameSite=Lax; Max-Age=600{secure}"
+    ))
+    .expect("cookie")
 }
 
 fn env(k: &str) -> Option<String> {
@@ -110,7 +151,7 @@ async fn start(
     headers: HeaderMap,
     a: AuthUser,
     Path(provider): Path<String>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<Response> {
     api::check_origin(&a, &headers, &st)?;
     if !PROVIDERS.contains(&provider.as_str()) {
         return Err(AppError::not_found());
@@ -134,13 +175,21 @@ async fn start(
         20,
         Duration::from_secs(600),
     )?;
-    let mut b = [0u8; 24];
-    rand::thread_rng().fill_bytes(&mut b);
-    let state: String = b.iter().map(|x| format!("{x:02x}")).collect();
+    let state = random_state();
     {
         let mut p = pending().lock().unwrap_or_else(|e| e.into_inner());
-        p.retain(|_, v| v.2.elapsed() < STATE_TTL);
-        p.insert(state.clone(), (a.user.id, provider.clone(), Instant::now()));
+        p.retain(|_, v| v.at.elapsed() < STATE_TTL);
+        p.insert(
+            state.clone(),
+            Pending {
+                user: a.user.id,
+                handle: a.user.handle.clone(),
+                provider: provider.clone(),
+                ip: crate::limit_ip(&crate::client_ip(&headers)),
+                at: Instant::now(),
+                answer: None,
+            },
+        );
     }
     let ret = return_url(&st, &provider);
     let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
@@ -165,7 +214,12 @@ async fn start(
             )
         }
     };
-    Ok(Json(json!({ "url": url })))
+    let mut res = Json(json!({ "url": url })).into_response();
+    res.headers_mut().insert(
+        header::SET_COOKIE,
+        state_cookie(&site(&st), STATE_COOKIE, "/api/v1/connect", &state),
+    );
+    Ok(res)
 }
 
 fn back(st: &AppState, q: &str) -> Response {
@@ -174,51 +228,116 @@ fn back(st: &AppState, q: &str) -> Response {
 
 async fn finish(
     State(st): State<AppState>,
+    headers: HeaderMap,
     Path(provider): Path<String>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Response {
-    let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
-    let taken = q.get("state").and_then(|s| {
-        pending()
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .remove(s)
-    });
-    let Some((uid, p, at)) = taken.filter(|t| t.1 == provider && t.2.elapsed() < STATE_TTL) else {
+    let Some((state, p)) = q
+        .get("state")
+        .and_then(|s| take(s, &provider).map(|p| (s.clone(), p)))
+    else {
         return back(&st, "connect_error=expired");
     };
-    let _ = (p, at);
     if q.get("openid.mode").map(String::as_str) == Some("cancel") || q.contains_key("error") {
         return back(&st, "connect_error=cancelled");
     }
+    // A Steam assertion must be the answer to this very request.
+    let steam_ret = format!("{}?state={state}", return_url(&st, "steam"));
+    if provider == "steam" && q.get("openid.return_to") != Some(&steam_ret) {
+        return back(&st, "connect_error=expired");
+    }
+    // Is this the person who started it? The same browser (cookie) or, for the desktop
+    // app (which opens a browser that never saw the cookie), the same address. Otherwise
+    // someone may have been sent another account's link, so say whose it is and ask.
+    let same_browser =
+        crate::auth::cookie_value(&headers, STATE_COOKIE).as_deref() == Some(state.as_str());
+    if !same_browser && p.ip != crate::limit_ip(&crate::client_ip(&headers)) {
+        return ask(p, q);
+    }
+    complete(&st, p.user, &provider, &q).await
+}
+
+fn ask(mut p: Pending, answer: HashMap<String, String>) -> Response {
+    let token = random_state();
+    let provider = p.provider.clone();
+    let name = match provider.as_str() {
+        "steam" => "Steam",
+        "discord" => "Discord",
+        _ => "Battle.net",
+    };
+    let handle = crate::web::esc(&p.handle);
+    p.answer = Some(answer);
+    p.at = Instant::now();
+    pending()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(token.clone(), p);
+    Html(format!(
+        r#"<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Link {name} · Fraglink</title><style>body{{font-family:system-ui,sans-serif;background:#0e141b;color:#e8eef5;margin:0;padding:40px 16px}}main{{max-width:420px;margin:0 auto;background:#161d27;border:1px solid #2a3544;border-radius:8px;padding:24px}}h1{{font-size:20px;margin:0 0 12px}}button{{font:inherit;padding:8px 16px;cursor:pointer}}</style></head>
+<body><main><h1>Link your {name} account?</h1><p>It will be linked to the Fraglink account <b>{handle}</b>.</p><p>Only continue if that is your account and you just asked to link it. If someone sent you here, close this page.</p>
+<form method="post" action="/api/v1/connect/{provider}/confirm"><input type="hidden" name="token" value="{token}"><button>Link to {handle}</button></form></main></body></html>"#
+    ))
+    .into_response()
+}
+
+#[derive(serde::Deserialize)]
+struct ConfirmForm {
+    token: String,
+}
+
+/// The "yes, link it" button of [`ask`]. The one-time token was only ever shown to the
+/// browser that brought the provider's answer.
+async fn confirm(
+    State(st): State<AppState>,
+    Path(provider): Path<String>,
+    Form(f): Form<ConfirmForm>,
+) -> Response {
+    match take(&f.token, &provider) {
+        Some(Pending {
+            user,
+            answer: Some(q),
+            ..
+        }) => complete(&st, user, &provider, &q).await,
+        _ => back(&st, "connect_error=expired"),
+    }
+}
+
+async fn complete(
+    st: &AppState,
+    uid: Uuid,
+    provider: &str,
+    q: &HashMap<String, String>,
+) -> Response {
+    let enc = |s: &str| url::form_urlencoded::byte_serialize(s.as_bytes()).collect::<String>();
     let r: ApiResult<()> = async {
-        match provider.as_str() {
+        match provider {
             "steam" => {
                 let id = st
                     .steam
-                    .verify_openid_at(&return_url(&st, "steam"), &q)
+                    .verify_openid_at(&return_url(st, "steam"), q)
                     .await?;
-                crate::steam::link(&st, uid, id, true).await?;
-                crate::steam::refresh_persona(&st, uid, id).await;
+                crate::steam::link(st, uid, id, true).await?;
+                crate::steam::refresh_persona(st, uid, id).await;
                 Ok(())
             }
             "discord" | "bnet" => {
                 let code = q.get("code").ok_or_else(|| {
                     AppError::bad_request("no_code", "The sign-in didn't return a code.")
                 })?;
-                let (puid, display, token, scopes) = oauth_identity(&st, &provider, code).await?;
+                let (puid, display, token, scopes) = oauth_identity(st, provider, code).await?;
                 let before: Option<String> = sqlx::query_scalar(
                     "SELECT provider_uid FROM linked_accounts WHERE user_id = $1 AND provider = $2",
                 )
                 .bind(uid)
-                .bind(&provider)
+                .bind(provider)
                 .fetch_optional(&st.db)
                 .await?;
-                link_oauth(&st, uid, &provider, &puid, &display).await?;
+                link_oauth(st, uid, provider, &puid, &display).await?;
                 if provider == "bnet" && before.is_some_and(|b| b != puid) {
                     // a different Battle.net account: the old one's characters stop counting
                     // until the new account's list is fetched
-                    crate::wow::on_unlink(&st, uid).await;
+                    crate::wow::on_unlink(st, uid).await;
                 }
                 if provider == "bnet" {
                     let _ = sqlx::query(
@@ -243,11 +362,11 @@ async fn finish(
     match r {
         Ok(()) if provider == "bnet" => Redirect::to(&format!(
             "{}/connect/battlenet/verify?connected=1",
-            site(&st)
+            site(st)
         ))
         .into_response(),
-        Ok(()) => back(&st, &format!("connected={provider}")),
-        Err(e) => back(&st, &format!("connect_error={}", enc(&e.message))),
+        Ok(()) => back(st, &format!("connected={provider}")),
+        Err(e) => back(st, &format!("connect_error={}", enc(&e.message))),
     }
 }
 

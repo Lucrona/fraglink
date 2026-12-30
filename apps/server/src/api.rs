@@ -165,20 +165,27 @@ const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// 5 new accounts per IP per hour.
 pub fn signup_limit(st: &AppState, headers: &HeaderMap) -> ApiResult<()> {
-    let ip = crate::client_ip(headers);
-    if ip == "local" {
-        return Ok(()); // direct localhost calls (tests, admin); public traffic comes via Caddy
-    }
-    st.rate_limit(format!("signup:{ip}"), 5, 60 * MINUTE)
+    ip_limit(st, headers, "signup", 5, 60 * MINUTE)
 }
 
 /// 30 sign-in attempts per IP per 15 minutes (on top of the per-account failure limit).
 pub fn login_limit(st: &AppState, headers: &HeaderMap) -> ApiResult<()> {
+    ip_limit(st, headers, "login", 30, 15 * MINUTE)
+}
+
+/// `max` calls per client IP per `window` for the endpoint called `what`.
+pub fn ip_limit(
+    st: &AppState,
+    headers: &HeaderMap,
+    what: &str,
+    max: usize,
+    window: std::time::Duration,
+) -> ApiResult<()> {
     let ip = crate::client_ip(headers);
     if ip == "local" {
         return Ok(()); // direct localhost calls (tests, admin); public traffic comes via Caddy
     }
-    st.rate_limit(format!("login:{ip}"), 30, 15 * MINUTE)
+    st.rate_limit(format!("{what}:{}", crate::limit_ip(&ip)), max, window)
 }
 
 fn device_name(n: Option<String>) -> String {
@@ -284,7 +291,8 @@ async fn user_search(
     );
     let rows: Vec<(String, String)> = sqlx::query_as(
         "SELECT u.handle, u.display_name FROM users u
-         WHERE u.deleted_at IS NULL AND u.banned_at IS NULL AND u.id <> $1 AND NOT u.is_test
+         WHERE u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.id <> $1 AND NOT u.is_test
+           AND u.delete_after IS NULL AND u.age_review_at IS NULL
            AND (lower(u.handle) LIKE $2 OR lower(u.display_name) LIKE $2 OR (u.email <> '' AND lower(u.email) = $3))
            AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $1) OR (b.blocker = $1 AND b.blocked = u.id))
          ORDER BY (lower(u.handle) = $3 OR lower(u.display_name) = $3) DESC,
@@ -307,13 +315,21 @@ async fn logout(
     State(st): State<AppState>,
     headers: HeaderMap,
     a: AuthUser,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<axum::response::Response> {
     check_origin(&a, &headers, &st)?;
     sqlx::query("UPDATE auth_tokens SET revoked_at = now() WHERE id = $1")
         .bind(a.token_id)
         .execute(&st.db)
         .await?;
-    Ok(StatusCode::NO_CONTENT)
+    st.hub.kick_revoked(&st.db, a.user.id).await;
+    let mut res = StatusCode::NO_CONTENT.into_response();
+    if a.via_cookie {
+        res.headers_mut().insert(
+            axum::http::header::SET_COOKIE,
+            crate::web::session_cookie(&st, "", 0),
+        );
+    }
+    Ok(res)
 }
 
 async fn me(State(st): State<AppState>, a: AuthUser) -> ApiResult<Json<Value>> {
@@ -365,9 +381,11 @@ async fn delete_me(
 ) -> ApiResult<Json<Value>> {
     check_origin(&a, &headers, &st)?;
     auth::check_login(&st, &a.user.handle, &r.password).await?;
-    if crate::mfa::enabled(&st, a.user.id).await?
-        && !crate::mfa::verify_code(&st, a.user.id, r.code.as_deref().unwrap_or("")).await?
-    {
+    let mfa = crate::mfa::enabled(&st, a.user.id).await?;
+    if mfa {
+        crate::mfa::code_limit(&st, a.user.id)?;
+    }
+    if mfa && !crate::mfa::verify_code(&st, a.user.id, r.code.as_deref().unwrap_or("")).await? {
         return Err(AppError::new(
             StatusCode::UNAUTHORIZED,
             "bad_code",
@@ -386,6 +404,8 @@ async fn delete_me(
     .bind(a.user.id)
     .execute(&st.db)
     .await?;
+    auth::revoke_pending(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     sqlx::query("UPDATE presence SET status = 'offline', game_id = NULL, game_name = NULL, game_detail = NULL, session_started_at = NULL WHERE user_id = $1")
         .bind(a.user.id)
         .execute(&st.db)
@@ -467,6 +487,8 @@ async fn change_password(
     .await?
     .rows_affected();
     tx.commit().await?;
+    auth::revoke_pending(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     tracing::info!(user = %a.user.id, revoked, "password changed");
     Ok(Json(
         json!({ "ok": true, "signed_out_other_sessions": revoked }),
@@ -519,6 +541,16 @@ async fn change_email(
         }
         Err(e) => return Err(e.into()),
     }
+    // a reset link sent to the old address must not work any more
+    auth::revoke_reset_links(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
+    if !a.user.email.is_empty() {
+        crate::mailer::send_email(
+            &st,
+            &a.user.email,
+            &crate::emails::email_changed(&a.user.display_name, "support@playfraglink.com"),
+        );
+    }
     tracing::info!(user = %a.user.id, "email changed");
     Ok(Json(
         json!({ "ok": true, "email": email, "email_verified": false }),
@@ -545,8 +577,10 @@ pub struct DeviceStartResp {
 
 async fn device_start(
     State(st): State<AppState>,
+    headers: HeaderMap,
     Json(r): Json<DeviceStartReq>,
 ) -> ApiResult<Json<DeviceStartResp>> {
+    ip_limit(&st, &headers, "devicestart", 30, 10 * MINUTE)?;
     let name: String = r
         .device_name
         .trim()
@@ -602,18 +636,22 @@ pub struct DevicePollReq {
 
 async fn device_poll(
     State(st): State<AppState>,
+    headers: HeaderMap,
     Json(r): Json<DevicePollReq>,
 ) -> ApiResult<Json<Value>> {
+    // the app polls every 5 s (120 per 10 minutes); room for several PCs behind one address
+    ip_limit(&st, &headers, "devicepoll", 900, 10 * MINUTE)?;
     let hash = auth::hash_token(&r.device_code);
     let mut tx = st.db.begin().await?;
-    let row: Option<(String, bool, Option<Uuid>, bool)> = sqlx::query_as(
-        "SELECT device_name, expires_at < now(), approved_by, consumed_at IS NOT NULL
+    let row: Option<(String, bool, Option<Uuid>, bool, bool)> = sqlx::query_as(
+        "SELECT device_name, expires_at < now(), approved_by, consumed_at IS NOT NULL,
+                expires_at < now() - interval '5 minutes'
          FROM device_codes WHERE device_code_hash = $1 FOR UPDATE",
     )
     .bind(&hash)
     .fetch_optional(&mut *tx)
     .await?;
-    let Some((name, expired, approved_by, consumed)) = row else {
+    let Some((name, expired, approved_by, consumed, stale)) = row else {
         return Err(AppError::new(
             StatusCode::NOT_FOUND,
             "invalid_device_code",
@@ -637,6 +675,14 @@ async fn device_poll(
         }
         return Ok(Json(json!({ "status": "pending" })));
     };
+    // approved just before expiry is still collected; an old approval is not a standing key
+    if stale {
+        return Err(AppError::new(
+            StatusCode::GONE,
+            "expired_token",
+            "The pairing code expired. Start again.",
+        ));
+    }
     sqlx::query("UPDATE device_codes SET consumed_at = now() WHERE device_code_hash = $1")
         .bind(&hash)
         .execute(&mut *tx)
@@ -655,6 +701,8 @@ async fn device_poll(
 
 /// Approve a pairing code for the signed-in user. Returns the device name.
 pub async fn approve_code(st: &AppState, user_id: Uuid, code: &str) -> ApiResult<String> {
+    // stops one account guessing other people's pending codes
+    st.rate_limit(format!("pairapprove:{user_id}"), 20, 15 * MINUTE)?;
     let code = auth::normalize_user_code(code);
     let name: Option<String> = sqlx::query_scalar(
         "UPDATE device_codes SET approved_by = $2, approved_at = now()
@@ -717,6 +765,7 @@ async fn revoke_device(
     if n == 0 {
         return Err(AppError::not_found());
     }
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -817,7 +866,16 @@ async fn stats(
     Query(wq): Query<crate::home::WeekQuery>,
 ) -> ApiResult<Json<Value>> {
     let tz = crate::week::zone(&st, Some(a.user.id), wq.tz.as_deref()).await;
-    let games = game_stats(&st, a.user.id, &tz).await?;
+    let mut games = game_stats(&st, a.user.id, &tz).await?;
+    let ids: Vec<String> = games.iter().map(|g| g.game_id.clone()).collect();
+    let own = crate::presence::own_names_for(&st, a.user.id, &ids).await?;
+    for g in &mut games {
+        if let Some(n) = own.get(&g.game_id) {
+            if g.name == crate::names::UNLISTED_TITLE {
+                g.name = n.clone();
+            }
+        }
+    }
     let verified: i64 = games.iter().map(|g| g.display_min).sum();
     let minutes_7d: i64 = games.iter().map(|g| g.minutes_7d).sum();
     let tenths_7d: i64 = games.iter().map(|g| g.tenths_7d).sum();
@@ -860,9 +918,10 @@ async fn leaderboard(
     Query(q): Query<LbQuery>,
 ) -> ApiResult<Json<Value>> {
     let who = format!(
-        "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
-         AND u.public_profile AND {} AND {}
-         AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)",
+        "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
+         AND u.age_review_at IS NULL AND u.public_profile AND {} AND {}
+         AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)
+         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $viewer) OR (b.blocker = $viewer AND b.blocked = u.id))",
         crate::account::sql_shows("games"),
         crate::account::sql_shows("leaderboards")
     );
@@ -878,11 +937,13 @@ async fn leaderboard(
                  ORDER BY s DESC, u.handle LIMIT 50",
                 secs = crate::week::secs_sql("$2", "$3"),
                 inw = crate::week::in_window_sql("$2", "$3"),
+                who = who.replace("$viewer", "$4"),
             );
             let r: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&game_id)
                 .bind(w.bounds[0])
                 .bind(w.bounds[crate::week::DAYS])
+                .bind(a.user.id)
                 .fetch_all(&st.db)
                 .await?;
             r.into_iter()
@@ -893,10 +954,12 @@ async fn leaderboard(
             let sql = format!(
                 "SELECT u.handle, g.board_min FROM user_game_stats g JOIN users u ON u.id = g.user_id
                  WHERE g.game_id = $1 AND g.board_min > 0 AND {who}
-                 ORDER BY g.board_min DESC, u.handle LIMIT 50"
+                 ORDER BY g.board_min DESC, u.handle LIMIT 50",
+                who = who.replace("$viewer", "$2"),
             );
             let r: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
                 .bind(&game_id)
+                .bind(a.user.id)
                 .fetch_all(&st.db)
                 .await?;
             r.into_iter().map(|(h, m)| (h, m, None)).collect()
@@ -1212,7 +1275,7 @@ pub async fn export_json(st: &AppState, user: &User, tz: &str) -> ApiResult<Valu
         "hours_entries": q("SELECT coalesce(jsonb_agg(to_jsonb(h) - 'user_id' ORDER BY captured_at), '[]'::jsonb) FROM hours_entries h WHERE user_id = $1").await?,
         "wow_characters": q("SELECT coalesce(jsonb_agg(to_jsonb(c) - 'user_id' || jsonb_build_object('played_history', (SELECT coalesce(jsonb_agg(jsonb_build_object('played_s', p.played_s, 'at', p.at) ORDER BY p.at), '[]'::jsonb) FROM wow_played_snaps p WHERE p.char_id = c.id)) ORDER BY c.game_id, c.played_s DESC), '[]'::jsonb) FROM wow_characters c WHERE c.user_id = $1").await?,
         "game_stats": game_stats,
-        "devices": q("SELECT coalesce(jsonb_agg(jsonb_build_object('device_name', device_name, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at)), '[]'::jsonb) FROM auth_tokens WHERE user_id = $1 AND kind = 'device'").await?,
+        "devices": q("SELECT coalesce(jsonb_agg(jsonb_build_object('device_name', device_name, 'created_at', created_at, 'last_used_at', last_used_at, 'revoked_at', revoked_at, 'app_version', app_version)), '[]'::jsonb) FROM auth_tokens WHERE user_id = $1 AND kind = 'device'").await?,
         "friends": crate::friends::export(st, user.id).await?,
     }))
 }

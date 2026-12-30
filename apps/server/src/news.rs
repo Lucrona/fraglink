@@ -86,13 +86,103 @@ async fn upload_image(
     let tmp = dir.join(format!("{name}.tmp"));
     std::fs::write(&tmp, &body).map_err(AppError::internal)?;
     std::fs::rename(&tmp, dir.join(&name)).map_err(AppError::internal)?;
+    if ext == "png" {
+        // Convert now so the first reader doesn't wait. The upload keeps its own URL.
+        let (dir, name, body) = (dir.clone(), name.clone(), body.clone());
+        tokio::spawn(async move { webp_copy(dir, name, body.to_vec()).await });
+    }
     Ok(Json(json!({ "url": format!("/api/v1/news-img/{name}") })))
 }
 
+/// Whether a WebP copy can stand in for this PNG in a browser. Animation,
+/// colour profiles, unusual gamma, rotation and 16-bit depth would be lost, so those stay PNG.
+fn png_convertible(b: &[u8]) -> bool {
+    if !b.starts_with(b"\x89PNG\r\n\x1a\n") || b.get(24).copied().unwrap_or(16) > 8 {
+        return false;
+    }
+    let (mut at, mut srgb, mut odd_colour) = (8usize, false, false);
+    while let Some(head) = b.get(at..at + 8) {
+        let len = u32::from_be_bytes([head[0], head[1], head[2], head[3]]) as usize;
+        match &head[4..8] {
+            b"IDAT" => return srgb || !odd_colour,
+            b"acTL" | b"iCCP" | b"eXIf" => return false,
+            b"sRGB" => srgb = true,
+            b"cHRM" => odd_colour = true,
+            b"gAMA" => odd_colour |= b.get(at + 8..at + 12) != Some(&45455u32.to_be_bytes()[..]),
+            _ => {}
+        }
+        at = at.saturating_add(len).saturating_add(12);
+    }
+    false
+}
+
+/// Visually high quality: at full size the copy can't be told from the original.
+const WEBP_QUALITY: f32 = 90.0;
+
+/// Lossy WebP of a PNG (alpha is kept), only when it is smaller.
+fn smaller_webp(png: &[u8]) -> Option<Vec<u8>> {
+    if !png_convertible(png) {
+        return None;
+    }
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8000);
+    limits.max_image_height = Some(8000);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    reader.limits(limits);
+    let img = reader.decode().ok()?.to_rgba8();
+    let mut config = webp::WebPConfig::new().ok()?;
+    config.quality = WEBP_QUALITY;
+    config.method = 5;
+    // keeps coloured text and hard edges crisp
+    config.use_sharp_yuv = 1;
+    let out = webp::Encoder::from_rgba(img.as_raw(), img.width(), img.height())
+        .encode_advanced(&config)
+        .ok()?;
+    (out.len() < png.len()).then(|| out.to_vec())
+}
+
+/// The cached WebP copy of a stored PNG, made on first use. An empty cache file means
+/// "serve the original". The cache name has two dots, so it can't be requested directly.
+async fn webp_copy(dir: std::path::PathBuf, name: String, png: Vec<u8>) -> Option<Vec<u8>> {
+    // One conversion at a time: they are CPU and memory heavy.
+    static CONVERT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let cached = dir.join(format!("{name}.webp"));
+    if let Ok(b) = tokio::fs::read(&cached).await {
+        return (!b.is_empty()).then_some(b);
+    }
+    let guard = CONVERT.lock().await;
+    tokio::task::spawn_blocking(move || {
+        // held until the file is written, even if the request goes away
+        let _guard = guard;
+        if let Ok(b) = std::fs::read(&cached) {
+            return (!b.is_empty()).then_some(b);
+        }
+        let webp = smaller_webp(&png);
+        let tmp = dir.join(format!("{name}.webp.tmp"));
+        if std::fs::write(&tmp, webp.as_deref().unwrap_or_default()).is_ok() {
+            let _ = std::fs::rename(&tmp, &cached);
+        }
+        webp
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Stored news images. `<file>.png` is always the original (link previews such as Discord
+/// use it). `<file>.png.webp` is the smaller copy the website asks for: its own URL, so a
+/// cache that ignores `Vary` can't hand WebP to a client that asked for the PNG. When there
+/// is no smaller copy, that URL serves the original.
 async fn serve_image(
     State(st): State<AppState>,
-    Path(name): Path<String>,
+    Path(mut name): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
+    let small = name.ends_with(".png.webp");
+    if small {
+        name.truncate(name.len() - ".webp".len());
+    }
     let ok = name.len() <= 40
         && name
             .chars()
@@ -104,7 +194,13 @@ async fn serve_image(
     let b = tokio::fs::read(img_dir(&st).join(&name))
         .await
         .map_err(|_| AppError::not_found())?;
-    let (_, ct) = sniff(&b).ok_or_else(AppError::not_found)?;
+    let (ext, mut ct) = sniff(&b).ok_or_else(AppError::not_found)?;
+    let mut b = b;
+    if small && ext == "png" {
+        if let Some(webp) = webp_copy(img_dir(&st), name, b.clone()).await {
+            (b, ct) = (webp, "image/webp");
+        }
+    }
     Ok((
         [
             (header::CONTENT_TYPE, ct),
@@ -157,9 +253,10 @@ type Row = (
     Option<String>,
     Option<String>,
     Option<String>,
+    Option<String>,
 );
 const COLS: &str =
-    "id, slug, title, body, link, pinned, published_at, updated_at, image, link_label, content_format";
+    "id, slug, title, body, link, pinned, published_at, updated_at, image, link_label, content_format, summary";
 
 fn excerpt(body: &str, max: usize) -> String {
     let flat = body.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -178,25 +275,43 @@ fn sanitize_news_title(title: &str) -> String {
     title
         .replace("&times;", "")
         .replace("&#215;", "")
-        .replace('×', "")
+        .replace(['×', '⚔', '\u{fe0f}'], "")
         .split_whitespace()
         .collect::<Vec<_>>()
         .join(" ")
 }
 
+fn first_paragraph(body: &str) -> String {
+    let block = body
+        .split("\n\n")
+        .map(str::trim)
+        .find(|p| !p.is_empty())
+        .unwrap_or("");
+    crate::content::plain_markdown(block)
+}
+
 fn plain_excerpt(body: &str) -> String {
-    let plain = crate::content::plain_markdown(body);
-    let stripped = plain
+    let para = first_paragraph(body);
+    let stripped = para
         .replace("![", " ")
         .replace("](", " ")
         .replace(['[', ']', '(', ')', '*', '`', '#'], " ");
     excerpt(&stripped, 170)
 }
 
+fn listing_summary(summary: Option<&str>, body: &str) -> String {
+    let dedicated = summary.map(str::trim).filter(|s| !s.is_empty());
+    match dedicated {
+        Some(s) => s.to_string(),
+        None => plain_excerpt(body),
+    }
+}
+
 fn to_json(r: Row, full: bool) -> Value {
-    let (id, slug, title, body, link, pinned, at, upd, image, link_label, format) = r;
+    let (id, slug, title, body, link, pinned, at, upd, image, link_label, format, summary) = r;
     let title = sanitize_news_title(&title);
-    let summary = plain_excerpt(&body);
+    let stored_summary = summary.clone();
+    let summary = listing_summary(summary.as_deref(), &body);
     let mut v = json!({
         "id": id, "slug": slug, "title": title, "summary": summary,
         "link": link, "link_label": link_label, "image": image, "format": format, "pinned": pinned, "at": at, "updated_at": upd, "url": format!("/news/{slug}"),
@@ -204,6 +319,8 @@ fn to_json(r: Row, full: bool) -> Value {
     if full {
         v["body_html"] = json!(crate::content::news(&body, format.as_deref()));
         v["body"] = json!(body);
+        v["summary"] = json!(stored_summary.unwrap_or_default());
+        v["listing_summary"] = json!(summary);
     }
     v
 }
@@ -324,7 +441,7 @@ async fn one_public(
     .fetch_optional(&st.db)
     .await?;
     let nb = |o: Option<(String, String)>| {
-        o.map(|(s, t)| json!({"slug": s, "title": t, "url": format!("/news/{s}")}))
+        o.map(|(s, t)| json!({"slug": s, "title": sanitize_news_title(&t), "url": format!("/news/{s}")}))
     };
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=30")],
@@ -353,6 +470,8 @@ struct PostReq {
     link_label: Option<String>,
     /// "" clears it.
     image: Option<String>,
+    /// "" clears it. Shown on home and /news listings.
+    summary: Option<String>,
     pinned: Option<bool>,
     published_at: Option<DateTime<Utc>>,
 }
@@ -362,12 +481,7 @@ fn bad(code: &'static str, msg: &str) -> AppError {
 }
 
 fn clean_title(t: &str) -> ApiResult<String> {
-    let t: String = t
-        .chars()
-        .filter(|c| !c.is_control())
-        .collect::<String>()
-        .trim()
-        .to_string();
+    let t = sanitize_news_title(&t.chars().filter(|c| !c.is_control()).collect::<String>());
     if t.is_empty() || t.chars().count() > 140 {
         return Err(bad(
             "invalid_title",
@@ -375,6 +489,20 @@ fn clean_title(t: &str) -> ApiResult<String> {
         ));
     }
     Ok(t)
+}
+
+fn clean_summary(s: &str) -> ApiResult<Option<String>> {
+    let s = s.trim();
+    if s.is_empty() {
+        return Ok(None);
+    }
+    if s.chars().count() > 240 || s.chars().any(|c| c.is_control()) {
+        return Err(bad(
+            "invalid_summary",
+            "Listing excerpts can be up to 240 characters.",
+        ));
+    }
+    Ok(Some(s.to_string()))
 }
 
 fn clean_body(b: &str) -> ApiResult<String> {
@@ -398,7 +526,8 @@ fn clean_link(l: &str) -> ApiResult<Option<String>> {
     }
     let ok = (l.starts_with("https://") || (l.starts_with('/') && !l.starts_with("//")))
         && l.len() <= 300
-        && !l.chars().any(|c| c.is_whitespace() || c.is_control());
+        // browsers read "/\host" as "//host"
+        && !l.chars().any(|c| c.is_whitespace() || c.is_control() || c == '\\');
     if !ok {
         return Err(bad("invalid_link", "Links start with https:// or /."));
     }
@@ -446,6 +575,7 @@ async fn create(
     let link = clean_link(r.link.as_deref().unwrap_or(""))?;
     let image = clean_image(r.image.as_deref().unwrap_or(""))?;
     let label = clean_label(r.link_label.as_deref().unwrap_or(""))?;
+    let summary = clean_summary(r.summary.as_deref().unwrap_or(""))?;
     let base = slugify(&title);
     let mut slug = base.clone();
     let mut n = 2;
@@ -458,8 +588,8 @@ async fn create(
         n += 1;
     }
     let id: i64 = sqlx::query_scalar(
-        "INSERT INTO news_posts(slug, title, body, link, pinned, published_at, created_by, image, link_label, content_format)
-         VALUES($1, $2, $3, $4, $5, coalesce($6, now()), $7, $8, $9, $10) RETURNING id",
+        "INSERT INTO news_posts(slug, title, body, link, pinned, published_at, created_by, image, link_label, content_format, summary)
+         VALUES($1, $2, $3, $4, $5, coalesce($6, now()), $7, $8, $9, $10, $11) RETURNING id",
     )
     .bind(&slug)
     .bind(&title)
@@ -471,6 +601,7 @@ async fn create(
     .bind(&image)
     .bind(&label)
     .bind(&r.format)
+    .bind(&summary)
     .fetch_one(&st.db)
     .await?;
     let after = get_row(&st, id)
@@ -523,11 +654,15 @@ async fn update(
         Some(l) => clean_label(l)?,
         None => before.9.clone(),
     };
+    let summary = match &r.summary {
+        Some(s) => clean_summary(s)?,
+        None => before.11.clone(),
+    };
     let pinned = r.pinned.unwrap_or(before.5);
     let at = r.published_at.unwrap_or(before.6);
     // The slug stays put so shared links keep working.
     sqlx::query(
-        "UPDATE news_posts SET title = $2, body = $3, link = $4, pinned = $5, published_at = $6, image = $7, link_label = $8, content_format = $9,
+        "UPDATE news_posts SET title = $2, body = $3, link = $4, pinned = $5, published_at = $6, image = $7, link_label = $8, content_format = $9, summary = $10,
          updated_at = now() WHERE id = $1",
     )
     .bind(id)
@@ -539,6 +674,7 @@ async fn update(
     .bind(&image)
     .bind(&label)
     .bind(&format)
+    .bind(&summary)
     .execute(&st.db)
     .await?;
     let after = get_row(&st, id)
@@ -606,11 +742,48 @@ mod tests {
             "beta-1-is-out-what-s-new"
         );
         assert_eq!(super::slugify("!!!"), "post");
+        assert_eq!(
+            super::sanitize_news_title("Bring your WoW hours into Fraglink ⚔️"),
+            "Bring your WoW hours into Fraglink"
+        );
         let e = super::excerpt(&"word ".repeat(100), 30);
         assert!(e.ends_with('…') && e.chars().count() <= 31);
+        let para = super::plain_excerpt(
+            "Years of Azeroth, finally counted.\n\nHow it works\n\n- Install the addon",
+        );
+        assert_eq!(para, "Years of Azeroth, finally counted.");
+        assert_eq!(
+            super::listing_summary(
+                Some("Bring your World of Warcraft playtime into Fraglink with the /played addon."),
+                "Years of Azeroth, finally counted.\n\nHow it works"
+            ),
+            "Bring your World of Warcraft playtime into Fraglink with the /played addon."
+        );
         assert_eq!(super::sniff(b"GIF89a..").map(|x| x.0), Some("gif"));
         assert!(super::sniff(b"<svg>").is_none());
         assert!(super::clean_image("javascript:x").is_err());
         assert!(super::clean_image("https://a.b/c.png\"x").is_err());
+    }
+
+    #[test]
+    fn png_becomes_a_smaller_webp() {
+        let img =
+            image::RgbaImage::from_fn(200, 120, |x, y| image::Rgba([x as u8, y as u8, 90, 255]));
+        let mut png = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let webp = super::smaller_webp(&png).expect("a smaller copy");
+        assert!(webp.len() < png.len());
+        assert_eq!(super::sniff(&webp).map(|x| x.0), Some("webp"));
+        let back = image::load_from_memory(&webp).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), img.dimensions());
+        // an animated PNG (acTL before IDAT) must stay as it is
+        let mut animated = png.clone();
+        let mut actl = 8u32.to_be_bytes().to_vec();
+        actl.extend_from_slice(b"acTL");
+        actl.extend_from_slice(&[0; 12]);
+        animated.splice(33..33, actl);
+        assert!(super::png_convertible(&png));
+        assert!(!super::png_convertible(&animated));
     }
 }

@@ -38,15 +38,21 @@ async fn main() -> anyhow::Result<()> {
         .await
         .map_err(|e| anyhow::anyhow!(e.message))?;
     tokio::spawn(fraglink_server::games::refresh_loop(state.clone()));
+    tokio::spawn(fraglink_server::game_history::watch_external_edits(
+        state.clone(),
+    ));
     tokio::spawn(fraglink_server::account::purge_loop(state.clone()));
     tokio::spawn(fraglink_server::alerts::run(state.clone()));
+    tokio::spawn(fraglink_server::hq_history::run(state.clone()));
     tokio::spawn(fraglink_server::wow::backfill_ids(state.clone()));
     tokio::spawn(fraglink_server::game_warm::warm_loop(state.clone()));
     // WoW realm lists: on the back burner (dev.18), not fetched.
     // tokio::spawn(fraglink_server::realms::refresh_loop(state.clone()));
     // Steam hours are imported by hand only (Oct 2026): imports are one-off, and play the app
     // tracks afterwards adds on top (see migration 0045). No scheduled Steam refresh.
-    axum::serve(listener, router(state))
+    // The peer address decides whether forwarding headers are believed (see `hardening`).
+    let app = router(state).into_make_service_with_connect_info::<std::net::SocketAddr>();
+    axum::serve(listener, app)
         .with_graceful_shutdown(async {
             let _ = tokio::signal::ctrl_c().await;
         })
@@ -62,6 +68,10 @@ async fn main() -> anyhow::Result<()> {
 ///       [--ends|--launches|--date YYYY-MM-DD|none] [--note TEXT] [--by NAME]
 ///       update a game's status and stamp "last checked" (default by "Fraglink check");
 ///       with no options it prints the current status
+///   fraglink-server hq-suggest              add one HQ suggestion, read as JSON on stdin:
+///       {"bot","title","why","area"?,"revisit_on"?}
+///   fraglink-server hq-suggest-list         the latest 50 suggestions and their answers, as JSON
+/// The two `hq-` commands never run migrations: the deployed server does that.
 async fn admin(args: &[String]) -> anyhow::Result<()> {
     let url =
         std::env::var("DATABASE_URL").map_err(|_| anyhow::anyhow!("DATABASE_URL is not set"))?;
@@ -69,6 +79,40 @@ async fn admin(args: &[String]) -> anyhow::Result<()> {
         .max_connections(1)
         .connect(&url)
         .await?;
+    match args
+        .iter()
+        .map(String::as_str)
+        .collect::<Vec<_>>()
+        .as_slice()
+    {
+        ["hq-suggest"] => {
+            let mut input = String::new();
+            std::io::Read::read_to_string(
+                &mut std::io::Read::take(std::io::stdin(), 16 * 1024),
+                &mut input,
+            )?;
+            let new: fraglink_server::hq_suggestions::New = serde_json::from_str(&input)?;
+            anyhow::ensure!(
+                new.bot != fraglink_server::hq_suggestions::OWNER,
+                "Only HQ adds the owner's suggestions."
+            );
+            let (id, created) = fraglink_server::hq_suggestions::add(&db, &new).await?;
+            println!("{}", serde_json::json!({ "id": id, "created": created }));
+            return Ok(());
+        }
+        ["hq-suggest-list"] => {
+            let filter = fraglink_server::hq_suggestions::Filter {
+                per: Some(50),
+                ..Default::default()
+            };
+            let page = fraglink_server::hq_suggestions::page(&db, &filter)
+                .await
+                .map_err(|e| anyhow::anyhow!(e.message))?;
+            println!("{}", page["items"]);
+            return Ok(());
+        }
+        _ => {}
+    }
     MIGRATOR.run(&db).await?;
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["suggestions"] => {
@@ -134,7 +178,7 @@ async fn admin(args: &[String]) -> anyhow::Result<()> {
             .await?;
             println!("{id}: {after}");
         }
-        _ => anyhow::bail!("usage: fraglink-server [suggestions | approve-game <exe> <name> | unapprove-game <exe> | game-status <id> [--lifecycle L] [--ends YYYY-MM-DD] [--note TEXT] [--by NAME]]"),
+        _ => anyhow::bail!("usage: fraglink-server [suggestions | approve-game <exe> <name> | unapprove-game <exe> | game-status <id> [--lifecycle L] [--ends YYYY-MM-DD] [--note TEXT] [--by NAME] | hq-suggest | hq-suggest-list]"),
     }
     Ok(())
 }

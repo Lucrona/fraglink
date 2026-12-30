@@ -164,8 +164,11 @@ pub async fn run(st: &AppState) -> ApiResult<Report> {
     }
     if !report.merged.is_empty() {
         tracing::info!("steam remap: merged {:?}", report.merged);
-        crate::retire::reload(st).await?;
+        let reloaded = crate::retire::reload(st).await;
+        // after the import's own invalidation, so it needs one of its own
+        crate::game_history::invalidate_catalogue(st);
         crate::achievements::clear_all();
+        reloaded?;
     }
     Ok(report)
 }

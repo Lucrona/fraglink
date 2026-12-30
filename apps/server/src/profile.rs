@@ -170,6 +170,48 @@ async fn set_display_name(
     })))
 }
 
+/// The game whose art a signed-out visitor gets as the profile banner, or `None` for
+/// the default picture. Mirrors app.js `bannerG`: the game being played, else the top
+/// named game, under the same switches and hidden games as the signed-out profile API.
+///
+/// Only call this for a profile [`crate::seo::profile_seo`] found indexable: it does not
+/// check whether the profile may be seen at all.
+pub async fn public_banner_game(st: &AppState, handle: &str) -> ApiResult<Option<String>> {
+    let row: Option<(Uuid, Value)> =
+        sqlx::query_as("SELECT id, privacy FROM users WHERE lower(handle) = lower($1)")
+            .bind(handle)
+            .fetch_optional(&st.db)
+            .await?;
+    let Some((id, privacy)) = row else {
+        return Ok(None);
+    };
+    let hidden = crate::account::hidden_games(st, id).await?;
+    if crate::account::shows(&privacy, "now_playing") {
+        let v = presence::presence_for_others(st, id).await?;
+        let playing = v.status != "offline" && v.game_name.is_some();
+        if let Some(g) = v.game_id.filter(|_| playing) {
+            if g != names::UNLISTED_ID && !hidden.contains(&g) {
+                return Ok(Some(g));
+            }
+        }
+    }
+    if !crate::account::shows(&privacy, "games") {
+        return Ok(None);
+    }
+    // the first page of the games table (app.js GPAGE), in the API's order
+    let ids: Vec<String> = sqlx::query_scalar(
+        "SELECT game_id FROM user_game_stats
+         WHERE user_id = $1 AND display_min > 0 AND NOT (game_id = ANY($2))
+         ORDER BY display_min DESC, name LIMIT 15",
+    )
+    .bind(id)
+    .bind(&hidden)
+    .fetch_all(&st.db)
+    .await?;
+    let named = names::public_names(st, &ids).await?;
+    Ok(ids.into_iter().find(|g| named.contains_key(g)))
+}
+
 /// Up to 5 earlier nicknames, newest first, without the current one or repeats.
 pub async fn previous_names(st: &AppState, user: Uuid, current: &str) -> ApiResult<Vec<String>> {
     let rows: Vec<String> = sqlx::query_scalar(
@@ -292,7 +334,13 @@ async fn profile(
     .bind(p.id)
     .fetch_one(&st.db)
     .await?;
-    if delete_after.is_some() && !is_self {
+    // accounts paused for an age check are locked: nothing public until staff clear them
+    let paused: bool =
+        sqlx::query_scalar("SELECT age_review_at IS NOT NULL FROM users WHERE id = $1")
+            .bind(p.id)
+            .fetch_one(&st.db)
+            .await?;
+    if (delete_after.is_some() || paused) && !is_self {
         return Err(not_found());
     }
     let friend_count = if test_handles.is_empty() {
@@ -363,15 +411,17 @@ async fn profile(
     };
 
     let presence = if can_see_presence {
-        let mut m = presence::visible_presence_many(&st, &[p.id]).await?;
-        let mut v = m
-            .remove(&p.id)
-            .unwrap_or_else(presence::PresenceView::offline);
+        let mut v = if is_self {
+            let mut v = presence::visible_presence(&st, p.id)
+                .await?
+                .unwrap_or_else(presence::PresenceView::offline);
+            presence::apply_own_name(&st, p.id, &mut v).await?;
+            v
+        } else {
+            presence::presence_for_others(&st, p.id).await?
+        };
         if !show_game || v.game_id.as_ref().is_some_and(|g| hidden.contains(g)) {
-            v.game_id = None;
-            v.game_name = None;
-            v.game_detail = None;
-            v.session_started_at = None;
+            presence::strip_game(&mut v);
         }
         Some(v)
     } else {
@@ -428,7 +478,11 @@ async fn profile(
         let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
         let named = names::public_names(&st, &ids).await?;
         let apps = crate::home::appids(&st, &ids).await?;
-        let own = presence::own_names_for(&st, p.id, &ids).await?;
+        let own = if is_self {
+            presence::own_names_for(&st, p.id, &ids).await?
+        } else {
+            Default::default()
+        };
         let mine_hidden = if is_self {
             crate::account::hidden_games(&st, p.id).await?
         } else {
@@ -445,8 +499,8 @@ async fn profile(
                 continue;
             }
             games.push(json!({
-                "game_id": if listed || is_self || own.contains_key(&g.game_id) { g.game_id.clone() } else { names::UNLISTED_ID.to_string() },
-                "name": own.get(&g.game_id).cloned().unwrap_or(g.name),
+                "game_id": if listed || is_self { g.game_id.clone() } else { names::UNLISTED_ID.to_string() },
+                "name": if is_self { own.get(&g.game_id).cloned().unwrap_or(g.name) } else { g.name.clone() },
                 "listed": listed,
                 "minutes_7d": g_min_7d,
                 "tenths_7d": g_tenths_7d,
@@ -502,7 +556,7 @@ async fn profile(
             "SELECT u.handle, u.display_name, f.accepted_at FROM friendships f
              JOIN users u ON u.id = CASE WHEN f.user_a = $1 THEN f.user_b ELSE f.user_a END
              WHERE (f.user_a = $1 OR f.user_b = $1) AND f.status = 'accepted'
-               AND f.accepted_at > now() - interval '3 days' AND u.delete_after IS NULL AND u.banned_at IS NULL
+               AND f.accepted_at > now() - interval '3 days' AND u.delete_after IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
                AND NOT u.is_test
              ORDER BY f.accepted_at DESC LIMIT 10",
         )
@@ -544,7 +598,7 @@ async fn profile(
     } else {
         Value::Null
     };
-    let milestones = if can_see_games {
+    let milestones = if can_see_games && show("achievements") {
         crate::milestones::for_user(&st, p.id, &hidden).await?
     } else {
         Value::Null
@@ -613,13 +667,8 @@ async fn profile(
     };
     let (wow_open, wow_toggle) =
         crate::wowpage::public_roster(&wow_show, &wow_default, retail_n, forever_n);
-    if can_see_history {
-        recent = recent_sessions(&st, p.id, is_self).await?;
-        recent.retain(|r| {
-            !r["game_id"]
-                .as_str()
-                .is_some_and(|g| hidden.iter().any(|h| h == g))
-        });
+    if can_see_history && can_see_games {
+        recent = recent_sessions(&st, p.id, is_self, &hidden).await?;
     }
 
     // Friends grid: the user's own, friends' and public profiles (unless switched off).
@@ -640,24 +689,56 @@ async fn profile(
         })
         .fetch_all(&st.db)
         .await?;
+        // Friends who are private to this viewer (or blocked either way) show as offline.
+        let closed: Vec<String> = sqlx::query_scalar(
+            "SELECT u.handle FROM users u WHERE u.handle = ANY($1) AND (
+                 NOT (u.public_profile OR u.id = ANY($2)) OR u.age_review_at IS NOT NULL
+                 OR EXISTS (SELECT 1 FROM blocks b
+                            WHERE (b.blocker = u.id AND b.blocked = $3) OR (b.blocker = $3 AND b.blocked = u.id)))",
+        )
+        .bind(&fids)
+        .bind(match viewer {
+            Some(v) => friends::friend_ids(&st, v).await?.into_iter().chain([v]).collect::<Vec<_>>(),
+            None => vec![],
+        })
+        .bind(viewer)
+        .fetch_all(&st.db)
+        .await?;
+        // each friend's own hidden games stay hidden from visitors
+        let friend_hidden: Vec<(String, String)> = if is_self {
+            vec![]
+        } else {
+            sqlx::query_as(
+                "SELECT u.handle, h.game_id FROM hidden_games h JOIN users u ON u.id = h.user_id
+                 WHERE u.handle = ANY($1) AND u.id IS DISTINCT FROM $2",
+            )
+            .bind(&fids)
+            .bind(viewer)
+            .fetch_all(&st.db)
+            .await?
+        };
         let mut list: Vec<Value> = fl
             .friends
             .iter()
             .map(|f| {
-                let show_game = !quiet.contains(&f.handle)
-                    && f.presence
-                        .game_id
-                        .as_deref()
-                        .is_some_and(|g| g != names::UNLISTED_ID);
+                let open = !closed.contains(&f.handle);
+                let show_game = open
+                    && !quiet.contains(&f.handle)
+                    && f.presence.game_id.as_deref().is_some_and(|g| {
+                        g != names::UNLISTED_ID
+                            && !friend_hidden
+                                .iter()
+                                .any(|(h, id)| *h == f.handle && id == g)
+                    });
                 json!({
                     "handle": f.handle,
                     "display_name": f.display_name,
                     "avatar": f.avatar,
-                    "status": f.presence.status,
+                    "status": if open { f.presence.status.as_str() } else { "offline" },
                     "game_name": if show_game { f.presence.game_name.clone() } else { None },
                     "game_id": if show_game { f.presence.game_id.clone() } else { None },
                     // Keep Spotify hidden while a game is active, even if the game name is private.
-                    "listening_to": if f.presence.game_name.is_none() {
+                    "listening_to": if open && f.presence.game_name.is_none() {
                         f.presence.listening_to.clone()
                     } else {
                         None
@@ -671,7 +752,6 @@ async fn profile(
             (Some("away"), _) => 2,
             _ => 3,
         });
-        list.truncate(12);
         friend_grid = json!(list);
     }
 
@@ -791,7 +871,12 @@ async fn profile(
     Ok(Json(body))
 }
 
-async fn recent_sessions(st: &AppState, user: Uuid, is_self: bool) -> ApiResult<Vec<Value>> {
+async fn recent_sessions(
+    st: &AppState,
+    user: Uuid,
+    is_self: bool,
+    hidden: &[String],
+) -> ApiResult<Vec<Value>> {
     let rows: Vec<(String, DateTime<Utc>, i64)> = sqlx::query_as(
         "SELECT game_id, ended_at, duration_s::bigint FROM sessions
          WHERE user_id = $1 AND ended_at >= $2 AND duration_s >= 60
@@ -802,18 +887,22 @@ async fn recent_sessions(st: &AppState, user: Uuid, is_self: bool) -> ApiResult<
     .bind(RECENT_LIMIT)
     .fetch_all(&st.db)
     .await?;
+    let rows: Vec<_> = rows
+        .into_iter()
+        .filter(|(gid, _, _)| is_self || !hidden.iter().any(|h| h == gid))
+        .collect();
     let ids: Vec<String> = rows.iter().map(|r| r.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
-    let own = presence::own_names_for(st, user, &ids).await?;
+    let own = if is_self {
+        presence::own_names_for(st, user, &ids).await?
+    } else {
+        Default::default()
+    };
     Ok(rows
         .into_iter()
         .map(|(gid, ended, secs)| {
             let (id, name) = match named.get(&gid) {
                 Some(n) => (gid, n.clone()),
-                None if own.contains_key(&gid) => {
-                    let n = own[&gid].clone();
-                    (gid, n)
-                }
                 None if is_self => {
                     let n = own.get(&gid).cloned();
                     (gid, n.unwrap_or_else(|| names::UNLISTED_TITLE.to_string()))

@@ -97,9 +97,24 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     } else {
         "not_connected"
     };
+    let version: Option<String> = sqlx::query_scalar(
+        "SELECT client_version FROM sessions
+         WHERE user_id = $1 AND client_version IS NOT NULL AND client_version <> ''
+         ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1",
+    )
+    .bind(user)
+    .fetch_optional(&st.db)
+    .await
+    .map_err(|e| {
+        tracing::error!(error = ?e, "desktop version lookup failed");
+        e
+    })?
+    .flatten();
     Ok(json!({
         "state": state,
         "heartbeat_at": row.as_ref().map(|(_, hb, _)| hb),
+        "version": version,
+        "known": device_seen.is_some() || version.is_some(),
     }))
 }
 
@@ -124,11 +139,12 @@ async fn home(
             }
         }
     }
+    // read before building: an edit made meanwhile must not be cached over
+    let started_gen = crate::game_history::catalogue_build_generation(&st);
     let tz = crate::week::zone(&st, viewer, viewer.and(q.tz.as_deref())).await;
     let v = build(&st, viewer, &tz).await?;
     if viewer.is_none() {
-        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), v.clone()));
+        crate::game_history::store_public_if_current(&st, &st.home_public, started_gen, &v);
     }
     Ok(Json(v))
 }
@@ -175,7 +191,8 @@ pub async fn week_json(
     let shown: Vec<(Uuid, String, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.handle, u.display_name FROM users u
          WHERE (u.id = $1 OR (u.id = ANY($2) AND {}))
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL",
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
+           AND (u.id = $1 OR (u.delete_after IS NULL AND u.age_review_at IS NULL))",
         crate::account::sql_shows("games")
     )))
     .bind(me)
@@ -307,7 +324,8 @@ pub async fn week_json(
 }
 
 const LIVE_USER: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test";
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
+     AND u.age_review_at IS NULL";
 /// Sessions of test accounts never count in public totals.
 const NO_TEST_SESSIONS: &str = "s.user_id NOT IN (SELECT id FROM users WHERE is_test)";
 
@@ -424,14 +442,18 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         "SELECT u.id, u.handle, u.display_name FROM presence p JOIN users u ON u.id = p.user_id
          WHERE {LIVE_USER} AND {audience} AND {np} AND p.status IN ('online','away') AND p.game_id IS NOT NULL
            AND NOT p.game_hidden
+           AND (u.id = $2 OR NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = p.game_id))
+           AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $2) OR (b.blocker = $2 AND b.blocked = u.id))
          ORDER BY p.session_started_at DESC NULLS LAST LIMIT 40",
         np = crate::account::sql_shows("now_playing")
     )))
     .bind(&friend_ids)
+    .bind(viewer)
     .fetch_all(&st.db)
     .await?;
     let cids: Vec<Uuid> = cand.iter().map(|c| c.0).collect();
-    let pres = presence::visible_presence_many(st, &cids).await?;
+    let mut pres = presence::visible_presence_many(st, &cids).await?;
+    presence::hide_hidden_games(st, &mut pres).await?;
     let mut live_ids = vec![];
     for (id, _, _) in &cand {
         if let Some(gid) = pres.get(id).and_then(|p| p.game_id.clone()) {
@@ -447,12 +469,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         let Some(gid) = p.game_id.as_ref() else {
             continue;
         };
-        // beta.6: a program they added comes with the name they gave it
-        let own = gid
-            .starts_with("exe:")
-            .then_some(())
-            .and(p.game_name.as_ref());
-        let Some(gname) = lnamed.get(gid).or(own) else {
+        let Some(gname) = lnamed.get(gid) else {
             continue;
         };
         now_playing.push(json!({
@@ -482,11 +499,13 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
                 (array_agg(w.game_id ORDER BY w.secs DESC, w.game_id))[1]
          FROM w JOIN users u ON u.id = w.user_id
          WHERE {LIVE_USER} AND {share}
+           AND ($3::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $3) OR (b.blocker = $3 AND b.blocked = u.id)))
          GROUP BY u.id, u.handle, u.display_name HAVING sum(w.secs) >= 570
          ORDER BY secs DESC, u.handle LIMIT 8"
     )))
     .bind(wa)
     .bind(wb)
+    .bind(viewer)
     .fetch_all(&st.db)
     .await?;
     let tids: Vec<Uuid> = tops.iter().map(|t| t.0).collect();
@@ -538,7 +557,8 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
                 .or(Some(names::UNLISTED_TITLE.to_string())),
             None => None,
         };
-        let fp = presence::visible_presence_many(st, &friend_ids).await?;
+        let mut fp = presence::visible_presence_many(st, &friend_ids).await?;
+        presence::hide_hidden_games(st, &mut fp).await?;
         let fonline = fp.values().filter(|p| p.status != "offline").count();
         let fgame = fp
             .values()
@@ -563,6 +583,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         "counts_style": crate::features::home_counts(st).await,
         "stats_strip": crate::features::on(st, "home_stats").await,
         "stats": { "registered": registered, "online": online, "in_game": in_game, "minutes_7d": crate::week::minutes(week_s), "minutes_total": total_s / 60 },
+        "game_count": crate::game_history::public_game_count(st).await?,
         "most_played": most,
         "now_playing": now_playing,
         "top_players": top_players,
@@ -603,7 +624,7 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
         Value,
     )> = sqlx::query_as(
         "SELECT id, handle, display_name, created_at, location, country, privacy FROM users
-             WHERE lower(handle) = lower($1) AND deleted_at IS NULL AND banned_at IS NULL",
+             WHERE lower(handle) = lower($1) AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(&handle)
     .fetch_optional(&st.db)
@@ -636,10 +657,7 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
     let wk = crate::week::for_user(st, id, &tz, false)
         .await?
         .shown(|g| !hidden.iter().any(|h| h == g));
-    let mut pres = presence::visible_presence_many(st, &[id]).await?;
-    let mut pv = pres
-        .remove(&id)
-        .unwrap_or_else(presence::PresenceView::offline);
+    let mut pv = presence::presence_for_others(st, id).await?;
     if !show_game
         || pv
             .game_id

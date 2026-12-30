@@ -59,9 +59,11 @@ const TRACKS: [(&str, &str, &str, &str, [i64; 4]); 6] = [
     ),
 ];
 
-fn cache() -> &'static Mutex<HashMap<Uuid, (Instant, Value)>> {
-    static C: std::sync::OnceLock<Mutex<HashMap<Uuid, (Instant, Value)>>> =
-        std::sync::OnceLock::new();
+/// Keyed by the hidden games too: the owner's totals include them, visitors' don't.
+type Cache = Mutex<HashMap<(Uuid, Vec<String>), (Instant, Value)>>;
+
+fn cache() -> &'static Cache {
+    static C: std::sync::OnceLock<Cache> = std::sync::OnceLock::new();
     C.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
@@ -73,7 +75,7 @@ pub fn forget(user: Uuid) {
     cache()
         .lock()
         .unwrap_or_else(|e| e.into_inner())
-        .remove(&user);
+        .retain(|k, _| k.0 != user);
 }
 
 /// Longest run of consecutive days in a sorted, de-duplicated list.
@@ -141,7 +143,9 @@ pub fn table(values: &HashMap<&str, f64>) -> Value {
 }
 
 pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult<Value> {
-    if let Some((at, v)) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&user) {
+    let mut key = (user, hidden.to_vec());
+    key.1.sort();
+    if let Some((at, v)) = cache().lock().unwrap_or_else(|e| e.into_inner()).get(&key) {
         if at.elapsed() < TTL {
             return Ok(v.clone());
         }
@@ -180,7 +184,7 @@ pub async fn for_user(st: &AppState, user: Uuid, hidden: &[String]) -> ApiResult
     if c.len() > 5000 {
         c.clear();
     }
-    c.insert(user, (Instant::now(), v.clone()));
+    c.insert(key, (Instant::now(), v.clone()));
     Ok(v)
 }
 

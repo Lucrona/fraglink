@@ -88,6 +88,13 @@ pub fn routes() -> Router<AppState> {
             post(reset_password),
         )
         .route("/api/v1/admin/users/{id}/ban", post(ban))
+        .route("/api/v1/admin/users/{id}/suspend", post(suspend))
+        .route("/api/v1/admin/users/{id}/unsuspend", post(unsuspend))
+        .route("/api/v1/admin/users/{id}/revoke_all", post(revoke_all))
+        .route(
+            "/api/v1/admin/users/{id}/tokens/{tid}/revoke",
+            post(revoke_token),
+        )
         .route("/api/v1/admin/users/{id}/wow_recount", post(wow_recount))
         .route("/api/v1/admin/users/{id}/unban", post(unban))
         .route(
@@ -186,20 +193,28 @@ pub(crate) fn rank(r: Option<Role>) -> u8 {
     r.map(|r| r as u8).unwrap_or(0)
 }
 
-/// A signed-in staff member (bearer token only).
+/// A signed-in staff member. Website `/admin` uses a bearer token. HQ sends
+/// `X-Fraglink-HQ` and the `fl_hq` cookie (owner/admin only).
 pub struct Staff {
     pub user: User,
     pub role: Role,
+    pub via_hq: bool,
+    pub ip: Option<String>,
+    pub user_agent: Option<String>,
 }
 
 impl FromRequestParts<AppState> for Staff {
     type Rejection = AppError;
     async fn from_request_parts(parts: &mut Parts, st: &AppState) -> Result<Self, AppError> {
+        if crate::hq::hq_requested(&parts.headers) {
+            return crate::hq::staff_from_hq(parts, st).await;
+        }
         // Signed out, cookie sessions and non-staff all look like "no such page".
         let a = AuthUser::from_request_parts(parts, st)
             .await
             .map_err(|_| AppError::not_found())?;
-        if a.via_cookie {
+        // a desktop app's token never expires: staff tools need a website sign-in
+        if a.via_cookie || a.kind == "device" {
             return Err(AppError::not_found());
         }
         let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")
@@ -210,7 +225,14 @@ impl FromRequestParts<AppState> for Staff {
             .as_deref()
             .and_then(Role::parse)
             .ok_or_else(AppError::not_found)?;
-        Ok(Staff { user: a.user, role })
+        let ctx = crate::geo::ReqCtx::from_headers(st, &parts.headers);
+        Ok(Staff {
+            user: a.user,
+            role,
+            via_hq: false,
+            ip: ctx.ip,
+            user_agent: ctx.user_agent,
+        })
     }
 }
 
@@ -234,12 +256,18 @@ impl Staff {
 
 /// What each role may do (the website shows/hides tabs with this; every endpoint
 /// checks again).
+pub(crate) fn permissions_for(r: Role) -> Value {
+    permissions(r)
+}
+
 fn permissions(r: Role) -> Value {
     let admin = r >= Role::Admin;
     json!({
         "approvals": true,
         "users": true,
         "ban": true,
+        "suspend": true,
+        "revoke": true,
         "hours": true,
         "reset_password": admin,
         "games": admin,
@@ -270,8 +298,8 @@ pub(crate) async fn audit(
     after: Value,
 ) -> ApiResult<()> {
     sqlx::query(
-        "INSERT INTO admin_audit(actor_id, actor_handle, action, target, before, after)
-         VALUES($1, $2, $3, $4, $5, $6)",
+        "INSERT INTO admin_audit(actor_id, actor_handle, action, target, before, after, ip, source, user_agent)
+         VALUES($1, $2, $3, $4, $5, $6, $7, $8, $9)",
     )
     .bind(s.user.id)
     .bind(&s.user.handle)
@@ -279,6 +307,9 @@ pub(crate) async fn audit(
     .bind(target)
     .bind(if before.is_null() { None } else { Some(before) })
     .bind(if after.is_null() { None } else { Some(after) })
+    .bind(&s.ip)
+    .bind(if s.via_hq { "hq" } else { "site" })
+    .bind(&s.user_agent)
     .execute(&st.db)
     .await?;
     tracing::info!(actor = %s.user.handle, action, target, "admin action");
@@ -406,6 +437,7 @@ async fn approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -461,6 +493,7 @@ async fn undo_suggestion(
     let id = format!("exe:{exe}");
     let before = game_row(&st, &id).await?;
     names::unapprove(&st.db, &exe).await?;
+    crate::game_history::invalidate_catalogue(&st);
     sqlx::query("UPDATE game_suggestions SET status = 'new' WHERE lower(exe) = $1")
         .bind(&exe)
         .execute(&st.db)
@@ -1088,6 +1121,7 @@ async fn game_save(
     }
     tx.commit().await?;
     let m = game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     let after = m.get(&id).cloned();
     audit(&st, &s, "game.edit", &id, json!(before), json!(after)).await?;
     Ok(Json(game_info(&st, &id).await?.unwrap_or(Value::Null)))
@@ -1204,6 +1238,7 @@ async fn game_retire(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1290,6 +1325,7 @@ async fn retire_partly(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1365,6 +1401,7 @@ async fn game_unretire(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1432,6 +1469,7 @@ async fn game_icon_upload(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1483,6 +1521,7 @@ async fn game_icon_delete(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -1505,15 +1544,21 @@ async fn users_search(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Moderator)?;
     let off = q.offset.unwrap_or(0).max(0);
+    let suspended_only = q.filter.as_deref() == Some("suspended");
     let q = q.q.trim().to_lowercase();
+    crate::hq::lift_expired_suspensions(&st).await?;
     let filter = "u.deleted_at IS NULL
                AND ($1 = '' OR lower(u.handle) LIKE $2 OR lower(u.display_name) LIKE $2
                     OR (u.email <> '' AND lower(u.email) LIKE $2))";
+    let suspended_clause = " AND (NOT {n} OR (u.suspended_at IS NOT NULL
+                    AND (u.suspended_until IS NULL OR u.suspended_until > now())))";
     let total: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
-        "SELECT count(*) FROM users u WHERE {filter}"
+        "SELECT count(*) FROM users u WHERE {filter}{}",
+        suspended_clause.replace("{n}", "$3")
     )))
     .bind(&q)
     .bind(like_pattern(&q))
+    .bind(suspended_only)
     .fetch_one(&st.db)
     .await?;
     let rows: Vec<(
@@ -1530,26 +1575,39 @@ async fn users_search(
         bool,
         Option<DateTime<Utc>>,
         Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+        Option<String>,
     )> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.id, u.handle, u.display_name, u.email, u.created_at, u.role, u.banned_at,
-                    p.status, p.heartbeat_at, u.is_test, u.is_minor, u.age_review_at, u.hours_flag_at
+                    p.status, p.heartbeat_at, u.is_test, u.is_minor, u.age_review_at, u.hours_flag_at,
+                    u.suspended_at, u.suspended_until, u.suspend_reason
              FROM users u LEFT JOIN presence p ON p.user_id = u.id
-             WHERE {filter}
+             WHERE {filter}{}
              ORDER BY (lower(u.handle) = $1) DESC, (u.age_review_at IS NOT NULL) DESC, u.created_at DESC, u.id
              LIMIT 50 OFFSET $3"
+        ,
+        suspended_clause.replace("{n}", "$4")
     )))
     .bind(&q)
     .bind(like_pattern(&q))
     .bind(off)
+    .bind(suspended_only)
     .fetch_all(&st.db)
     .await?;
     let users: Vec<Value> = rows
         .into_iter()
-        .map(|(id, h, d, e, c, role, banned, status, hb, test, minor, review, hflag)| {
-            json!({ "id": id, "handle": h, "display_name": d, "email": e, "created_at": c,
-                    "role": role, "banned": banned.is_some(), "status": status.unwrap_or_else(|| "offline".into()),
+        .map(
+            |(id, h, d, e, c, role, banned, status, hb, test, minor, review, hflag, sus_at, sus_until, sus_reason)| {
+                let suspended = sus_at.is_some()
+                    && sus_until.map(|t| t > Utc::now()).unwrap_or(true);
+                json!({ "id": id, "handle": h, "display_name": d, "email": e, "created_at": c,
+                    "role": role, "banned": banned.is_some(), "suspended": suspended,
+                    "suspended_at": sus_at, "suspended_until": sus_until, "suspend_reason": sus_reason,
+                    "status": status.unwrap_or_else(|| "offline".into()),
                     "last_seen": hb, "is_test": test, "is_minor": minor, "age_review_at": review, "hours_flag_at": hflag })
-        })
+            },
+        )
         .collect();
     Ok(Json(
         json!({ "users": users, "total": total, "offset": off, "page_size": 50 }),
@@ -1562,6 +1620,9 @@ struct UsersQ {
     q: String,
     #[serde(default)]
     offset: Option<i64>,
+    /// `suspended` lists accounts inside an active suspension.
+    #[serde(default)]
+    filter: Option<String>,
 }
 
 /// (handle, role) of a live account, or 404.
@@ -1594,16 +1655,44 @@ async fn user_detail(
     Path(id): Path<Uuid>,
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Moderator)?;
-    let r: Option<(String, String, String, DateTime<Utc>, Option<String>, Option<DateTime<Utc>>, Option<String>, bool, bool)> =
-        sqlx::query_as(
-            "SELECT handle, display_name, email, created_at, role, banned_at, ban_reason, share_activity, email_verified
+    crate::hq::lift_if_expired(&st, id).await?;
+    let r: Option<(
+        String,
+        String,
+        String,
+        DateTime<Utc>,
+        Option<String>,
+        Option<DateTime<Utc>>,
+        Option<String>,
+        bool,
+        bool,
+        Option<DateTime<Utc>>,
+        Option<DateTime<Utc>>,
+        Option<String>,
+    )> = sqlx::query_as(
+        "SELECT handle, display_name, email, created_at, role, banned_at, ban_reason, share_activity, email_verified,
+                suspended_at, suspended_until, suspend_reason
              FROM users WHERE id = $1 AND deleted_at IS NULL",
-        )
-        .bind(id)
-        .fetch_optional(&st.db)
-        .await?;
-    let (handle, display, email, created, role, banned_at, reason, share, verified) =
-        r.ok_or_else(AppError::not_found)?;
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let (
+        handle,
+        display,
+        email,
+        created,
+        role,
+        banned_at,
+        reason,
+        share,
+        verified,
+        suspended_at,
+        suspended_until,
+        suspend_reason,
+    ) = r.ok_or_else(AppError::not_found)?;
+    let suspended =
+        suspended_at.is_some() && suspended_until.map(|t| t > Utc::now()).unwrap_or(true);
     type MinorRow = (
         bool,
         Option<DateTime<Utc>>,
@@ -1696,6 +1785,8 @@ async fn user_detail(
     Ok(Json(json!({
         "id": id, "handle": handle, "display_name": display, "email": email, "email_verified": verified,
         "created_at": created, "role": role, "banned_at": banned_at, "ban_reason": reason,
+        "suspended": suspended, "suspended_at": suspended_at, "suspended_until": suspended_until,
+        "suspend_reason": suspend_reason,
         "share_activity": share, "friend_count": friends, "presence": presence,
         "devices": devices, "games": games, "sessions": sessions,
         "is_minor": minor, "minor_set_at": minor_set_at, "age_review_at": age_review_at,
@@ -1707,7 +1798,7 @@ async fn user_detail(
     })))
 }
 
-/// Sign the account out everywhere (tokens and live sockets).
+/// Sign the account out everywhere (tokens, HQ sessions and live sockets).
 async fn sign_out_everywhere(st: &AppState, id: Uuid) -> ApiResult<u64> {
     let n = sqlx::query(
         "UPDATE auth_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
@@ -1716,6 +1807,8 @@ async fn sign_out_everywhere(st: &AppState, id: Uuid) -> ApiResult<u64> {
     .execute(&st.db)
     .await?
     .rows_affected();
+    crate::hq::revoke_user(st, id).await?;
+    auth::revoke_pending(st, id).await?;
     st.hub.kick(id);
     Ok(n)
 }
@@ -1939,6 +2032,164 @@ async fn unban(
         &format!("user:{handle}"),
         json!({ "banned": true, "reason": reason }),
         json!({ "banned": false }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+#[derive(Deserialize)]
+struct SuspendReq {
+    #[serde(default)]
+    reason: String,
+    /// Optional end of the suspension (RFC 3339). Empty = until staff unsuspend.
+    #[serde(default)]
+    until: Option<String>,
+}
+
+async fn suspend(
+    State(st): State<AppState>,
+    s: Staff,
+    Path(id): Path<Uuid>,
+    Json(r): Json<SuspendReq>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    crate::hq::lift_if_expired(&st, id).await?;
+    let (handle, role, banned) = target(&st, id).await?;
+    outranks(&s, id, role)?;
+    if banned {
+        return Err(bad("banned", "This account is banned. Unban it first."));
+    }
+    if crate::hq::is_suspended(&st, id).await? {
+        return Err(bad(
+            "already_suspended",
+            "This account is already suspended.",
+        ));
+    }
+    let until = match r.until.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        Some(raw) => {
+            let t = DateTime::parse_from_rfc3339(raw)
+                .map_err(|_| {
+                    bad(
+                        "invalid_until",
+                        "Use an end time like 2026-12-31T00:00:00Z.",
+                    )
+                })?
+                .with_timezone(&Utc);
+            if t <= Utc::now() {
+                return Err(bad("invalid_until", "The end time must be in the future."));
+            }
+            Some(t)
+        }
+        None => None,
+    };
+    let reason = clean(&r.reason, 200);
+    sqlx::query(
+        "UPDATE users SET suspended_at = now(), suspended_until = $2, suspend_reason = $3 WHERE id = $1",
+    )
+    .bind(id)
+    .bind(until)
+    .bind(if reason.is_empty() {
+        None
+    } else {
+        Some(&reason)
+    })
+    .execute(&st.db)
+    .await?;
+    let n = sign_out_everywhere(&st, id).await?;
+    audit(
+        &st,
+        &s,
+        "user.suspend",
+        &format!("user:{handle}"),
+        json!({ "suspended": false }),
+        json!({ "suspended": true, "until": until, "reason": reason, "signed_out_tokens": n }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "until": until })))
+}
+
+async fn unsuspend(
+    State(st): State<AppState>,
+    s: Staff,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    crate::hq::lift_if_expired(&st, id).await?;
+    let (handle, role, _) = target(&st, id).await?;
+    outranks(&s, id, role)?;
+    let before: Option<(Option<DateTime<Utc>>, Option<String>)> = sqlx::query_as(
+        "UPDATE users u SET suspended_at = NULL, suspended_until = NULL, suspend_reason = NULL
+         FROM users old
+         WHERE u.id = $1 AND old.id = u.id AND old.suspended_at IS NOT NULL
+         RETURNING old.suspended_until, old.suspend_reason",
+    )
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((until, reason)) = before else {
+        return Err(bad("not_suspended", "This account isn't suspended."));
+    };
+    audit(
+        &st,
+        &s,
+        "user.unsuspend",
+        &format!("user:{handle}"),
+        json!({ "suspended": true, "until": until, "reason": reason }),
+        json!({ "suspended": false }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true })))
+}
+
+async fn revoke_all(
+    State(st): State<AppState>,
+    s: Staff,
+    Path(id): Path<Uuid>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    let (handle, role, _) = target(&st, id).await?;
+    outranks(&s, id, role)?;
+    let n = sign_out_everywhere(&st, id).await?;
+    audit(
+        &st,
+        &s,
+        "user.revoke_all",
+        &format!("user:{handle}"),
+        json!({ "signed_in": true }),
+        json!({ "signed_out_tokens": n }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "signed_out_tokens": n })))
+}
+
+async fn revoke_token(
+    State(st): State<AppState>,
+    s: Staff,
+    Path((id, tid)): Path<(Uuid, Uuid)>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Moderator)?;
+    let (handle, role, _) = target(&st, id).await?;
+    outranks(&s, id, role)?;
+    let row: Option<(String, Option<String>)> = sqlx::query_as(
+        "UPDATE auth_tokens SET revoked_at = now()
+         WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL
+         RETURNING kind, device_name",
+    )
+    .bind(tid)
+    .bind(id)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((kind, name)) = row else {
+        return Err(AppError::not_found());
+    };
+    st.hub.kick_revoked(&st.db, id).await;
+    audit(
+        &st,
+        &s,
+        "user.revoke_token",
+        &format!("user:{handle}"),
+        json!({ "token_id": tid, "kind": kind, "name": name, "revoked": false }),
+        json!({ "token_id": tid, "kind": kind, "revoked": true }),
     )
     .await?;
     Ok(Json(json!({ "ok": true })))
@@ -2756,6 +3007,9 @@ async fn staff_set(
         .bind(new.map(Role::as_str))
         .execute(&st.db)
         .await?;
+    if !matches!(new, Some(Role::Owner | Role::Admin)) {
+        crate::hq::revoke_user(&st, id).await?;
+    }
     audit(
         &st,
         &s,
@@ -2851,15 +3105,18 @@ async fn audit_list(
         Option<Value>,
         Option<Value>,
         DateTime<Utc>,
+        Option<String>,
+        Option<String>,
+        Option<String>,
     )> = sqlx::query_as(
-        "SELECT id, actor_handle, action, target, before, after, created_at FROM admin_audit
+        "SELECT id, actor_handle, action, target, before, after, created_at, ip, source, user_agent FROM admin_audit
              ORDER BY created_at DESC, id DESC LIMIT $1",
     )
     .bind(q.limit.unwrap_or(100).clamp(1, 500))
     .fetch_all(&st.db)
     .await?;
     Ok(Json(json!({
-        "entries": rows.into_iter().map(|(i, a, act, t, b, af, c)| json!({"id": i, "actor": a, "action": act, "target": t, "before": b, "after": af, "at": c})).collect::<Vec<_>>(),
+        "entries": rows.into_iter().map(|(i, a, act, t, b, af, c, ip, source, ua)| json!({"id": i, "actor": a, "action": act, "target": t, "before": b, "after": af, "at": c, "ip": ip, "source": source, "user_agent": ua})).collect::<Vec<_>>(),
     })))
 }
 
@@ -3102,6 +3359,7 @@ async fn merge_into(
     .await?;
     tx.commit().await?;
     crate::retire::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,
@@ -3142,7 +3400,7 @@ async fn game_icon_url(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
     let u = check_link(&r.url)?;
-    let b = crate::art::fetch(u.as_str())
+    let b = crate::art::fetch_untrusted(u.as_str())
         .await
         .ok_or_else(|| AppError::bad_request("bad_url", "Couldn't download that picture."))?;
     game_icon_upload(State(st), s, Path(id), Bytes::from(b)).await
@@ -3176,7 +3434,7 @@ async fn media_get(
     s: Staff,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     let g = game_info(&st, &id).await?.ok_or_else(AppError::not_found)?;
     let (icon_pref, art_pref, appid_set) = game_overrides::media(&st, &id).await;
     let src = crate::icons::sources(&st, &id).await;
@@ -3242,7 +3500,7 @@ async fn media_set(
     Path(id): Path<String>,
     Json(r): Json<MediaReq>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     game_info(&st, &id).await?.ok_or_else(AppError::not_found)?;
     let (bi, ba, bs) = game_overrides::media(&st, &id).await;
     let icon = match &r.icon {
@@ -3288,6 +3546,7 @@ async fn media_set(
     }
     tx.commit().await?;
     game_overrides::reload(&st).await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::icons::purge(&st, &id);
     crate::art::purge(&st, &id);
     audit(
@@ -3394,6 +3653,7 @@ async fn unknown_map(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,
@@ -3448,6 +3708,7 @@ async fn unknown_approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
         &s,
@@ -3554,6 +3815,7 @@ async fn game_delete(
     .await?;
     tx.commit().await?;
     game_overrides::reload(&st).await.ok();
+    crate::game_history::invalidate_catalogue(&st);
     crate::achievements::clear_all();
     audit(
         &st,
@@ -3702,6 +3964,7 @@ async fn mfa_reset(
     let (handle, role, _) = target(&st, id).await?;
     outranks(&s, id, role)?;
     let was = crate::mfa::reset(&st, id).await?;
+    crate::hq::revoke_user(&st, id).await?;
     audit(
         &st,
         &s,
@@ -3790,7 +4053,7 @@ async fn game_art_upload(
     Path(id): Path<String>,
     body: axum::body::Bytes,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     art_game_exists(&st, &id).await?;
     art_saved(&st, &s, &id, "upload", &body).await
 }
@@ -3806,7 +4069,7 @@ async fn game_art_url(
     Path(id): Path<String>,
     Json(r): Json<ArtUrl>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     art_game_exists(&st, &id).await?;
     let u = reqwest::Url::parse(r.url.trim())
         .map_err(|_| AppError::bad_request("bad_url", "That isn't a link."))?;
@@ -3821,7 +4084,7 @@ async fn game_art_url(
             "Use an https link to a picture.",
         ));
     }
-    let b = crate::art::fetch(u.as_str())
+    let b = crate::art::fetch_untrusted(u.as_str())
         .await
         .ok_or_else(|| AppError::bad_request("bad_url", "Couldn't download that picture."))?;
     art_saved(&st, &s, &id, &format!("url {}", u.as_str()), &b).await
@@ -3832,7 +4095,7 @@ async fn game_art_clear(
     s: Staff,
     Path(id): Path<String>,
 ) -> ApiResult<Json<Value>> {
-    s.need(Role::Moderator)?;
+    s.need(Role::Admin)?;
     let had = crate::art::clear_override(&st, &id);
     if had {
         audit(
@@ -3897,7 +4160,8 @@ async fn settings_set(
         let v = r.value.as_deref().unwrap_or("");
         let before = crate::features::home_counts(&st).await;
         crate::features::set_home_counts(&st, v, s.user.id).await?;
-        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // bumps the generation too, so a home build in flight can't restore the old choice
+        crate::game_history::invalidate_catalogue(&st);
         audit(
             &st,
             &s,

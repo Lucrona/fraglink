@@ -5,16 +5,16 @@
       <h1>Games</h1>
       <p><b class="num" data-game-count>…</b> supported games</p>
     </div>
-    <a class="btn" href="#request-game">Request a missing game</a>
+    <button class="btn" type="button" data-ask-toggle aria-expanded="false" aria-controls="request-game">Request a missing game</button>
   </div>
 
   <div class="gtools card">
     <input class="gsearch" type="search" id="games-q" placeholder="Search games…" autocomplete="off" aria-label="Search games">
-    <select class="gsel" id="games-genre" aria-label="Genre"><option value="">All genres</option></select>
-    <select class="gsel" id="games-sort" aria-label="Sort">
+    <label class="gsel"><span class="k">Genre</span><select id="games-genre" aria-label="Genre"><option value="">All genres</option></select></label>
+    <label class="gsel"><span class="k">Sort</span><select id="games-sort" aria-label="Sort">
       <option value="week">Most played · past 7 days</option>
       <option value="name">Name A–Z</option>
-    </select>
+    </select></label>
     <div class="viewtog" role="group" aria-label="View">
       <button type="button" class="on" data-view="list">List</button>
       <button type="button" data-view="grid">Grid</button>
@@ -22,11 +22,14 @@
   </div>
 
   <section class="card glist">
-    <div data-list><p class="empty" style="padding:18px">Loading games…</p></div>
-    <div class="pager" data-pager hidden></div>
+    <!-- Loading skeleton: the real table and pager with blank text. app.js replaces both. -->
+    <div data-list><span class="sk-sr">Loading games…</span>
+      <table class="ct gl skel" aria-hidden="true"><thead><tr><th class="rk">#</th><th>Game</th><th class="gen">Genre</th><th class="plat">Platform</th><th class="bar">Relative activity</th><th class="n">Hours · past 7 days</th></tr></thead><tbody>__SKEL_ROWS__</tbody></table>
+    </div>
+    <div class="pager" data-pager aria-hidden="true" style="visibility:hidden"><span class="pginfo pginfo-d">1–18 of 0,000</span><div class="pgs pgs-d"><button type="button" class="pg" disabled>‹ Prev</button><button type="button" class="pg" disabled>1</button><button type="button" class="pg" disabled>Next ›</button></div><div class="pgs-m"><button type="button" class="pg" disabled>Previous</button><span>1 of 000</span><button type="button" class="pg" disabled>Next</button></div></div>
   </section>
 
-  <section class="card" id="request-game" style="margin-top:20px">
+  <section class="card" id="request-game" hidden style="margin-top:20px">
     <div class="ch"><h2>Request a missing game</h2></div>
     <div class="body" data-ask>
       <p class="g-ask-out">If Fraglink doesn't detect a game you play, <a href="/login?next=/games" data-ask-in>sign in to request</a> it.</p>

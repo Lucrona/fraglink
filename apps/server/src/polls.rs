@@ -31,7 +31,7 @@ pub fn routes() -> Router<AppState> {
 
 const COUNTED: &str =
     "v.user_id IN (SELECT id FROM users u WHERE NOT u.is_test AND u.deleted_at IS NULL
-     AND u.banned_at IS NULL AND u.delete_after IS NULL)";
+     AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL)";
 
 /// Percentages that add up to 100 (largest remainder), so the bars never look off.
 pub fn percents(counts: &[i64]) -> Vec<i64> {

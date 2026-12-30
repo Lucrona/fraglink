@@ -372,18 +372,16 @@ async fn missing_key_and_upstream_errors(pool: PgPool) {
     assert!(!r.text.contains(KEY), "{}", r.text);
 }
 
-fn openid_query(base: &str, steamid: &str, sig: &str) -> String {
+fn openid_query(base: &str, steamid: &str, sig: &str, state: &str) -> String {
     let claimed = format!("https://steamcommunity.com/openid/id/{steamid}");
+    let return_to = format!("http://localhost:8787/auth/steam/callback?state={state}");
     let params = [
         ("openid.ns", "http://specs.openid.net/auth/2.0"),
         ("openid.mode", "id_res"),
         ("openid.op_endpoint", &format!("{base}/openid/login")),
         ("openid.claimed_id", &claimed),
         ("openid.identity", &claimed),
-        (
-            "openid.return_to",
-            "http://localhost:8787/auth/steam/callback",
-        ),
+        ("openid.return_to", &return_to),
         ("openid.response_nonce", "2026-09-26T10:00:00Zabc"),
         ("openid.assoc_handle", "1234567890"),
         (
@@ -392,9 +390,10 @@ fn openid_query(base: &str, steamid: &str, sig: &str) -> String {
         ),
         ("openid.sig", sig),
     ];
-    url::form_urlencoded::Serializer::new(String::new())
+    let query = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs(params)
-        .finish()
+        .finish();
+    format!("state={state}&{query}")
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
@@ -415,13 +414,41 @@ async fn sign_in_through_steam_verifies_link(pool: PgPool) {
     assert!(r
         .location()
         .starts_with(&format!("{base}/openid/login?openid.ns=")));
+    // the start call leaves a nonce in the browser that the callback must match
+    let state = r.headers["set-cookie"]
+        .to_str()
+        .unwrap()
+        .split(';')
+        .next()
+        .unwrap()
+        .strip_prefix("fl_steam_state=")
+        .unwrap()
+        .to_string();
+    // a link sent to somebody who never started a sign-in links nothing
+    let r = page(
+        &app,
+        &format!(
+            "/auth/steam/callback?{}",
+            openid_query(&base, GABEN, "good-signature", &state)
+        ),
+        Some(&cookie),
+    )
+    .await;
+    assert!(r.location().starts_with("/?msg="), "{}", r.location());
+    let n: i64 = sqlx::query_scalar("SELECT count(*) FROM linked_accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(n, 0);
+    // from here on the browser sends both cookies
+    let cookie = format!("{cookie}; fl_steam_state={state}");
 
     // forged signature is refused
     let r = page(
         &app,
         &format!(
             "/auth/steam/callback?{}",
-            openid_query(&base, GABEN, "forged")
+            openid_query(&base, GABEN, "forged", &state)
         ),
         Some(&cookie),
     )
@@ -432,7 +459,7 @@ async fn sign_in_through_steam_verifies_link(pool: PgPool) {
         &app,
         &format!(
             "/auth/steam/callback?{}",
-            openid_query("https://evil.example", GABEN, "good-signature")
+            openid_query("https://evil.example", GABEN, "good-signature", &state)
         ),
         Some(&cookie),
     )
@@ -448,7 +475,7 @@ async fn sign_in_through_steam_verifies_link(pool: PgPool) {
         &app,
         &format!(
             "/auth/steam/callback?{}",
-            openid_query(&base, GABEN, "good-signature")
+            openid_query(&base, GABEN, "good-signature", &state)
         ),
         Some(&cookie),
     )
@@ -471,12 +498,12 @@ async fn sign_in_through_steam_verifies_link(pool: PgPool) {
         "email=o2%40example.com&handle=openid2&password=correct+horse+battery&dob_year=1990&dob_month=01&dob_day=15",
     )
     .await;
-    let cookie2 = r.cookie().unwrap();
+    let cookie2 = format!("{}; fl_steam_state={state}", r.cookie().unwrap());
     let r = page(
         &app,
         &format!(
             "/auth/steam/callback?{}",
-            openid_query(&base, GABEN, "good-signature")
+            openid_query(&base, GABEN, "good-signature", &state)
         ),
         Some(&cookie2),
     )

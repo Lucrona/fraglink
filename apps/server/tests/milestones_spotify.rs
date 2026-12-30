@@ -214,3 +214,71 @@ async fn forty_six_milestones_and_spotify_presence(pool: PgPool) {
         .json();
     assert!(hidden["presence"]["listening_to"].is_null(), "{hidden}");
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn ten_hour_milestone_requires_exact_playtime(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let short = signup(&app, "short@example.com", "shorty").await;
+    let full = signup(&app, "full@example.com", "fully").await;
+    sqlx::query("INSERT INTO games (id, name, verified) VALUES ('cs2', 'Counter-Strike 2', true)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, game_id, started_at, ended_at, duration_s)
+         SELECT gen_random_uuid(), id, 'cs2', now() - interval '11 hours', now() - interval '11 hours' + interval '570 minutes', 34200
+         FROM users WHERE handle = 'shorty'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions (id, user_id, game_id, started_at, ended_at, duration_s)
+         SELECT gen_random_uuid(), id, 'cs2', now() - interval '11 hours', now() - interval '1 hour', 36000
+         FROM users WHERE handle = 'fully'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let short_profile = api(
+        &app,
+        "GET",
+        "/api/v1/users/shorty/profile",
+        Some(&short),
+        None,
+    )
+    .await
+    .json();
+    let full_profile = api(
+        &app,
+        "GET",
+        "/api/v1/users/fully/profile",
+        Some(&full),
+        None,
+    )
+    .await
+    .json();
+    let earned = |profile: &serde_json::Value| {
+        profile["milestones"]["catalog"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|m| m["title"] == "10h" && m["earned"] == true)
+    };
+    assert!(
+        !earned(&short_profile),
+        "9.5 h must not earn 10h: {short_profile}"
+    );
+    assert!(
+        earned(&full_profile),
+        "10.0 h must earn 10h: {full_profile}"
+    );
+    let short_ten = short_profile["milestones"]["catalog"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["title"] == "10h")
+        .unwrap();
+    assert_eq!(short_ten["progress"], 95, "{short_ten}");
+}

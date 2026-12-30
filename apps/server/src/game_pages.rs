@@ -300,10 +300,11 @@ fn windows(st: &AppState) -> (week::Window, week::Window) {
 // ------------------------------------------------------------------ privacy + stats (read-only)
 
 const COUNTED_USERS: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test";
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test";
 
 const PUBLIC_BOARD: &str =
-    "u.deleted_at IS NULL AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test
+    "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
+         AND u.age_review_at IS NULL
          AND u.public_profile AND coalesce((u.privacy->>'games')::boolean, true)
          AND coalesce((u.privacy->>'leaderboards')::boolean, true)
          AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)";
@@ -312,7 +313,7 @@ async fn distinct_all_time(db: &PgPool, game_id: &str) -> ApiResult<i64> {
     let n: i64 = sqlx::query_scalar(
         "SELECT count(DISTINCT s.user_id) FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND s.duration_s > 0 AND u.deleted_at IS NULL
-           AND u.banned_at IS NULL AND u.delete_after IS NULL AND NOT u.is_test",
+           AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)
     .fetch_one(db)
@@ -324,7 +325,7 @@ async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(
     let total_s: i64 = sqlx::query_scalar(
         "SELECT coalesce(sum(GREATEST(s.duration_s, 0)), 0)::bigint
          FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.game_id = $1 AND u.deleted_at IS NULL AND u.banned_at IS NULL
+         WHERE s.game_id = $1 AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
            AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)
@@ -333,7 +334,7 @@ async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(
     let sessions: i64 = sqlx::query_scalar(
         "SELECT count(*)::bigint FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND GREATEST(s.duration_s, 0) > 0
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL
+           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
            AND u.delete_after IS NULL AND NOT u.is_test",
     )
     .bind(game_id)
@@ -361,6 +362,7 @@ async fn top_players(
     game_id: &str,
     w: &week::Window,
     limit: i64,
+    viewer: Option<uuid::Uuid>,
 ) -> ApiResult<Vec<Value>> {
     let secs = week::secs_sql("$2", "$3");
     let inw = week::in_window_sql("$2", "$3");
@@ -368,6 +370,7 @@ async fn top_players(
         "SELECT u.handle, u.display_name, sum({secs})::bigint AS s
          FROM play_sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND {inw} AND {who}
+           AND ($5::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $5) OR (b.blocker = $5 AND b.blocked = u.id)))
          GROUP BY u.handle, u.display_name
          HAVING sum({secs}) >= 30
          ORDER BY s DESC, u.handle
@@ -379,6 +382,7 @@ async fn top_players(
         .bind(w.bounds[0])
         .bind(w.bounds[week::DAYS])
         .bind(limit)
+        .bind(viewer)
         .fetch_all(db)
         .await?;
     Ok(rows
@@ -420,19 +424,27 @@ async fn public_board_count(db: &PgPool, game_id: &str, w: &week::Window) -> Api
 
 const TAB_CACHE_TTL: Duration = Duration::from_secs(300);
 
-async fn tab(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    if let Some((t, v)) = st
-        .games_tab
+fn cached_tab(st: &AppState) -> Option<Value> {
+    st.games_tab
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-    {
-        if t.elapsed() < TAB_CACHE_TTL {
-            return Ok(Json(v.clone()));
-        }
+        .filter(|(t, _)| t.elapsed() < TAB_CACHE_TTL)
+        .map(|(_, v)| v.clone())
+}
+
+async fn tab(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    if let Some(v) = cached_tab(&st) {
+        return Ok(Json(v));
     }
+    // one rebuild at a time: every catalogue edit now drops this cache
+    let _guard = st.tab_build.lock().await;
+    if let Some(v) = cached_tab(&st) {
+        return Ok(Json(v));
+    }
+    let started_gen = crate::game_history::catalogue_build_generation(&st);
     let v = build_tab(&st).await?;
-    *st.games_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
+    crate::game_history::store_public_if_current(&st, &st.games_tab, started_gen, &v);
     Ok(Json(v))
 }
 
@@ -645,8 +657,13 @@ async fn names_for(
     let cat = crate::game_history::public_catalogue(st).await?;
     let mut map = HashMap::new();
     for g in cat {
-        if wanted.contains(&g.id) {
-            map.insert(g.id, g.name);
+        if wanted.iter().any(|id| id == &g.id) {
+            map.insert(g.id.clone(), g.name.clone());
+        }
+        for alias in &g.aliases {
+            if wanted.iter().any(|id| id == alias) {
+                map.insert(alias.clone(), g.name.clone());
+            }
         }
     }
     Ok(map)
@@ -654,12 +671,17 @@ async fn names_for(
 
 // ------------------------------------------------------------------ game page API + HTML
 
-async fn page_api(State(st): State<AppState>, Path(slug): Path<String>) -> ApiResult<Json<Value>> {
+async fn page_api(
+    State(st): State<AppState>,
+    m: crate::auth::MaybeUser,
+    Path(slug): Path<String>,
+) -> ApiResult<Json<Value>> {
     let index = ensure_slugs(&st).await?;
     let Some(game_id) = resolve_slug(&index, &slug).map(|s| s.to_string()) else {
         return Err(AppError::not_found());
     };
-    Ok(Json(page_payload(&st, &index, &game_id).await?))
+    let viewer = m.0.as_ref().map(|a| a.user.id);
+    Ok(Json(page_payload(&st, &index, &game_id, viewer).await?))
 }
 
 async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Response {
@@ -755,7 +777,12 @@ fn missing_game_page(st: &AppState, not_found: bool) -> Response {
     r
 }
 
-async fn page_payload(st: &AppState, index: &SlugIndex, game_id: &str) -> ApiResult<Value> {
+async fn page_payload(
+    st: &AppState,
+    index: &SlugIndex,
+    game_id: &str,
+    viewer: Option<uuid::Uuid>,
+) -> ApiResult<Value> {
     let cat = crate::game_history::all_catalogue(st).await?;
     let Some(game) = cat.into_iter().find(|g| g.id == game_id) else {
         return Err(AppError::not_found());
@@ -780,7 +807,7 @@ async fn page_payload(st: &AppState, index: &SlugIndex, game_id: &str) -> ApiRes
     let board_n = public_board_count(&st.db, game_id, &this_w).await?;
     let show_top = board_n >= min;
     let top = if show_top {
-        Value::Array(top_players(&st.db, game_id, &this_w, TOP_PLAYERS).await?)
+        Value::Array(top_players(&st.db, game_id, &this_w, TOP_PLAYERS, viewer).await?)
     } else {
         Value::Null
     };
@@ -1198,7 +1225,16 @@ async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Optio
         .unwrap_or_default();
     // Cached rows fetched before the English-only filter can still hold
     // Russian (and other) posts, so filter again on the way out.
-    let items = english_news(items);
+    // Third-party feeds choose these links: only web addresses become an href.
+    let items: Vec<Value> = english_news(items)
+        .into_iter()
+        .map(|mut it| {
+            if !it["url"].as_str().is_some_and(is_web_link) {
+                it["url"] = json!("");
+            }
+            it
+        })
+        .collect();
     if items.is_empty() {
         return Ok((Vec::new(), None));
     }
@@ -1891,6 +1927,31 @@ pub(crate) async fn cache_due(
     Ok(field_due_at(ok, at, fails, ttl, st.cfg.game_feed_miss_ttl_secs).is_due(Utc::now()))
 }
 
+fn listing_signals(details: Option<&Value>) -> (Option<String>, Option<String>, Vec<i32>) {
+    let Some(v) = details else {
+        return (None, None, Vec::new());
+    };
+    let data = if v.get("type").is_some() || v.get("genres").is_some() {
+        v
+    } else {
+        v.as_object()
+            .and_then(|m| m.values().next())
+            .and_then(|x| x.get("data"))
+            .unwrap_or(v)
+    };
+    (
+        data.get("type")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        data.get("name")
+            .and_then(|x| x.as_str())
+            .map(str::to_string),
+        data.pointer("/content_descriptors/ids")
+            .map(crate::catalogue_filter::parse_descriptor_ids)
+            .unwrap_or_default(),
+    )
+}
+
 pub(crate) async fn upsert_details(
     st: &AppState,
     game_id: &str,
@@ -1899,6 +1960,17 @@ pub(crate) async fn upsert_details(
     ok: bool,
     kind: Option<&str>,
 ) -> anyhow::Result<()> {
+    // The last good details stay in force through a failed refresh (see
+    // `catalogue_filter::load_store_signals`), so compare against those.
+    let before: Option<Value> = if ok {
+        sqlx::query_scalar("SELECT details_json FROM game_feed_cache WHERE game_id = $1")
+            .bind(game_id)
+            .fetch_optional(&st.db)
+            .await?
+            .flatten()
+    } else {
+        None
+    };
     sqlx::query(
         "INSERT INTO game_feed_cache (
             game_id, steam_appid, details_json, details_fetched_at, details_ok, details_kind, details_fail_count
@@ -1918,6 +1990,10 @@ pub(crate) async fn upsert_details(
     .bind(kind)
     .execute(&st.db)
     .await?;
+    if ok && listing_signals(before.as_ref()) != listing_signals(data) {
+        // Adult/junk visibility is derived from these store fields.
+        crate::game_history::invalidate_catalogue(st);
+    }
     if let Err(e) = sync_warm_queue_due(st, game_id).await {
         tracing::debug!("warm queue due {game_id}: {e}");
     }
@@ -1968,7 +2044,12 @@ fn feed_client(follow: bool) -> anyhow::Result<reqwest::Client> {
     } else {
         reqwest::redirect::Policy::none()
     };
-    Ok(reqwest::Client::builder()
+    let mut builder = reqwest::Client::builder();
+    // the followed (staff- or third-party-chosen) addresses must also resolve publicly
+    if follow {
+        builder = builder.dns_resolver(std::sync::Arc::new(PublicDns));
+    }
+    Ok(builder
         .timeout(Duration::from_secs(15))
         .redirect(redirect)
         .user_agent(FEED_UA)
@@ -2013,20 +2094,52 @@ pub fn parse_public_http_url(raw: &str) -> Option<Url> {
     if u.username() != "" || u.password().is_some() {
         return None;
     }
-    let host = u.host_str()?.to_ascii_lowercase();
-    if host == "localhost" || host.ends_with(".localhost") || host.ends_with(".local") {
-        return None;
-    }
-    if let Ok(ip) = host.parse::<IpAddr>() {
-        if !ip_is_public(ip) {
-            return None;
+    // `host()`, not `host_str()`: the latter keeps the brackets round an IPv6 address
+    match u.host()? {
+        url::Host::Ipv4(ip) if !ip_is_public(ip.into()) => return None,
+        url::Host::Ipv6(ip) if !ip_is_public(ip.into()) => return None,
+        url::Host::Domain(d) => {
+            let d = d.trim_end_matches('.').to_ascii_lowercase();
+            if d == "localhost" || d.ends_with(".localhost") || d.ends_with(".local") {
+                return None;
+            }
         }
+        _ => {}
     }
     Some(u)
 }
 
+/// An absolute http(s) link, safe to put in an `href`.
+fn is_web_link(s: &str) -> bool {
+    Url::parse(s).is_ok_and(|u| matches!(u.scheme(), "http" | "https"))
+}
+
+/// Refuses names that resolve to loopback, private or link-local addresses.
+pub(crate) struct PublicDns;
+
+impl reqwest::dns::Resolve for PublicDns {
+    fn resolve(&self, name: reqwest::dns::Name) -> reqwest::dns::Resolving {
+        Box::pin(public_addrs(name.as_str().to_string()))
+    }
+}
+
+async fn public_addrs(
+    host: String,
+) -> Result<reqwest::dns::Addrs, Box<dyn std::error::Error + Send + Sync>> {
+    let found: Vec<std::net::SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+        .await?
+        .filter(|a| ip_is_public(a.ip()))
+        .collect();
+    if found.is_empty() {
+        return Err("that name has no public address".into());
+    }
+    let addrs: reqwest::dns::Addrs = Box::new(found.into_iter());
+    Ok(addrs)
+}
+
 pub fn ip_is_public(ip: IpAddr) -> bool {
-    match ip {
+    // `::ffff:127.0.0.1` is loopback too
+    match ip.to_canonical() {
         IpAddr::V4(v) => {
             let o = v.octets();
             !(v.is_loopback()
@@ -2387,6 +2500,7 @@ async fn admin_save_page(
             .collect::<Vec<_>>(),
     )
     .await;
+    crate::game_history::invalidate_catalogue(&st);
     admin_get_page(State(st), s, Path(id)).await
 }
 
@@ -2687,6 +2801,13 @@ mod tests {
         assert!(parse_public_http_url("https://127.0.0.1/secret").is_none());
         assert!(parse_public_http_url("https://10.0.0.4/x").is_none());
         assert!(parse_public_http_url("https://localhost/x").is_none());
+        assert!(parse_public_http_url("https://localhost./x").is_none());
+        assert!(parse_public_http_url("http://[::1]:8787/").is_none());
+        assert!(parse_public_http_url("http://[::ffff:127.0.0.1]/").is_none());
+        assert!(parse_public_http_url("http://[fd00::1]/").is_none());
+        assert!(is_web_link("https://example.com/a"));
+        assert!(!is_web_link("javascript:alert(1)"));
+        assert!(!is_web_link("data:text/html,x"));
         assert!(parse_public_http_url("file:///etc/passwd").is_none());
         assert!(parse_public_http_url("https://user:pass@example.com/x").is_none());
     }

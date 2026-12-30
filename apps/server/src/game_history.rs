@@ -19,6 +19,9 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sqlx::{Postgres, Transaction};
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::{
@@ -460,7 +463,161 @@ pub async fn record_list_sync(
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/games/catalogue", get(catalogue))
+        .route("/api/v1/games/count", get(catalogue_count))
         .route("/api/v1/games/updates", get(public_updates))
+}
+
+/// In-memory copy of the unfiltered public catalogue response.
+#[derive(Clone)]
+pub struct CatalogueCache {
+    pub at: Instant,
+    pub etag: String,
+    pub json: Arc<Vec<u8>>,
+    pub gz: Option<Arc<Vec<u8>>>,
+    pub total: i64,
+}
+
+const CATALOGUE_TTL: Duration = Duration::from_secs(300);
+const CATALOGUE_CACHE_CONTROL: &str = "public, max-age=300";
+
+fn cache_fresh(at: Instant) -> bool {
+    at.elapsed() < CATALOGUE_TTL
+}
+
+fn cached_catalogue(st: &AppState) -> Option<CatalogueCache> {
+    st.catalogue_cache
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|c| cache_fresh(c.at))
+        .cloned()
+}
+
+fn cached_count(st: &AppState) -> Option<i64> {
+    if let Some(c) = cached_catalogue(st) {
+        return Some(c.total);
+    }
+    st.catalogue_count
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+        .filter(|(t, _)| cache_fresh(*t))
+        .map(|(_, n)| *n)
+}
+
+fn catalogue_generation(st: &AppState) -> u64 {
+    st.catalogue_gen.load(Ordering::Acquire)
+}
+
+fn remember_count(st: &AppState, started_gen: u64, n: i64) {
+    let _cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return;
+    }
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), n));
+}
+
+/// Drop the built catalogue response so the next request rebuilds it.
+/// Bumps the generation first so a rebuild that started earlier cannot store
+/// its stale result after this returns. Also drops the signed-out home cache
+/// (it includes `game_count`) and the Games tab cache (it names games from the
+/// public list).
+pub fn invalidate_catalogue(st: &AppState) {
+    let mut cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    st.catalogue_gen.fetch_add(1, Ordering::AcqRel);
+    *cache = None;
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    *st.games_tab.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
+/// Keep a public response built from catalogue data (signed-out home, Games tab)
+/// only if nothing was invalidated since `started_gen` was read.
+pub fn store_public_if_current(
+    st: &AppState,
+    slot: &std::sync::Mutex<Option<(Instant, Value)>>,
+    started_gen: u64,
+    v: &Value,
+) -> bool {
+    // Held across the store, so an invalidation cannot slip in between.
+    let _cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return false;
+    }
+    *slot.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
+    true
+}
+
+/// How often the server looks for edits made by another process.
+const EXTERNAL_EDIT_POLL: Duration = Duration::from_secs(5);
+
+/// Called after a command-line edit: the running server cannot see this process's
+/// memory, so it watches this database sequence instead.
+pub async fn bump_catalogue_version(db: &sqlx::PgPool) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT nextval('catalogue_version')")
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Invalidate if another process bumped the catalogue version. Returns whether it did.
+pub async fn sync_external_edits(st: &AppState) -> Result<bool, sqlx::Error> {
+    let v: i64 = sqlx::query_scalar("SELECT last_value FROM catalogue_version")
+        .fetch_one(&st.db)
+        .await?;
+    if st.catalogue_seen.swap(v, Ordering::AcqRel) == v {
+        return Ok(false);
+    }
+    invalidate_catalogue(st);
+    Ok(true)
+}
+
+/// Background task for [`sync_external_edits`].
+pub async fn watch_external_edits(st: AppState) {
+    loop {
+        if let Err(e) = sync_external_edits(&st).await {
+            tracing::debug!("catalogue version check: {e}");
+        }
+        tokio::time::sleep(EXTERNAL_EDIT_POLL).await;
+    }
+}
+
+/// Store a finished rebuild only if no invalidation happened since `started_gen`.
+/// Returns whether the cache was updated.
+pub fn store_catalogue_if_current(st: &AppState, started_gen: u64, c: CatalogueCache) -> bool {
+    let mut cache = st.catalogue_cache.lock().unwrap_or_else(|e| e.into_inner());
+    if catalogue_generation(st) != started_gen {
+        return false;
+    }
+    *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), c.total));
+    *cache = Some(c);
+    true
+}
+
+/// Current invalidation generation. Tests use this to simulate a rebuild that
+/// started before an admin edit.
+pub fn catalogue_build_generation(st: &AppState) -> u64 {
+    catalogue_generation(st)
+}
+
+/// Supported games on the public Games page. Uses the cached catalogue total
+/// when it is fresh; otherwise counts the public list without building JSON.
+pub async fn public_game_count(st: &AppState) -> ApiResult<i64> {
+    if let Some(n) = cached_count(st) {
+        return Ok(n);
+    }
+    let _guard = st.catalogue_build.lock().await;
+    if let Some(n) = cached_count(st) {
+        return Ok(n);
+    }
+    let started_gen = catalogue_generation(st);
+    let n = public_catalogue(st).await?.len() as i64;
+    remember_count(st, started_gen, n);
+    Ok(n)
+}
+
+async fn catalogue_count(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    Ok(Json(json!({ "total": public_game_count(&st).await? })))
 }
 
 pub fn admin_routes() -> Router<AppState> {
@@ -617,6 +774,8 @@ async fn manual_add(
     let mut tx = st.db.begin().await?;
     let id = insert(&mut tx, &st, entry).await?;
     tx.commit().await?;
+    // the Games tab's "new to the list" reads these rows
+    invalidate_catalogue(&st);
     Ok(Json(json!({ "id": id, "ok": true })))
 }
 
@@ -641,6 +800,7 @@ async fn set_visibility(
     if n == 0 {
         return Err(AppError::not_found());
     }
+    invalidate_catalogue(&st);
     Ok(Json(
         json!({ "ok": true, "id": id, "hidden_from_public": b.hidden }),
     ))
@@ -695,43 +855,81 @@ async fn catalogue(
     Query(q): Query<CatQ>,
 ) -> ApiResult<Response> {
     let term = q.q.as_deref().unwrap_or("").trim().to_lowercase();
-    let mut games = public_catalogue(&st).await?;
+    if term.is_empty() {
+        if let Some(c) = cached_catalogue(&st) {
+            return Ok(serve_catalogue(&headers, &c));
+        }
+        let _guard = st.catalogue_build.lock().await;
+        if let Some(c) = cached_catalogue(&st) {
+            return Ok(serve_catalogue(&headers, &c));
+        }
+        let mut built = None;
+        for _ in 0..3 {
+            let started_gen = catalogue_generation(&st);
+            let next = build_catalogue_payload(&st, "").await?;
+            let stored = store_catalogue_if_current(&st, started_gen, next.clone());
+            built = Some(next);
+            if stored {
+                break;
+            }
+        }
+        let built = built.expect("catalogue rebuild");
+        return Ok(serve_catalogue(&headers, &built));
+    }
+    let built = build_catalogue_payload(&st, &term).await?;
+    Ok(serve_catalogue_search(&built))
+}
+
+fn serve_catalogue(headers: &HeaderMap, c: &CatalogueCache) -> Response {
+    crate::games::respond_with(
+        headers,
+        &c.etag,
+        &c.json,
+        c.gz.as_deref().map(|g| g.as_slice()),
+        CATALOGUE_CACHE_CONTROL,
+    )
+}
+
+fn serve_catalogue_search(c: &CatalogueCache) -> Response {
+    Json(serde_json::from_slice::<Value>(&c.json).unwrap_or(Value::Null)).into_response()
+}
+
+async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<CatalogueCache> {
+    let mut games = public_catalogue(st).await?;
     if !term.is_empty() {
         games.retain(|g| {
-            g.name.to_lowercase().contains(&term) || g.id.to_lowercase().contains(&term)
+            g.name.to_lowercase().contains(term)
+                || g.id.to_lowercase().contains(term)
+                || g.aliases.iter().any(|a| a.to_lowercase().contains(term))
         });
     }
     let total = games.len() as i64;
     let ids: Vec<String> = games.iter().map(|g| g.id.clone()).collect();
-    let resolved = match crate::game_meta::resolve_many(&st.db, &ids).await {
+    let resolved = match crate::game_meta::resolve_catalogue_fields(&st.db, &ids).await {
         Ok(m) => m,
         Err(e) => {
             tracing::error!(error = ?e, "catalogue game metadata lookup failed");
             std::collections::HashMap::new()
         }
     };
-    let mut genres = std::collections::HashMap::new();
-    let mut plats = std::collections::HashMap::new();
-    for (id, meta) in resolved {
-        if let Some(v) = meta.genres.filter(|s| !s.trim().is_empty()) {
-            genres.insert(id.clone(), v);
-        }
-        if let Some(v) = meta.platforms.filter(|s| !s.trim().is_empty()) {
-            plats.insert(id, v);
-        }
-    }
-    // Compact [id, name, steam_appid|null, slug, genre|null, platform|null].
+    // Compact [id, name, steam_appid|null, slug, genre|null, platform|null, aliases?].
     // Extra fields are additive; older clients keep reading the first four.
     let payload = json!({
         "games": games
             .iter()
-            .map(|g| json!([g.id, g.name, g.steam_appid, g.slug, genres.get(&g.id), plats.get(&g.id)]))
+            .map(|g| {
+                let meta = resolved.get(&g.id);
+                let genre = meta.and_then(|m| m.0.as_ref());
+                let plat = meta.and_then(|m| m.1.as_ref());
+                if g.aliases.is_empty() {
+                    json!([g.id, g.name, g.steam_appid, g.slug, genre, plat])
+                } else {
+                    json!([g.id, g.name, g.steam_appid, g.slug, genre, plat, g.aliases])
+                }
+            })
             .collect::<Vec<_>>(),
         "total": total,
     });
-    if !term.is_empty() {
-        return Ok(Json(payload).into_response());
-    }
     let body = serde_json::to_vec(&payload).map_err(|e| {
         AppError::new(
             axum::http::StatusCode::INTERNAL_SERVER_ERROR,
@@ -740,8 +938,14 @@ async fn catalogue(
         )
     })?;
     let etag = crate::games::etag_of(&body);
-    let gz = crate::games::gzip(&body).ok();
-    Ok(crate::games::respond(&headers, &etag, &body, gz.as_deref()))
+    let gz = crate::games::gzip(&body).ok().map(Arc::new);
+    Ok(CatalogueCache {
+        at: Instant::now(),
+        etag,
+        json: Arc::new(body),
+        gz,
+        total,
+    })
 }
 
 /// One public catalogue row. `steam_appid` is omitted from the JSON when unknown.
@@ -751,6 +955,8 @@ pub struct CatalogueEntry {
     pub name: String,
     pub steam_appid: Option<u32>,
     pub slug: String,
+    /// Other catalogue ids folded into this row (same game, different listing).
+    pub aliases: Vec<String>,
 }
 
 /// Every supported/detected game: id, name, and a Steam app id when we know one.
@@ -871,6 +1077,7 @@ pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
             id,
             name,
             steam_appid,
+            aliases: Vec::new(),
         })
         .collect();
     // Public catalogue steam ids plus every games-table steam_appid (including hidden rows).
@@ -883,7 +1090,150 @@ pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
 /// unchanged. Presence-hidden rows are already omitted by [`all_catalogue`].
 pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     let all = all_catalogue(st).await?;
-    filter_public(st, all).await
+    let filtered = filter_public(st, all.clone()).await?;
+    let visible: std::collections::HashSet<String> =
+        filtered.iter().map(|g| g.id.clone()).collect();
+    let removed: Vec<CatalogueEntry> = all
+        .into_iter()
+        .filter(|g| !visible.contains(&g.id))
+        .collect();
+    let mut deduped = dedupe_catalogue(st, filtered);
+    // Hiding either listing of the same game hides the public row.
+    deduped.retain(|g| !removed.iter().any(|gone| same_public_game(st, g, gone)));
+    Ok(deduped)
+}
+
+fn positive_appid(g: &CatalogueEntry) -> Option<u32> {
+    g.steam_appid.filter(|a| *a > 0)
+}
+
+fn same_public_game(st: &AppState, a: &CatalogueEntry, b: &CatalogueEntry) -> bool {
+    if a.id == b.id {
+        return true;
+    }
+    if let (Some(x), Some(y)) = (positive_appid(a), positive_appid(b)) {
+        return x == y;
+    }
+    catalogue_owner(st, b).as_deref() == Some(a.id.as_str())
+        || catalogue_owner(st, a).as_deref() == Some(b.id.as_str())
+}
+
+/// One public row per game. Fold only on positive identity: a `steam:<appid>`
+/// id that already belongs to a catalogue game, or two rows that share a Steam
+/// app id. A matching display name is not enough. Folded ids stay searchable
+/// as aliases. Hours stay stored on the original ids.
+fn dedupe_catalogue(st: &AppState, games: Vec<CatalogueEntry>) -> Vec<CatalogueEntry> {
+    use std::collections::{HashMap, HashSet};
+    let ids: HashSet<String> = games.iter().map(|g| g.id.clone()).collect();
+    let mut owner_of: HashMap<String, String> = HashMap::new();
+    for g in &games {
+        if let Some(owner) = catalogue_owner(st, g) {
+            if owner != g.id && ids.contains(&owner) {
+                owner_of.insert(g.id.clone(), owner);
+            }
+        }
+    }
+    let mut by_app: HashMap<u32, Vec<usize>> = HashMap::new();
+    for (i, g) in games.iter().enumerate() {
+        if owner_of.contains_key(&g.id) {
+            continue;
+        }
+        if let Some(app) = positive_appid(g) {
+            by_app.entry(app).or_default().push(i);
+        }
+    }
+    for (app, idxs) in &by_app {
+        let app = *app;
+        let idxs = idxs.as_slice();
+        if idxs.len() < 2 {
+            continue;
+        }
+        let preferred = steam_catalogue_id(st, app);
+        let keep = idxs
+            .iter()
+            .copied()
+            .find(|&i| preferred.as_deref() == Some(games[i].id.as_str()))
+            .unwrap_or_else(|| {
+                idxs.iter()
+                    .copied()
+                    .min_by_key(|&i| catalogue_rank(&games[i]))
+                    .unwrap()
+            });
+        for &i in idxs {
+            if i != keep {
+                owner_of.insert(games[i].id.clone(), games[keep].id.clone());
+            }
+        }
+    }
+    // Follow fold chains so a steam: id that landed on a slug still lists on
+    // the surviving row.
+    let owners: Vec<(String, String)> = owner_of
+        .iter()
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    for (id, mut owner) in owners {
+        let mut guard = 0;
+        while let Some(next) = owner_of.get(&owner).cloned() {
+            if next == owner || next == id || guard > 8 {
+                break;
+            }
+            owner = next;
+            guard += 1;
+        }
+        owner_of.insert(id, owner);
+    }
+    let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+    for (id, owner) in &owner_of {
+        aliases.entry(owner.clone()).or_default().push(id.clone());
+    }
+    let mut out: Vec<CatalogueEntry> = games
+        .into_iter()
+        .filter(|g| !owner_of.contains_key(&g.id))
+        .map(|mut g| {
+            if let Some(mut extra) = aliases.remove(&g.id) {
+                extra.sort();
+                g.aliases = extra;
+            }
+            g
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.id.cmp(&b.id))
+    });
+    out
+}
+
+fn steam_catalogue_id(st: &AppState, app: u32) -> Option<String> {
+    if app == 0 {
+        return None;
+    }
+    if let Some(sig) = st.sigs.by_steam_appid(app) {
+        return Some(sig.id.clone());
+    }
+    if let Some(db) = crate::games::detectable_db(st) {
+        if let Some(row) = db.unique_steam(app) {
+            return Some(row.slug.clone());
+        }
+    }
+    None
+}
+
+fn catalogue_owner(st: &AppState, g: &CatalogueEntry) -> Option<String> {
+    let app = g.id.strip_prefix("steam:").and_then(|s| s.parse().ok())?;
+    steam_catalogue_id(st, app)
+}
+
+fn catalogue_rank(g: &CatalogueEntry) -> (u8, u8, u8, &str) {
+    let steam_id = g.id.starts_with("steam:") as u8;
+    let suffix = (g.id.ends_with("_2")
+        || g.id.ends_with("_3")
+        || g.id.ends_with("_demo")
+        || g.id.contains("_demo")) as u8;
+    let no_app = g.steam_appid.is_none() as u8;
+    (steam_id, suffix, no_app, g.id.as_str())
 }
 
 async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec<CatalogueEntry>> {

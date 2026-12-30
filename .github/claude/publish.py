@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import json, os, re, subprocess
+from urllib.parse import quote
 
 repo = os.environ["GITHUB_REPOSITORY"]
 branch = os.environ["WORK_BRANCH"]
@@ -108,7 +109,8 @@ git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential
 details = summary or "Changes:\n" + "\n".join(f"- {p}" for p in changed)
 if testing:
     details += f"\n\n## Testing\n{testing}"
-details += f"\n\n[Claude Code run]({run_url})"
+ci_url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/workflows/ci.yml?query=branch%3A{quote(branch, safe='')}"
+details += f"\n\n[Claude Code run]({run_url}) · [CI runs for this branch]({ci_url})"
 body_path = os.path.join(tmp, "claude-pr.md")
 
 if existing:

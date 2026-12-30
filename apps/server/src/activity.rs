@@ -77,7 +77,6 @@ type SessRow = (
     DateTime<Utc>,
     i64,
     i64,
-    Option<String>,
 );
 
 /// Friends' activity: who's playing now, then one line per friend per game per day with
@@ -105,16 +104,30 @@ async fn recent_mode(
         return Ok(vec![]);
     }
     let people: Vec<(Uuid, String, String)> = sqlx::query_as(
-        "SELECT id, handle, display_name FROM users WHERE id = ANY($1) AND deleted_at IS NULL",
+        "SELECT id, handle, display_name FROM users WHERE id = ANY($1) AND deleted_at IS NULL
+           AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now())) AND delete_after IS NULL AND age_review_at IS NULL",
     )
     .bind(&ids)
     .fetch_all(&st.db)
     .await?;
-    let pres = presence::visible_presence_many(st, &ids).await?;
+    // only the accounts above, in the session queries below too
+    let ids: Vec<Uuid> = people.iter().map(|p| p.0).collect();
+    let mut pres = presence::visible_presence_many(st, &ids).await?;
+    presence::hide_hidden_games(st, &mut pres).await?;
+    let hidden: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, game_id FROM hidden_games WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
     let mut out = Vec::new();
     for (id, handle, name) in &people {
         if let Some(p) = pres.get(id) {
-            if let (Some(started), true) = (p.session_started_at, p.game_name.is_some()) {
+            let is_hidden = hidden
+                .iter()
+                .any(|(u, g)| u == id && p.game_id.as_ref() == Some(g));
+            if let (Some(started), true) =
+                (p.session_started_at, p.game_name.is_some() && !is_hidden)
+            {
                 out.push(ActivityItem {
                     kind: "playing",
                     handle: handle.clone(),
@@ -140,14 +153,12 @@ async fn recent_mode(
             DateTime<Utc>,
             i32,
             String,
-            Option<String>,
         );
         let rows: Vec<One> = sqlx::query_as(
             "SELECT * FROM (
                SELECT DISTINCT ON (s.user_id, s.game_id, date_trunc('second', s.started_at))
                       u.handle, u.display_name, s.game_id, s.started_at, s.ended_at, s.duration_s,
-                      (s.ended_at AT TIME ZONE $4)::date::text AS day,
-                      (SELECT o.name FROM own_game_names o WHERE o.user_id = u.id AND o.game_id = s.game_id)
+                      (s.ended_at AT TIME ZONE $4)::date::text AS day
                FROM sessions s JOIN users u ON u.id = s.user_id
                WHERE s.user_id = ANY($1) AND u.share_activity AND u.deleted_at IS NULL
                  AND s.ended_at >= $2 AND s.duration_s >= 60
@@ -167,13 +178,9 @@ async fn recent_mode(
             .iter()
             .map(|i| (i.handle.clone(), i.game_id.clone(), i.at))
             .collect();
-        for (handle, name, g, started, ended, secs, day, own) in rows {
-            let (gid, gname) = if !names.contains_key(&g) && own.is_some() {
-                (g, own)
-            } else {
-                let (i, n) = crate::names::public_pair(&g, &names);
-                (i, Some(n))
-            };
+        for (handle, name, g, started, ended, secs, day) in rows {
+            let (gid, n) = crate::names::public_pair(&g, &names);
+            let gname = Some(n);
             let dup = live.iter().any(|(h, lg, at)| {
                 *h == handle
                     && lg.as_deref() == Some(gid.as_str())
@@ -201,8 +208,7 @@ async fn recent_mode(
     }
     let rows: Vec<SessRow> = sqlx::query_as(
         "SELECT u.handle, u.display_name, s.game_id, (s.ended_at AT TIME ZONE $4)::date::text AS day,
-                max(s.ended_at), sum(s.duration_s)::bigint, count(*),
-                (SELECT o.name FROM own_game_names o WHERE o.user_id = u.id AND o.game_id = s.game_id)
+                max(s.ended_at), sum(s.duration_s)::bigint, count(*)
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.user_id = ANY($1) AND u.share_activity AND u.deleted_at IS NULL
            AND s.ended_at >= $2 AND s.duration_s >= 60
@@ -218,10 +224,8 @@ async fn recent_mode(
     .await?;
     let gids: Vec<String> = rows.iter().filter_map(|r| r.2.clone()).collect();
     let names = crate::names::public_names(st, &gids).await?;
-    for (handle, name, gid, day, ended, secs, n, own) in rows {
+    for (handle, name, gid, day, ended, secs, n) in rows {
         let (gid, gname) = match gid {
-            // beta.6: a program they added shows the name they gave it
-            Some(g) if !names.contains_key(&g) && own.is_some() => (Some(g), own),
             Some(g) => {
                 let (i, n) = crate::names::public_pair(&g, &names);
                 (Some(i), Some(n))
@@ -264,15 +268,13 @@ pub async fn summary(st: &AppState, me: Uuid, handle: &str, tz: &str) -> ApiResu
         .fetch_one(&st.db)
         .await?;
     let presence = if p.id == me {
-        let v = presence::visible_presence(st, me)
+        let mut v = presence::visible_presence(st, me)
             .await?
             .unwrap_or_else(presence::PresenceView::offline);
+        presence::apply_own_name(st, me, &mut v).await?;
         v
     } else {
-        presence::visible_presence_many(st, &[p.id])
-            .await?
-            .remove(&p.id)
-            .unwrap_or_else(presence::PresenceView::offline)
+        presence::presence_for_others(st, p.id).await?
     };
     let (mut week, mut d7, mut top) = (None, None, None);
     if shares || p.id == me {

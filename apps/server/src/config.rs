@@ -6,8 +6,13 @@ pub struct Config {
     pub database_url: String,
     /// `FRAGLINK_BIND` (default `127.0.0.1:8787`).
     pub bind: String,
+    /// `FRAGLINK_TRUSTED_PROXIES`: extra proxy IPs (comma separated) whose
+    /// X-Real-IP and X-Forwarded-For are believed. Loopback always is.
+    pub trusted_proxies: Vec<std::net::IpAddr>,
     /// `FRAGLINK_PUBLIC_URL`: how browsers reach this server (default `http://localhost:8787`).
     pub public_url: String,
+    /// `FRAGLINK_HQ_ORIGIN`: Origin of the HQ admin site when it is not `public_url`.
+    pub hq_origin: Option<String>,
     /// `STEAM_API_KEY`: Steam Web API key. Without it Steam import is disabled.
     pub steam_api_key: Option<String>,
     /// `STEAM_API_BASE` (default `https://api.steampowered.com`; tests point it at a mock).
@@ -114,10 +119,14 @@ impl Config {
                 anyhow::anyhow!("DATABASE_URL is not set (see apps/server/README.md)")
             })?,
             bind: var("FRAGLINK_BIND").unwrap_or_else(|| "127.0.0.1:8787".into()),
+            trusted_proxies: var("FRAGLINK_TRUSTED_PROXIES")
+                .map(|v| v.split(',').filter_map(|p| p.trim().parse().ok()).collect())
+                .unwrap_or_default(),
             public_url: var("FRAGLINK_PUBLIC_URL")
                 .unwrap_or_else(|| "http://localhost:8787".into())
                 .trim_end_matches('/')
                 .to_string(),
+            hq_origin: var("FRAGLINK_HQ_ORIGIN").map(|s| s.trim_end_matches('/').to_string()),
             steam_api_key: var("STEAM_API_KEY"),
             steam_api_base: var("STEAM_API_BASE")
                 .unwrap_or_else(|| "https://api.steampowered.com".into())
@@ -255,7 +264,9 @@ impl Config {
         Config {
             database_url: database_url.into(),
             bind: "127.0.0.1:0".into(),
+            trusted_proxies: Vec::new(),
             public_url: "http://localhost:8787".into(),
+            hq_origin: None,
             steam_api_key: None,
             steam_api_base: "http://127.0.0.1:9".into(),
             steam_openid_url: "http://127.0.0.1:9/openid/login".into(),

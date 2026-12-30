@@ -152,7 +152,16 @@ pub fn normalize(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// [`normalize`] to any square size (the server keeps 16, 32 and 64 px copies).
 pub fn normalize_px(bytes: &[u8], px: u32) -> Option<Vec<u8>> {
-    let img = image::load_from_memory(bytes).ok()?;
+    // a tiny file can declare a huge picture: cap what decoding may allocate
+    let mut r = image::ImageReader::new(Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(8192);
+    limits.max_image_height = Some(8192);
+    limits.max_alloc = Some(256 * 1024 * 1024);
+    r.limits(limits);
+    let img = r.decode().ok()?;
     Some(encode_png(&fit_px(img, px.clamp(8, 256))))
 }
 

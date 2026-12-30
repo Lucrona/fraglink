@@ -249,6 +249,7 @@ pub async fn approve(db: &sqlx::PgPool, exe: &str, name: &str) -> anyhow::Result
     let mut tx = db.begin().await?;
     let id = approve_tx(&mut tx, exe, name).await?;
     tx.commit().await?;
+    crate::game_history::bump_catalogue_version(db).await?;
     Ok(id)
 }
 
@@ -285,13 +286,13 @@ pub async fn approve_tx(
 /// Admin: take an approval back (the game is shown as unlisted again).
 pub async fn unapprove(db: &sqlx::PgPool, exe: &str) -> anyhow::Result<u64> {
     let id = format!("exe:{}", exe.trim().to_lowercase());
-    Ok(
-        sqlx::query("UPDATE games SET verified = false WHERE id = $1")
-            .bind(&id)
-            .execute(db)
-            .await?
-            .rows_affected(),
-    )
+    let n = sqlx::query("UPDATE games SET verified = false WHERE id = $1")
+        .bind(&id)
+        .execute(db)
+        .await?
+        .rows_affected();
+    crate::game_history::bump_catalogue_version(db).await?;
+    Ok(n)
 }
 
 /// Where sessions for `id` should go: an unknown id an admin mapped to a real game.

@@ -76,6 +76,7 @@ when running it for development.
 - For game signatures, edit `packages/signatures/tools/build_games_json.py` and regenerate `games.json`, following `CONTRIBUTING.md`.
 - Privacy is a hard rule: no game-memory reads, injection, hooks, overlays or keyloggers. No network calls or telemetry without an explicit opt-in milestone.
 - Use small, descriptive commits. Update `CHANGELOG.md` under *Unreleased* for user-facing changes.
+- `CHANGELOG.md` and GitHub release notes hold only player-facing notes, under Features, Improvements and Fixes. Internal notes (server, security, deploy, admin) go to the private log and are never committed.
 
 ## Rules
 
@@ -91,3 +92,6 @@ when running it for development.
 When Lucrona adds the `ready` label to an open issue, [`claude-ready.yml`](.github/workflows/claude-ready.yml)
 runs Claude Code and opens a PR against `main`. Lucrona can comment with `@claude` on the original
 issue or on the generated PR to request follow-up changes.
+
+CI starts automatically on the generated branch, and each generated PR links to those CI runs.
+GitHub may also show a separate pull-request CI run waiting for approval, because the PR was created by GitHub Actions.

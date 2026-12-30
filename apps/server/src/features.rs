@@ -315,6 +315,7 @@ fn open_in_maintenance(path: &str) -> bool {
             | "/api/v1/auth/mfa"
             | "/api/v1/form-fallback"
     ) || path.starts_with("/api/v1/admin/")
+        || path.starts_with("/api/v1/hq/")
         || path.starts_with("/api/v1/games/")
         || path.starts_with("/api/v1/game-art/")
         || path.starts_with("/api/v1/art/")

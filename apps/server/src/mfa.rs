@@ -161,7 +161,7 @@ pub async fn verify_code(st: &AppState, user: Uuid, code: &str) -> ApiResult<boo
     Ok(false)
 }
 
-fn code_limit(st: &AppState, user: Uuid) -> ApiResult<()> {
+pub(crate) fn code_limit(st: &AppState, user: Uuid) -> ApiResult<()> {
     st.rate_limit(
         format!("mfa:{user}"),
         10,
@@ -179,8 +179,20 @@ fn bad_code() -> AppError {
 
 // ------------------------------------------------------------------ sign-in
 
-/// After a correct password: cancel a pending deletion, then either issue the token or,
-/// with MFA on, a short-lived ticket for the second step.
+/// A completed sign-in cancels a scheduled account deletion.
+pub(crate) async fn cancel_deletion(st: &AppState, user: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query(
+        "UPDATE users SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL",
+    )
+    .bind(user)
+    .execute(&st.db)
+    .await?
+    .rows_affected()
+        > 0)
+}
+
+/// After a correct password: with MFA on, a short-lived ticket for the second step;
+/// otherwise cancel a pending deletion and issue the token.
 pub async fn finish_login(
     st: &AppState,
     user: User,
@@ -188,14 +200,6 @@ pub async fn finish_login(
     device_name: Option<&str>,
     ctx: &ReqCtx,
 ) -> ApiResult<Value> {
-    let cancelled = sqlx::query(
-        "UPDATE users SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL",
-    )
-    .bind(user.id)
-    .execute(&st.db)
-    .await?
-    .rows_affected()
-        > 0;
     if enabled(st, user.id).await? {
         let (ticket, hash) = auth::new_token();
         sqlx::query("DELETE FROM mfa_tickets WHERE expires_at < now()")
@@ -214,10 +218,12 @@ pub async fn finish_login(
         .bind(TICKET_MINUTES as i32)
         .execute(&st.db)
         .await?;
+        // the password alone doesn't undo a deletion; the second step does
         return Ok(
-            json!({ "mfa_required": true, "mfa_token": ticket, "deletion_cancelled": cancelled }),
+            json!({ "mfa_required": true, "mfa_token": ticket, "deletion_cancelled": false }),
         );
     }
+    let cancelled = cancel_deletion(st, user.id).await?;
     let token = auth::issue_token_ctx(st, user.id, kind, device_name, ctx).await?;
     new_signin_notice(st, &user, ctx).await;
     Ok(json!({ "token": token, "user": user, "deletion_cancelled": cancelled }))
@@ -313,7 +319,8 @@ async fn second_step(
         .await?;
     let user: User = sqlx::query_as(
         "SELECT id, email, handle, display_name FROM users
-         WHERE id = $1 AND deleted_at IS NULL AND banned_at IS NULL AND age_review_at IS NULL",
+         WHERE id = $1 AND deleted_at IS NULL AND banned_at IS NULL AND age_review_at IS NULL
+           AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(uid)
     .fetch_optional(&st.db)
@@ -326,9 +333,12 @@ async fn second_step(
     if ctx.user_agent.is_none() {
         ctx.user_agent = ua;
     }
+    let cancelled = cancel_deletion(&st, uid).await?;
     let token = auth::issue_token_ctx(&st, uid, &kind, device.as_deref(), &ctx).await?;
     new_signin_notice(&st, &user, &ctx).await;
-    Ok(Json(json!({ "token": token, "user": user })))
+    Ok(Json(
+        json!({ "token": token, "user": user, "deletion_cancelled": cancelled }),
+    ))
 }
 
 // ------------------------------------------------------------------ settings
@@ -453,6 +463,19 @@ async fn enable(
         .execute(&st.db)
         .await?;
     let codes = new_backup_codes(&st, a.user.id).await?;
+    // any half-finished sign-in starts again under the new setting
+    auth::revoke_pending(&st, a.user.id).await?;
+    // every other browser and app sign-in ends; this session stays
+    sqlx::query(
+        "UPDATE auth_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(a.user.id)
+    .bind(a.token_id)
+    .execute(&st.db)
+    .await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     tracing::info!(user = %a.user.id, "two-step sign-in enabled");
     Ok(Json(json!({ "enabled": true, "backup_codes": codes })))
 }
@@ -483,6 +506,8 @@ async fn disable(
         .bind(a.user.id)
         .execute(&st.db)
         .await?;
+    auth::revoke_pending(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
     tracing::info!(user = %a.user.id, "two-step sign-in disabled");
     Ok(Json(json!({ "enabled": false })))
 }
@@ -518,6 +543,7 @@ pub async fn reset(st: &AppState, user: Uuid) -> ApiResult<bool> {
         .bind(user)
         .execute(&st.db)
         .await?;
+    crate::hq::revoke_user(st, user).await?;
     Ok(n > 0)
 }
 

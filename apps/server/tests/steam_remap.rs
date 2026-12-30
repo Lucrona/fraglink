@@ -139,11 +139,16 @@ async fn remap_moves_snapshot_and_sessions_and_keeps_the_total(pool: PgPool) {
     assert_eq!(shown(&pool, u, "steam:2537590").await, Some(4208));
     assert_eq!(shown(&pool, u, MSFS).await, Some(60));
 
+    for slot in [&st.home_public, &st.games_tab] {
+        *slot.lock().unwrap() = Some((std::time::Instant::now(), json!({})));
+    }
     let r = fraglink_server::steam_remap::run(&st).await.unwrap();
     assert_eq!(
         r.merged,
         vec![("steam:2537590".to_string(), MSFS.to_string())]
     );
+    assert!(st.home_public.lock().unwrap().is_none(), "merge left home");
+    assert!(st.games_tab.lock().unwrap().is_none(), "merge left the tab");
 
     // one row now: Steam's counter plus the play after it (4208 + 3656 s, which the
     // view rounds to 61 min) = 71.1 h, not the 4208 + 60 + 30 a sum would give

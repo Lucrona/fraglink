@@ -29,6 +29,26 @@ pub const IDLE_TIMEOUT_SECS: u64 = 150;
 
 /// Default cap on live presence sockets (about 3,500 fit a 2 GB VPS with Caddy in front).
 pub const DEFAULT_MAX_SOCKETS: usize = 3500;
+/// Live sockets one account may hold (PCs plus browser tabs).
+pub const MAX_SOCKETS_PER_USER: usize = 32;
+/// Messages one socket may have acted on in 10 seconds.
+const MAX_MESSAGES_PER_10S: u32 = 120;
+
+/// Whether the sign-in `token` still works (errors keep the socket: a database blip
+/// must not sign everyone out).
+async fn token_live(db: &sqlx::PgPool, token: Uuid) -> bool {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS(SELECT 1 FROM auth_tokens t JOIN users u ON u.id = t.user_id
+          WHERE t.id = $1 AND t.revoked_at IS NULL
+            AND (t.expires_at IS NULL OR t.expires_at > now()) AND u.deleted_at IS NULL
+            AND u.banned_at IS NULL AND u.age_review_at IS NULL
+            AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())))",
+    )
+    .bind(token)
+    .fetch_one(db)
+    .await
+    .unwrap_or(true)
+}
 
 /// `FRAGLINK_MAX_WS`: live socket cap; past it new sockets get 503 + Retry-After so
 /// clients back off instead of piling onto an overloaded box.
@@ -178,6 +198,8 @@ pub struct Hub {
     >,
     /// Live sockets authenticated with a desktop device token, keyed by user.
     device_conns: Mutex<HashMap<Uuid, Vec<u64>>>,
+    /// Connection id -> the sign-in token it was opened with (see [`Hub::kick_revoked`]).
+    conn_tokens: Mutex<HashMap<u64, Uuid>>,
     next: AtomicU64,
     /// Sockets accepted or being upgraded (includes ones not yet in `conns`).
     live: AtomicUsize,
@@ -210,8 +232,13 @@ impl Hub {
         tx: mpsc::UnboundedSender<ServerMsg>,
         kill: Arc<tokio::sync::Notify>,
         device: bool,
+        token: Uuid,
     ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.conn_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(id, token);
         self.conns
             .lock()
             .unwrap_or_else(|e| e.into_inner())
@@ -230,6 +257,10 @@ impl Hub {
     }
     /// Remove a connection; returns true if it was the user's last one.
     fn remove(&self, user: Uuid, id: u64) -> bool {
+        self.conn_tokens
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&id);
         let last = {
             let mut c = self.conns.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(v) = c.get_mut(&user) {
@@ -278,6 +309,41 @@ impl Hub {
                 kill.notify_one();
             }
         }
+    }
+    /// Drop the sockets of `user` whose sign-in no longer works (signed out, revoked,
+    /// password changed). The others stay connected.
+    pub async fn kick_revoked(&self, db: &sqlx::PgPool, user: Uuid) {
+        let ids: Vec<u64> = self
+            .conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+            .map(|v| v.iter().map(|c| c.0).collect())
+            .unwrap_or_default();
+        for id in ids {
+            let token = self
+                .conn_tokens
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&id)
+                .copied();
+            let Some(token) = token else { continue };
+            if token_live(db, token).await {
+                continue;
+            }
+            let conns = self.conns.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(c) = conns.get(&user).and_then(|v| v.iter().find(|c| c.0 == id)) {
+                c.2.notify_one();
+            }
+        }
+    }
+    /// Open sockets of one user.
+    fn user_sockets(&self, user: Uuid) -> usize {
+        self.conns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&user)
+            .map_or(0, Vec::len)
     }
     /// Users with at least one live socket.
     pub fn online_users(&self) -> usize {
@@ -423,9 +489,69 @@ pub fn sanitize_listening(v: Option<ListeningTo>) -> Option<ListeningTo> {
     })
 }
 
-/// An unapproved program the user added shows the name they gave it instead of "A game".
-/// beta.6: kept in `own_game_names` (survives a restart) and shown to everyone, like
-/// Discord. Staff renames/approvals still win: an approved game is listed, not unlisted.
+/// Clear the current game so friends see the player as online or away, not in a game.
+pub fn strip_game(v: &mut PresenceView) {
+    v.game_id = None;
+    v.game_name = None;
+    v.game_detail = None;
+    v.session_started_at = None;
+}
+
+/// Hide games on each player's hidden-games list. Uses the stored presence id, so an
+/// unlisted program that was hidden is cleared even after it is shown as "a game".
+pub async fn hide_hidden_games(
+    st: &AppState,
+    views: &mut HashMap<Uuid, PresenceView>,
+) -> ApiResult<()> {
+    let ids: Vec<Uuid> = views.keys().copied().collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let live: Vec<(Uuid, Option<String>)> =
+        sqlx::query_as("SELECT user_id, game_id FROM presence WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
+    let hidden: Vec<(Uuid, String)> =
+        sqlx::query_as("SELECT user_id, game_id FROM hidden_games WHERE user_id = ANY($1)")
+            .bind(&ids)
+            .fetch_all(&st.db)
+            .await?;
+    for (uid, gid) in live {
+        let Some(gid) = gid else { continue };
+        if hidden.iter().any(|(u, h)| *u == uid && h == &gid) {
+            if let Some(v) = views.get_mut(&uid) {
+                strip_game(v);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// What friends may see of `user` right now: hidden games are cleared.
+pub async fn presence_for_others(st: &AppState, user: Uuid) -> ApiResult<PresenceView> {
+    let mut one = HashMap::from([(
+        user,
+        visible_presence(st, user)
+            .await?
+            .unwrap_or_else(PresenceView::offline),
+    )]);
+    hide_hidden_games(st, &mut one).await?;
+    Ok(one.remove(&user).unwrap_or_else(PresenceView::offline))
+}
+
+/// Push the friends-visible presence of `user` to every friend (hide/unhide, etc.).
+pub async fn push_to_friends(st: &AppState, user: Uuid, handle: &str) -> ApiResult<()> {
+    let p = presence_for_others(st, user).await?;
+    let msg = ServerMsg::Presence(p.with_handle(handle, false));
+    for f in friends::friend_ids(st, user).await? {
+        st.hub.send(f, msg.clone());
+    }
+    Ok(())
+}
+
+/// An unapproved program the user added: the name they gave it, for their own view only.
+/// Staff approvals still win: an approved game is listed, not unlisted.
 pub async fn apply_own_name(st: &AppState, user: Uuid, v: &mut PresenceView) -> ApiResult<()> {
     if v.game_id.as_deref() != Some(crate::names::UNLISTED_ID) {
         return Ok(());
@@ -454,7 +580,7 @@ pub async fn apply_own_name(st: &AppState, user: Uuid, v: &mut PresenceView) -> 
     Ok(())
 }
 
-/// The player's own names for `ids` (programs they added). beta.6: shown to everyone.
+/// The player's own names for `ids` (programs they added). Shown only to the owner.
 pub async fn own_names_for(
     st: &AppState,
     user: Uuid,
@@ -480,8 +606,7 @@ pub async fn visible_presence(st: &AppState, user: Uuid) -> ApiResult<Option<Pre
         .bind(user)
         .fetch_optional(&st.db)
         .await?;
-    let mut v = r.map(to_view).unwrap_or_else(PresenceView::offline);
-    apply_own_name(st, user, &mut v).await?;
+    let v = r.map(to_view).unwrap_or_else(PresenceView::offline);
     let mut one = HashMap::from([(user, v)]);
     hide_spotify_if_disabled(st, &mut one).await?;
     Ok(one.remove(&user))
@@ -534,28 +659,6 @@ pub async fn visible_presence_many(
         );
     }
     hide_spotify_if_disabled(st, &mut m).await?;
-    // beta.6: a program someone added shows the name they gave it, to everyone (like Discord)
-    let unlisted: Vec<Uuid> = m
-        .iter()
-        .filter(|(_, v)| v.game_id.as_deref() == Some(crate::names::UNLISTED_ID))
-        .map(|(u, _)| *u)
-        .collect();
-    if !unlisted.is_empty() {
-        let own: Vec<(Uuid, String, String)> = sqlx::query_as(
-            "SELECT p.user_id, o.game_id, o.name FROM presence p
-             JOIN own_game_names o ON o.user_id = p.user_id AND o.game_id = p.game_id
-             WHERE p.user_id = ANY($1)",
-        )
-        .bind(&unlisted)
-        .fetch_all(&st.db)
-        .await?;
-        for (u, id, n) in own {
-            if let Some(v) = m.get_mut(&u) {
-                v.game_id = Some(id);
-                v.game_name = Some(n);
-            }
-        }
-    }
     Ok(m)
 }
 
@@ -722,9 +825,7 @@ pub async fn set_from_with(
         None => None,
     };
     let now = Utc::now();
-    let before = visible_presence(st, user)
-        .await?
-        .unwrap_or_else(PresenceView::offline);
+    let before = presence_for_others(st, user).await?;
     let prev: Option<(
         Option<String>,
         Option<DateTime<Utc>>,
@@ -859,9 +960,7 @@ pub async fn set_from_with(
     .bind(listening_to.as_ref().and_then(|v| v.as_ref()).map(|l| l.source.clone()))
     .execute(&st.db)
     .await?;
-    let after = visible_presence(st, user)
-        .await?
-        .unwrap_or_else(PresenceView::offline);
+    let after = presence_for_others(st, user).await?;
     if after != before {
         let started = after.game_id.is_some() && after.game_id != before.game_id;
         let msg = ServerMsg::Presence(after.with_handle(handle, started));
@@ -918,7 +1017,7 @@ async fn auth_for_ws(st: &AppState, headers: &HeaderMap, q: &WsAuth) -> Result<A
         (None, Some(x)) => x,
         (None, None) => return Err(AppError::unauthorized()),
     };
-    let (user, token_id, kind) = auth::user_for_token(st, &token)
+    let (user, token_id, kind) = auth::user_for_token(st, &token, auth::desktop_version(headers))
         .await?
         .ok_or_else(AppError::unauthorized)?;
     Ok(AuthUser {
@@ -939,6 +1038,27 @@ pub async fn ws_handler(
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };
+    // Browsers send cookies with a WebSocket from any page on the same site, so a
+    // cookie sign-in only counts from our own origin (the app sends a bearer header).
+    if a.via_cookie
+        && (!headers.contains_key(axum::http::header::ORIGIN)
+            || crate::api::same_origin(&headers, &st).is_err())
+    {
+        return AppError::new(
+            axum::http::StatusCode::FORBIDDEN,
+            "bad_origin",
+            "Request came from another site.",
+        )
+        .into_response();
+    }
+    if st.hub.user_sockets(a.user.id) >= MAX_SOCKETS_PER_USER {
+        return AppError::new(
+            axum::http::StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "Too many open connections. Close some Fraglink tabs or apps.",
+        )
+        .into_response();
+    }
     let Some(slot) = st.hub.try_reserve(max_sockets()) else {
         tracing::warn!(
             "presence: {} sockets live, refusing new ones (503)",
@@ -947,6 +1067,7 @@ pub async fn ws_handler(
         return AppError::overloaded().into_response();
     };
     ws.max_message_size(16 * 1024)
+        .max_frame_size(16 * 1024)
         .on_upgrade(move |socket| async move {
             let _slot = slot;
             connection(st, a, socket).await
@@ -959,9 +1080,16 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
     let (tx, mut rx) = mpsc::unbounded_channel::<ServerMsg>();
     let kill = Arc::new(tokio::sync::Notify::new());
-    let conn_id = st
-        .hub
-        .add(user, tx.clone(), kill.clone(), a.kind == "device");
+    let conn_id = st.hub.add(
+        user,
+        tx.clone(),
+        kill.clone(),
+        a.kind == "device",
+        a.token_id,
+    );
+    // messages in the current 10 s, and when the sign-in was last re-checked
+    let (mut window, mut in_window) = (std::time::Instant::now(), 0u32);
+    let mut checked = std::time::Instant::now();
 
     let writer = tokio::spawn(async move {
         while let Some(m) = rx.recv().await {
@@ -993,6 +1121,21 @@ async fn connection(st: AppState, a: AuthUser, socket: WebSocket) {
             Ok(Some(Ok(m))) => m,
             _ => break, // timeout, error or closed
         };
+        // sign-ins also end without a kick (expiry, staff tools)
+        if checked.elapsed() >= Duration::from_secs(60) {
+            if !token_live(&st.db, a.token_id).await {
+                break;
+            }
+            checked = std::time::Instant::now();
+        }
+        if window.elapsed() >= Duration::from_secs(10) {
+            (window, in_window) = (std::time::Instant::now(), 0);
+        }
+        in_window += 1;
+        // far above what the app or website sends; the excess does no database work
+        if in_window > MAX_MESSAGES_PER_10S && !matches!(msg, Message::Close(_)) {
+            continue;
+        }
         match msg {
             Message::Text(t) => match serde_json::from_str::<ClientMsg>(&t) {
                 Ok(ClientMsg::Presence {

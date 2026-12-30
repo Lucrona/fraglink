@@ -316,10 +316,14 @@ async fn forgot(
     api::login_limit(&st, &headers)?;
     crate::turnstile::check(&st, &headers, r.turnstile.as_deref()).await?;
     let email = r.email.trim().to_lowercase();
+    // no account has a longer address; don't keep huge keys in the limiter
+    if email.len() > 254 {
+        return Ok(Json(json!({ "ok": true, "mail_live": mailer::live(&st) })));
+    }
     st.rate_limit(format!("forgot:{email}"), 3, 60 * MINUTE)?;
     let user: Option<User> = sqlx::query_as(
         "SELECT id, email, handle, display_name FROM users
-         WHERE lower(email) = $1 AND email <> '' AND deleted_at IS NULL AND banned_at IS NULL",
+         WHERE lower(email) = $1 AND email <> '' AND deleted_at IS NULL AND banned_at IS NULL AND NOT (suspended_at IS NOT NULL AND (suspended_until IS NULL OR suspended_until > now()))",
     )
     .bind(&email)
     .fetch_optional(&st.db)
@@ -350,9 +354,10 @@ async fn reset_password(
         ));
     }
     let uid: Option<Uuid> = sqlx::query_scalar(
-        "UPDATE email_tokens SET used_at = now()
-         WHERE token_hash = $1 AND purpose = 'reset' AND used_at IS NULL AND expires_at > now()
-         RETURNING user_id",
+        "UPDATE email_tokens t SET used_at = now()
+         WHERE t.token_hash = $1 AND t.purpose = 'reset' AND t.used_at IS NULL AND t.expires_at > now()
+           AND EXISTS (SELECT 1 FROM users u WHERE u.id = t.user_id AND lower(u.email) = lower(t.email))
+         RETURNING t.user_id",
     )
     .bind(auth::hash_token(r.token.trim()))
     .fetch_optional(&st.db)
@@ -378,6 +383,8 @@ async fn reset_password(
     .bind(uid)
     .execute(&st.db)
     .await?;
+    auth::revoke_pending(&st, uid).await?;
+    st.hub.kick_revoked(&st.db, uid).await;
     Ok(Json(json!({ "ok": true })))
 }
 
@@ -736,6 +743,8 @@ pub async fn pause_for_age_review(st: &AppState, uid: Uuid) -> ApiResult<()> {
     .bind(uid)
     .execute(&st.db)
     .await?;
+    // also drops HQ sessions, two-step tickets, pairing codes and reset links
+    crate::auth::revoke_pending(st, uid).await?;
     st.hub.kick(uid);
     tracing::warn!(user = %uid, "account paused for an age review");
     Ok(())
@@ -796,6 +805,7 @@ async fn revoke_session(
     if n == 0 {
         return Err(AppError::not_found());
     }
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -824,6 +834,8 @@ async fn revoke_all(
     .execute(&st.db)
     .await?
     .rows_affected();
+    auth::revoke_pending(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     Ok(Json(json!({ "revoked": n })))
 }
 
@@ -850,12 +862,13 @@ async fn my_games(
     let hidden = hidden_games(&st, a.user.id).await?;
     let ids: Vec<String> = rows.iter().map(|r| r.game_id.clone()).collect();
     let named = crate::names::public_names(&st, &ids).await?;
+    let own = crate::presence::own_names_for(&st, a.user.id, &ids).await?;
     let games: Vec<Value> = rows
         .into_iter()
         .filter(|g| g.display_min > 0 || g.minutes_7d > 0)
         .map(|g| {
             json!({
-                "game_id": g.game_id, "name": named.get(&g.game_id).cloned().unwrap_or(g.name),
+                "game_id": g.game_id, "name": named.get(&g.game_id).or_else(|| own.get(&g.game_id)).cloned().unwrap_or(g.name),
                 "total_min": g.display_min, "minutes_7d": g.minutes_7d, "tenths_7d": g.tenths_7d, "last_played_at": g.last_played_at,
                 "hidden": hidden.contains(&g.game_id),
             })
@@ -912,6 +925,7 @@ async fn hide_game(
             .execute(&st.db)
             .await?;
     }
+    crate::presence::push_to_friends(&st, a.user.id, &a.user.handle).await?;
     Ok(Json(json!({ "game_id": id, "hidden": r.hidden })))
 }
 
@@ -1149,9 +1163,17 @@ pub async fn purge_loop(st: AppState) {
             tracing::warn!("sign-in purge failed: {}", e.message);
             crate::alerts::job_failed("Sign-in purge", &e.message);
         }
+        if let Err(e) = crate::hq::purge_sessions(&st).await {
+            tracing::warn!("HQ session purge failed: {}", e.message);
+            crate::alerts::job_failed("HQ session purge", &e.message);
+        }
         if let Err(e) = refresh_all_minors(&st).await {
             tracing::warn!("minor refresh failed: {}", e.message);
             crate::alerts::job_failed("Minor age refresh", &e.message);
+        }
+        if let Err(e) = crate::hq::lift_expired_suspensions(&st).await {
+            tracing::warn!("suspension lift failed: {}", e.message);
+            crate::alerts::job_failed("Suspension lift", &e.message);
         }
         tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
     }
