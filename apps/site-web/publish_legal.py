@@ -81,11 +81,19 @@ DESC = {
 }
 
 
-def wrap(title: str, page: str, h1: str, body: str) -> str:
+def updated_date(md: str, src: Path) -> str:
+    """The date on the source document's "Last updated ..." line."""
+    found = re.search(r"(?m)^Last updated:?[ \t]+(\d{1,2} [A-Z][a-z]+ \d{4})[ \t]*$", md)
+    if not found:
+        raise SystemExit(f'refusing to write: no "Last updated <day month year>" line in {src}')
+    return found.group(1)
+
+
+def wrap(title: str, page: str, h1: str, body: str, date: str) -> str:
     out = (
         f"<!-- title: {title} · Fraglink | page: {page} | desc: {DESC[page]} -->\n"
         '<div class="wrap-read"><section class="panel"><div class="body prose" style="padding:20px 24px">\n'
-        f'<h1>{h1}</h1>\n<p class="meta">Last updated 19 October 2026</p>\n'
+        f'<h1>{h1}</h1>\n<p class="meta">Last updated {date}</p>\n'
         f"{body}\n"
         "</div></section></div>\n"
     )
@@ -105,8 +113,10 @@ def wrap(title: str, page: str, h1: str, body: str) -> str:
 
 
 def convert(src: Path, title: str, page: str, h1: str, dest: Path) -> None:
-    body = md_to_body(src.read_text(encoding="utf-8"))
-    dest.write_text(wrap(title, page, h1, body), encoding="utf-8")
+    md = src.read_text(encoding="utf-8")
+    date = updated_date(md, src)
+    body = md_to_body(md)
+    dest.write_text(wrap(title, page, h1, body, date), encoding="utf-8")
     print(f"wrote {dest.relative_to(ROOT)} from {src}")
 
 

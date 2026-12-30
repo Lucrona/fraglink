@@ -1,14 +1,30 @@
 Copyright (c) 2026 Lucrona. All rights reserved.
 
-This repository is private and proprietary. No licence is granted to use, copy,
+The source code in this repository is publicly viewable, but it is
+proprietary. All rights are reserved. No permission is given to use, copy,
 modify or distribute this software or its assets without written permission
-from the copyright holder.
+from the copyright holder, except what GitHub's Terms of Service allow for a
+public repository on GitHub.
 
-(Placeholder: the final licence is an open decision for Lucrona.)
+Third-party material is not covered by these terms. It stays with its owners
+and under their terms, including:
 
-Third-party components keep their own licences:
-- Russo One font (apps/desktop/ui/fonts/RussoOne-Regular.ttf): SIL Open Font
-  License 1.1, see apps/desktop/ui/fonts/RussoOne-OFL.txt.
-- Wine Tahoma-metric fallback fonts (apps/desktop/ui/fonts/tahoma*.ttf): GNU
-  LGPL 2.1 or later, see apps/desktop/ui/fonts/LICENSE-wine-tahoma.txt.
-- Rust crates and Tauri: their respective MIT / Apache-2.0 licences.
+- Russo One font (apps/desktop/ui/fonts/RussoOne-Regular.ttf and
+  assets/brand/RussoOne-Regular.ttf): SIL Open Font License 1.1, see
+  RussoOne-OFL.txt next to each file.
+- Wine Tahoma replacement fonts (apps/desktop/ui/fonts/tahoma*.ttf): GNU LGPL
+  2.1 or later, see apps/desktop/ui/fonts/LICENSE-wine-tahoma.txt.
+- Website fonts (apps/site-web/static/assets/fonts/): Space Grotesk and
+  IBM Plex, SIL Open Font License 1.1, see OFL-SpaceGrotesk.txt and
+  OFL-IBMPlex.txt in that folder.
+- DejaVu Sans fonts (apps/server/assets/DejaVuSans*.ttf): Bitstream Vera
+  licence, see the notice inside each font file.
+- Country flags (apps/site-web/static/flags/): flag-icons, MIT, see
+  apps/site-web/static/flags/LICENSE.txt.
+- Rust libraries, including Tauri: their own licences, mostly MIT or
+  Apache-2.0, with some under MPL-2.0, Unicode-3.0 and other licences.
+- Names, artwork, icons, logos and trademarks of games and other companies,
+  including the World of Warcraft faction emblems (see the README in
+  apps/site-web/static/assets/wow-factions/).
+
+Notices for the desktop app are in THIRD-PARTY-NOTICES.txt.

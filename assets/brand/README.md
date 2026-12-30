@@ -19,8 +19,15 @@ The app icon (from dev.6) puts a charcoal mark on a light silver tile (the tray 
 ## Font licence
 
 The wordmark is set in **Saira Expanded Bold** and is converted to outlines in the
-SVGs, so no font file ships with Fraglink. Saira is licensed under the
+SVGs, so no Saira font file ships with Fraglink. Saira is licensed under the
 **SIL Open Font License, Version 1.1** (see `Saira-OFL.txt`). The OFL allows
 using the font in logos and artwork; the outlined wordmark is artwork, not a
 font, so it is not itself covered by the OFL.
+
+This applies to the current Split Orbit lockups. The older chain-link wordmark,
+`apps/desktop/ui/brand/fraglink-wordmark.svg`, is still used in the app. Its
+lettering is Russo One by Jovanny Lemonad (OFL 1.1), and the Russo One font file
+does ship with the app (`apps/desktop/ui/fonts/`).
+
+## Icon and installer art
 - `gen_icons.py` (app icons, silver tile) and `gen_installer.py` (one-click installer splash `splash-*.bmp` and the uninstaller header BMP) regenerate the artwork.
