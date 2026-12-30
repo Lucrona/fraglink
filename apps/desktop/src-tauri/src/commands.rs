@@ -1,7 +1,7 @@
 //! Tauri commands called from the webview (`window.__TAURI__.core.invoke`).
 
 use crate::LockOk;
-use crate::{now, windows, AppState, ToastPayload};
+use crate::{now, windows, AppState, MainAction, ToastPayload};
 use fraglink_core::catalog;
 use fraglink_core::detector::Candidate;
 use fraglink_core::engine::keys;
@@ -694,17 +694,22 @@ pub async fn toast_clicked(app: AppHandle) {
         }
         return;
     }
-    windows::show_main(&app);
-    if let Some(h) = kind
+    match kind
         .strip_prefix("friend:")
         .or_else(|| kind.strip_prefix("request:"))
     {
-        use tauri::Emitter;
-        let _ = app.emit("fraglink://show-friend", h);
+        Some(h) => crate::queue_main_action(&app, MainAction::ShowFriend { handle: h.into() }),
+        None => windows::show_main(&app),
     }
     if let Some(w) = app.get_webview_window("toast") {
         let _ = w.close();
     }
+}
+
+/// What the tray or a toast asked the main window to do (taken once).
+#[tauri::command]
+pub fn take_pending_main_action(state: State<'_, AppState>) -> Option<MainAction> {
+    state.pending_main_action.lock_ok().take()
 }
 
 #[tauri::command]
@@ -786,10 +791,14 @@ pub async fn sync_signup(
 #[tauri::command]
 pub async fn friend_search(app: AppHandle, query: String) -> CmdResult<serde_json::Value> {
     let q: String = query.trim().chars().take(64).collect();
-    let client = crate::sync::client(&app).ok_or("Log in first.")?;
-    tauri::async_runtime::spawn_blocking(move || client.search_users(&q).map_err(|e| e.to_string()))
-        .await
-        .map_err(err)?
+    let (gen, client) = crate::sync::client_with_gen(&app).ok_or("Log in first.")?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let r = client.search_users(&q).map_err(|e| e.to_string());
+        still_signed_in(&app, gen)?;
+        r
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
@@ -838,20 +847,30 @@ fn clean_handle(h: &str) -> CmdResult<String> {
     Ok(h)
 }
 
+/// A reply for an account that has since signed out or been switched is not passed on.
+fn still_signed_in(app: &AppHandle, gen: u64) -> CmdResult<()> {
+    if crate::sync::is_current_session(app, gen) {
+        Ok(())
+    } else {
+        Err("Sign in first.".into())
+    }
+}
+
 /// Run a friends API call off the UI thread, then refresh the cached list.
 async fn friend_call<T: Send + 'static>(
     app: AppHandle,
     f: impl FnOnce(&fraglink_sync::Client) -> Result<T, fraglink_sync::SyncError> + Send + 'static,
 ) -> CmdResult<T> {
-    let client = crate::sync::client(&app).ok_or("Sign in to sync first (Options).")?;
+    let (gen, client) =
+        crate::sync::client_with_gen(&app).ok_or("Sign in to sync first (Options).")?;
     tauri::async_runtime::spawn_blocking(move || {
         let r = f(&client).map_err(|e| e.to_string());
         if r.is_ok() {
             if let Ok(v) = client.friends() {
-                *app.state::<AppState>().friends.list.lock_ok() = Some(v);
-                crate::friends::emit(&app);
+                crate::friends::set_list(&app, gen, v);
             }
         }
+        still_signed_in(&app, gen)?;
         r
     })
     .await
@@ -864,12 +883,14 @@ async fn account_call<T: Send + 'static>(
     app: AppHandle,
     f: impl FnOnce(&fraglink_sync::Client) -> Result<T, fraglink_sync::SyncError> + Send + 'static,
 ) -> CmdResult<T> {
-    let client = crate::sync::client(&app).ok_or("Sign in first.")?;
+    let (gen, client) = crate::sync::client_with_gen(&app).ok_or("Sign in first.")?;
     tauri::async_runtime::spawn_blocking(move || {
-        f(&client).map_err(|e| match e {
+        let r = f(&client).map_err(|e| match e {
             fraglink_sync::SyncError::Server { message, .. } if !message.is_empty() => message,
             e => e.to_string(),
-        })
+        });
+        still_signed_in(&app, gen)?;
+        r
     })
     .await
     .map_err(err)?
@@ -1273,26 +1294,31 @@ pub fn open_own_page(app: &AppHandle, suffix: &str) {
 }
 
 /// Pull Show Spotify status from `/api/v1/me` so the tray and Options match the site.
-pub fn sync_account_prefs(app: &AppHandle) {
-    let Some(client) = crate::sync::client(app) else {
+pub fn sync_account_prefs(app: &AppHandle, gen: u64) {
+    let Some(client) = crate::sync::client_for(app, gen) else {
         return;
     };
     let Ok(v) = client.me_raw() else {
         return;
     };
     let show = v["user"]["show_spotify_status"].as_bool().unwrap_or(true);
-    let st = app.state::<AppState>();
-    let e = st.engine.lock_ok();
-    let prev = e
-        .tracker
-        .store
-        .get_setting("show_spotify_status")
-        .ok()
-        .flatten();
     let next = if show { "1" } else { "0" };
-    if prev.as_deref() != Some(next) {
-        let _ = e.tracker.store.set_setting("show_spotify_status", next);
-        drop(e);
+    let changed = crate::sync::with_current(app, gen, || {
+        let st = app.state::<AppState>();
+        let e = st.engine.lock_ok();
+        let prev = e
+            .tracker
+            .store
+            .get_setting("show_spotify_status")
+            .ok()
+            .flatten();
+        let changed = prev.as_deref() != Some(next);
+        if changed {
+            let _ = e.tracker.store.set_setting("show_spotify_status", next);
+        }
+        changed
+    });
+    if changed == Some(true) {
         crate::friends::nudge(app);
         crate::refresh_tray(app);
         let _ = app.emit("fraglink://settings", ("show_spotify_status", next));
@@ -1300,7 +1326,7 @@ pub fn sync_account_prefs(app: &AppHandle) {
 }
 
 /// After a session syncs, toast genuinely new Milestone unlocks.
-pub fn check_milestones(app: &AppHandle) {
+pub fn check_milestones(app: &AppHandle, gen: u64) {
     if crate::is_sim(app) {
         return;
     }
@@ -1315,12 +1341,13 @@ pub fn check_milestones(app: &AppHandle) {
             .as_deref()
             != Some("0")
     };
-    let Some(handle) = crate::sync::view(app).user.filter(|h| !h.is_empty()) else {
+    let Some(session) = crate::sync::current_session(app).filter(|s| s.gen == gen) else {
         return;
     };
-    let Some(client) = crate::sync::client(app) else {
+    let (handle, client) = (session.handle.clone(), session.client());
+    if handle.is_empty() {
         return;
-    };
+    }
     let user_id = client
         .me_raw()
         .ok()
@@ -1335,15 +1362,20 @@ pub fn check_milestones(app: &AppHandle) {
     let Ok(profile) = client.user_profile(&handle) else {
         return;
     };
-    let fresh = {
+    let Some(fresh) = crate::sync::with_current(app, gen, || {
         let st = app.state::<AppState>();
         let e = st.engine.lock_ok();
         crate::milestones::sync_and_diff(&e.tracker.store, &user_id, &profile)
+    }) else {
+        return;
     };
     if !toasts_on {
         return;
     }
     for (_key, title) in fresh {
+        if !crate::sync::is_current_session(app, gen) {
+            return;
+        }
         crate::windows::show_toast(
             app,
             ToastPayload {

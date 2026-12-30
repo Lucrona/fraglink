@@ -62,6 +62,24 @@ pub struct ToastPayload {
     pub message: String,
 }
 
+/// Something the main window has to do. It waits in [`AppState`] until the page takes
+/// it, so it isn't lost when the window was closed to the tray and is still loading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum MainAction {
+    Logoff,
+    ShowFriend { handle: String },
+}
+
+pub const MAIN_ACTION_EVENT: &str = "fraglink://main-action";
+
+/// Show the main window and have it do `action` (the newest one replaces any waiting).
+pub fn queue_main_action(app: &AppHandle, action: MainAction) {
+    *app.state::<AppState>().pending_main_action.lock_ok() = Some(action);
+    windows::show_main(app);
+    let _ = app.emit(MAIN_ACTION_EVENT, ());
+}
+
 pub struct AppState {
     pub engine: Mutex<Engine>,
     pub data_dir: PathBuf,
@@ -77,6 +95,8 @@ pub struct AppState {
     pub auto_away: std::sync::atomic::AtomicBool,
     /// "Track <exe> as a game?" waiting for an answer (dev.12).
     pub track_prompt: Mutex<Option<fraglink_core::detector::Candidate>>,
+    /// See [`queue_main_action`].
+    pub pending_main_action: Mutex<Option<MainAction>>,
 }
 
 pub const TRACK_PROMPT_EVENT: &str = "fraglink://track-prompt";
@@ -906,10 +926,7 @@ fn on_menu(app: &AppHandle, id: &str) {
         }
         "update" => updater::install_from_tray(app),
         "check_updates" => updater::check_from_tray(app),
-        "logoff" => {
-            windows::show_main(app);
-            let _ = app.emit("fraglink://logoff", ());
-        }
+        "logoff" => queue_main_action(app, MainAction::Logoff),
         "detect" => {
             tauri::async_runtime::spawn(async move {
                 commands::detect_games(app2.clone()).await;
@@ -1181,6 +1198,7 @@ pub fn run() {
                 friends: friends::FriendsShared::default(),
                 auto_away: Default::default(),
                 track_prompt: Mutex::new(None),
+                pending_main_action: Mutex::new(None),
             });
             crate::exe_migrate::apply();
             build_tray(&handle)?;
@@ -1261,6 +1279,7 @@ pub fn run() {
             updater::check_for_updates,
             commands::get_auto_away,
             commands::quit_app,
+            commands::take_pending_main_action,
             commands::sync_status,
             commands::sync_sign_in,
             commands::sync_login_mfa,
@@ -1308,6 +1327,40 @@ pub fn run() {
             let _ = app;
         }
     });
+}
+
+#[cfg(test)]
+mod main_action_tests {
+    use super::*;
+
+    #[test]
+    fn a_waiting_action_is_replaced_and_taken_once() {
+        let slot: Mutex<Option<MainAction>> = Mutex::new(None);
+        assert_eq!(slot.lock_ok().take(), None);
+        *slot.lock_ok() = Some(MainAction::Logoff);
+        let friend = MainAction::ShowFriend {
+            handle: "bob".into(),
+        };
+        *slot.lock_ok() = Some(friend.clone());
+        assert_eq!(slot.lock_ok().take(), Some(friend));
+        assert_eq!(slot.lock_ok().take(), None);
+    }
+
+    /// The shape app.js reads.
+    #[test]
+    fn actions_serialise_with_a_kind() {
+        assert_eq!(
+            serde_json::to_value(MainAction::Logoff).unwrap(),
+            serde_json::json!({"kind": "logoff"})
+        );
+        assert_eq!(
+            serde_json::to_value(MainAction::ShowFriend {
+                handle: "bob".into()
+            })
+            .unwrap(),
+            serde_json::json!({"kind": "show_friend", "handle": "bob"})
+        );
+    }
 }
 
 #[cfg(test)]

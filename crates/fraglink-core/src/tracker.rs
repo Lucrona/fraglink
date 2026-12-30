@@ -545,6 +545,8 @@ mod tests {
             source: DetectSource::Signature,
             exe: Some(format!("{id}.exe")),
             steam_appid: None,
+            pid: None,
+            exe_path: None,
         }
     }
 

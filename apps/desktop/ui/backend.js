@@ -24,6 +24,7 @@
       openData: () => inv('open_data_dir'),
       hide: () => inv('hide_main'),
       quit: () => inv('quit_app'),
+      takePendingMainAction: () => inv('take_pending_main_action'),
       scale: (zoom, sideOpen) => inv('set_window_scale', { zoom: Number(zoom), sideOpen: !!sideOpen }),
       syncStatus: () => inv('sync_status'),
       syncSignIn: (server) => inv('sync_sign_in', { server }),

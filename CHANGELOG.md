@@ -34,6 +34,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Refreshed the sign-in and sign-out sounds.
 
 ### Fixes
+- Sign-in reliability improvements, including respecting Save Password and Auto-Login right away.
+- Switching accounts no longer mixes up friends lists or signs you out.
+- Cancelling browser sign-in now stops it, even if approved late.
+- Tray Sign Out and friend notifications work after closing the main window.
+- Games sharing a program name are tracked separately, and exclusions stick.
+- Your status button now shows the game's icon once it loads.
 - The sign-in, Create Account and two-step forms keep what you typed when there's an error or the app refreshes.
 - If your saved sign-in can't be read on this PC, the app now asks you to sign in again instead of staying on "Connecting to Fraglink…".
 - Flat Navy and Flat Grey show more of the Status column in the friends list.

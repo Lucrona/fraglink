@@ -151,7 +151,7 @@
         for (const k of keys) { const u = got && got[fr ? k.slice(2) : k]; if (u) { ICONS[k] = u; changed = true; } }
       } catch (e) { console.warn('icons', e); }
     }
-    if (changed) render();
+    if (changed) { render(); syncStatus(); }
   }
   // Friends' games use the same icon priority as ours (server, Steam, exe), see icons.rs.
   const friendGameIcon = gameIcon;
@@ -468,7 +468,7 @@
   function refocusLogin() { const a = document.activeElement; if (a && a.matches('.lg-wrap button') && lgField && lgField.isConnected) lgField.focus(); }
   function offlineSide() {
     return `<h4>Learn About Fraglink</h4><ul class="lg-learn"><li>${GENRE_ICONS.fps}<a data-action="about">See what friends are playing and join them</a></li><li>${GENRE_ICONS.strategy}<a data-action="options" data-page="games">Track your hours in every game</a></li></ul>
-      <h4>New Users</h4><p class="side-help">Set up a free Fraglink account so you can log in and see your friends. Game tracking works without one.</p><ul class="lg-res"><li><a data-action="register">New User Registration</a></li></ul>
+      <h4>New Users</h4><p class="side-help">Set up a free Fraglink account to count your hours and see your friends.</p><ul class="lg-res"><li><a data-action="register">New User Registration</a></li></ul>
       <h4>Resources</h4><ul class="lg-res"><li><a data-action="web" data-page="faq">Frequently Asked Questions</a></li><li><a data-action="web" data-page="support">Technical Support Forum</a></li><li><a data-action="web" data-page="releases">Latest Release Notes</a></li></ul>`;
   }
   // Your relation to a search result: 'friend', 'out' (request sent), 'in' (they asked you) or ''.
@@ -1181,11 +1181,17 @@
     } catch (e) { console.error('refresh failed', e); }
   }
   function refreshSoon() { clearTimeout(refreshTimer); refreshTimer = setTimeout(refresh, 250); }
+  let friendsSeq = 0; // only the newest refreshFriends may apply what it read
   async function refreshFriends() {
     if (!FLB.friends) return;
+    const seq = ++friendsSeq;
     try {
-      if (FLB.syncStatus) LIVE.sync = await FLB.syncStatus().catch(() => null);
+      const sy = FLB.syncStatus ? await FLB.syncStatus().catch(() => null) : LIVE.sync;
       const [f, sv] = await Promise.all([FLB.friends(), FLB.serverStats()]);
+      if (seq !== friendsSeq) return;
+      LIVE.sync = sy;
+      // another account: drop what was cached for the last one
+      if (LIVE.friends && f && f.me !== LIVE.friends.me) { LIVE.friendAct = null; LIVE.summaries = {}; LIVE.profiles = {}; LIVE.meAv = LIVE.meNick = LIVE.meAvFor = null; }
       LIVE.friends = f; LIVE.server = sv;
       if (f && f.signed_in && f.me && !jsonList('login_history').includes(f.me)) { saveSetting('login_history', JSON.stringify([f.me, ...jsonList('login_history')].slice(0, 5))); saveSetting('login_last', f.me); }
       if (state.sel && !String(state.sel).startsWith('g:') && !friendsNow().some(x => x.id === state.sel)) state.sel = null;
@@ -1228,6 +1234,9 @@
     const x = e.target.closest('[data-exclude]'); if (x) { try { await FLB.exclude(x.dataset.exclude, x.dataset.ex === '1'); await openGames(false); refreshSoon(); } catch (err) { toastErr(err); } }
   });
 
+  // the login form's ticks, saved before signing in (it obeys them)
+  const saveTicks = () => Promise.all([['save_password', '#lg-save'], ['auto_login', '#lg-auto']].map(([k, id]) => $(id) && saveSetting(k, $(id).checked ? '1' : '0')));
+
   const actions = {
     'minimize': minimize, 'restore': restore,
     'quit': () => FLB.quit(),
@@ -1246,7 +1255,7 @@
     },
     'export': async () => { try { const p = await FLB.exportData(); notice('Export my data', `Saved:<br><code>${p.map(esc).join('</code><br><code>')}</code>`); } catch (e) { toastErr(e); } },
     'open-data': () => FLB.openData().catch(toastErr),
-    'privacy': () => notice('What Fraglink reads', '<ul class="fl-ul"><li>The <b>list of running programs</b> (names and install paths) every 5 seconds, matched against a list of known games.</li><li>Steam\'s own <b>RunningAppID</b> value and its library files, the <b>Epic Games</b> install manifests and <b>GOG Galaxy</b>\'s install list, to recognise games you installed through them.</li></ul>It never reads game memory, never injects anything into games and never hooks input, so it is safe with anti-cheat. Nothing leaves this PC unless you choose to <b>sign in to sync</b> in Options. Hours only count while you are signed in and connected: while the app runs it tells the server which game you are in (just the game\'s id) and the server records the time itself. Nothing is tracked or queued offline. Your friends see your status and the game you\'re playing now, named from Fraglink\'s own game list. A program you tagged with <b>This is a game</b> shows as <b>Playing a game</b> to everyone else until it is added to that list; your own name for it stays on this PC. Friends also see your recent sessions in their Activity Report and your hours this week, unless you turn that off in Options &gt; Connections. <b>Invisible</b> shows you as offline. Paths are never sent; the only program names sent are the .exe of a program you tagged as a game.'),
+    'privacy': () => notice('What Fraglink reads', '<ul class="fl-ul"><li>The <b>list of running programs</b> (names and install paths) every 5 seconds, matched against a list of known games.</li><li>Steam\'s own <b>RunningAppID</b> value and its library files, the <b>Epic Games</b> install manifests and <b>GOG Galaxy</b>\'s install list, to recognise games you installed through them.</li></ul>It never reads game memory, never injects anything into games and never hooks input, so it is safe with anti-cheat. Your game activity is only sent when you\'re signed in. If you tag a game, its program name and the game you picked are sent to Fraglink, even when you\'re signed out. Hours only count while you are signed in and connected: while the app runs it tells the server which game you are in (just the game\'s id) and the server records the time itself. Nothing is tracked or queued offline. Your friends see your status and the game you\'re playing now, named from Fraglink\'s own game list. A program you tagged with <b>This is a game</b> shows as <b>Playing a game</b> to everyone else until it is added to that list; your own name for it stays on this PC. Friends also see your recent sessions in their Activity Report and your hours this week, unless you turn that off in Options &gt; Connections. <b>Invisible</b> shows you as offline. Paths are never sent; the only program names sent are the .exe of a program you tagged as a game.'),
     'add-friend': () => {
       if (!realMode() && TAURI) { state.tab = 'friends'; render(); notice('Add Friend', 'Log in first. Friends need a Fraglink account.'); return; }
       state.tab = 'friends'; state.addFriend = { q: '', msg: 'Add me to your friends list' }; render();
@@ -1307,10 +1316,10 @@
       refocusLogin();
       const u = ($('#lg-user').value || '').trim(), pw = $('#lg-pass').value || '';
       if (!u || !pw) { state.loginErr = 'Enter your username and password.'; render(); return; }
-      saveSetting('save_password', $('#lg-save').checked ? '1' : '0'); saveSetting('auto_login', $('#lg-auto').checked ? '1' : '0');
+      const ticks = saveTicks();
       state.loginErr = ''; state.loginBusy = 'Logging in…'; render();
       const seq = state.loginSeq;
-      try { await FLB.syncLogin(srvVal(), u, pw); if (seq === state.loginSeq) state.loginMode = null; } catch (e) {
+      try { await ticks; await FLB.syncLogin(srvVal(), u, pw); if (seq === state.loginSeq) state.loginMode = null; } catch (e) {
         if (seq !== state.loginSeq) return;
         const m = String(e && e.message || e);
         // Two-step sign-in: the server wants a code; keep the ticket and ask for it.
@@ -1351,7 +1360,7 @@
     },
     'mail-support': () => { const u = 'mailto:support@playfraglink.com'; if (FLB.openUrl) FLB.openUrl(u).catch(() => {}); else open(u, '_blank'); },
     'login-back': () => { resetLogin(); render(); },
-    'login-browser': () => { state.loginErr = ''; FLB.syncSignIn(srvVal()).then(refreshFriends).catch(toastErr); },
+    'login-browser': () => { state.loginErr = ''; saveTicks().then(() => FLB.syncSignIn(srvVal())).then(refreshFriends).catch(toastErr); },
     'login-cancel': () => FLB.syncCancel().then(() => { resetLogin(); refreshFriends(); }).catch(toastErr),
     'register': () => { if (state.loginMode !== 'create') resetLogin(); state.tab = 'friends'; state.loginMode = 'create'; state.loginErr = ''; render(); setTimeout(() => $('#lg-nuser') && $('#lg-nuser').focus(), 0); },
     'privacy-policy': () => { if (TAURI && FLB.openWebsite) FLB.openWebsite('privacy').catch(toastErr); else notice('Privacy Policy', 'playfraglink.com/privacy'); },
@@ -1375,7 +1384,7 @@
     'clear-sel': () => { state.sel = null; render(); },
     'download': () => notice('Download', 'You are already running Fraglink.'),
     'always-on-top': () => { const v = !setOn('always_on_top', false); saveSetting('always_on_top', v ? '1' : '0'); syncMenus(); },
-    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!confirm('Sign out of your Fraglink account on this PC? Tracking keeps running; friends disappear until you sign in again.')) return; try { await FLB.syncSignOut(); resetLogin(); } catch (e) { toastErr(e); } refreshFriends(); },
+    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!confirm('Sign out of your Fraglink account on this PC? Your hours won\'t count and your friends won\'t show until you sign in again.')) return; try { await FLB.syncSignOut(); resetLogin(); } catch (e) { toastErr(e); } refreshFriends(); },
     'toggle-offline': () => { saveSetting('show_offline', setOn('show_offline') ? '0' : '1'); syncMenus(); render(); },
     'toggle-fof': () => { saveSetting('show_fof', setOn('show_fof') ? '0' : '1'); syncMenus(); render(); },
     'show-groups': () => { saveSetting('hidden_groups', '[]'); render(); },
@@ -1387,6 +1396,14 @@
     'launch': async a => { try { await FLB.launchGame(a.dataset.game); } catch (e) { notice('Launch', esc(String(e && e.message || e))); } },
     'detect-games': async a => { if (a && a.classList.contains('side-detect')) a.textContent = 'Detecting…'; try { setCatalog(await FLB.detectGames()); } catch (e) { toastErr(e); } },
   };
+  // What the tray or a toast asked for; it waits in Rust while this window is loading.
+  async function drainMainAction() {
+    const a = FLB.takePendingMainAction && await FLB.takePendingMainAction().catch(() => null);
+    if (!a) return;
+    if (a.kind === 'logoff') actions['sign-out']();
+    else if (a.kind === 'show_friend') { state.tab = 'friends'; state.sel = 'u:' + a.handle; refreshFriends(); }
+  }
+
   /* games on this PC (Options > Games, Tools > Launch, the info panel) */
   function setCatalog(c) {
     CATALOG = c || [];
@@ -1801,7 +1818,8 @@
     FLB.on('fraglink://events', () => { for (const k in ICONS) if (ICONS[k] === null && !k.startsWith('f:')) delete ICONS[k]; refreshSoon(); }); // a newly detected game may now have an exe icon
     FLB.on('fraglink://friends', refreshFriends);
     FLB.on('fraglink://sync', refreshFriends);
-    FLB.on('fraglink://logoff', () => actions['sign-out']());
+    FLB.on('fraglink://main-action', drainMainAction);
+    drainMainAction();
     // Auto-update: Rust downloads + verifies quietly (startup + every 6 h); then a green arrow
     // in the title bar installs and restarts in one click. No prompt.
     const askUpdate = v => { const b = $('#upd-ready'); if (!b || !v) return;
@@ -1816,7 +1834,6 @@
     FLB.on('fraglink://catalog', loadCatalog);
     // "Track <name> as a game?": an unknown program was full screen for 5 minutes
     if (FLB.trackPrompt) { FLB.on('fraglink://track-prompt', showTrackAsk); FLB.trackPrompt().then(showTrackAsk).catch(() => {}); }
-    FLB.on('fraglink://show-friend', h => { state.tab = 'friends'; state.sel = 'u:' + h; refreshFriends(); });
     setInterval(() => { if (realMode() && state.tab === 'friends') render(); refreshActivity(); }, 60000);
     FLB.on('fraglink://status', v => { myStatus = v; syncStatus(); });
     setInterval(refresh, 30000);

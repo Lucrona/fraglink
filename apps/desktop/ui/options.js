@@ -531,9 +531,16 @@
     renderDetail();
     show(params.get('page') || 'general');
     if (FLB.on) {
-      FLB.on('fraglink://sync', () => { if (!$('section[data-page=account]').hidden) renderSync(); });
       FLB.on('fraglink://options-page', p => show(p));
       FLB.on('fraglink://settings', ([k, v]) => { if (k === 'text_size') document.body.style.zoom = { large: 1.1, larger: 1.2 }[v] || ''; });
+      // another account (or signed out): the open page must not keep the last one's settings
+      const who = async () => { try { const s = await FLB.syncStatus(); return s.signed_in ? s.user : ''; } catch (e) { return ''; } };
+      let shownFor = await who();
+      FLB.on('fraglink://sync', async () => {
+        const now = await who(), changed = now !== shownFor; shownFor = now;
+        const page = $('section[data-page]:not([hidden])').dataset.page;
+        if (page === 'account') renderSync(); else if (changed && (page === 'privacy' || page === 'connections')) show(page);
+      });
     }
   })();
 })();

@@ -67,6 +67,11 @@ pub struct Detection {
     pub source: DetectSource,
     pub exe: Option<String>,
     pub steam_appid: Option<u32>,
+    /// The process this was detected from (None for the Steam RunningAppID fallback).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub exe_path: Option<String>,
 }
 
 /// A running program that is not a known game (offered for manual tagging).
@@ -233,6 +238,8 @@ impl Detector {
                 source: DetectSource::Manual,
                 exe: Some(p.name.clone()),
                 steam_appid: None,
+                pid: None,
+                exe_path: None,
             });
         }
         if self.sigs.is_ignored(&p.name) {
@@ -248,6 +255,8 @@ impl Detector {
                     .sigs
                     .get(&r.id)
                     .and_then(|g| g.steam_appids.first().copied()),
+                pid: None,
+                exe_path: None,
             });
         }
         if let Some(g) = self.sigs.match_process(&p.name, p.path.as_deref()) {
@@ -257,6 +266,8 @@ impl Detector {
                 source: DetectSource::Signature,
                 exe: Some(p.name.clone()),
                 steam_appid: g.steam_appids.first().copied(),
+                pid: None,
+                exe_path: None,
             });
         }
         let path_n = p.path.as_deref().map(normalize_path);
@@ -272,6 +283,8 @@ impl Detector {
                             source: DetectSource::Detectable,
                             exe: Some(p.name.clone()),
                             steam_appid: Some(app.appid),
+                            pid: None,
+                            exe_path: None,
                         });
                     }
                     if let Some(g) = self.libs.game_for_path(path) {
@@ -283,6 +296,8 @@ impl Detector {
                                 source: DetectSource::Detectable,
                                 exe: Some(p.name.clone()),
                                 steam_appid: None,
+                                pid: None,
+                                exe_path: None,
                             });
                         }
                     }
@@ -302,6 +317,8 @@ impl Detector {
                         source: DetectSource::Detectable,
                         exe: Some(p.name.clone()),
                         steam_appid: Some(appid),
+                        pid: None,
+                        exe_path: None,
                     });
                 }
                 let sig = self.sigs.get(&m.game.slug);
@@ -313,6 +330,8 @@ impl Detector {
                     source: DetectSource::Detectable,
                     exe: Some(p.name.clone()),
                     steam_appid: sig.and_then(|g| g.steam_appids.first().copied()),
+                    pid: None,
+                    exe_path: None,
                 });
             }
         }
@@ -325,6 +344,8 @@ impl Detector {
                         source: DetectSource::SteamLibrary,
                         exe: Some(p.name.clone()),
                         steam_appid: Some(app.appid),
+                        pid: None,
+                        exe_path: None,
                     });
                 }
             }
@@ -342,7 +363,9 @@ impl Detector {
             if key.as_ref().is_some_and(|k| paths.contains(k)) {
                 continue;
             }
-            if let Some(d) = self.classify(p) {
+            if let Some(mut d) = self.classify(p) {
+                d.pid = Some(p.pid);
+                d.exe_path = p.path.clone();
                 if let Some(k) = key {
                     paths.insert(k);
                 }
@@ -371,6 +394,8 @@ impl Detector {
                         source: DetectSource::SteamRunning,
                         exe: None,
                         steam_appid: Some(appid),
+                        pid: None,
+                        exe_path: None,
                     });
                 }
             }

@@ -15,7 +15,7 @@ use fraglink_sync::presence::{
 use fraglink_sync::{Client, SyncError};
 use serde_json::Value;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
@@ -39,7 +39,8 @@ pub mod keys {
 
 #[derive(Default)]
 pub struct FriendsShared {
-    running: AtomicBool,
+    /// Session of the running presence thread (0 = none).
+    active_presence_gen: AtomicU64,
     connected: AtomicBool,
     /// The last connect attempt failed (HTTPS/DNS/network): the UI shows "can't connect"
     /// while the thread keeps retrying over HTTPS (there is no plain-HTTP fallback).
@@ -291,13 +292,25 @@ pub fn set_muted(app: &AppHandle, handle: &str, mute: bool) {
 /// first successful fetch; the UI then shows sample data or "connecting".
 pub fn view(app: &AppHandle) -> Value {
     let st = app.state::<AppState>();
-    let signed_in = sync::signed_in(app);
+    // the name, the list and the flags are read together, so they are of one account
+    let (signed_in, connected, cant_connect, me, list) = sync::with_session(app, |session| {
+        let signed_in = session.is_some();
+        (
+            signed_in,
+            signed_in && st.friends.connected.load(Ordering::SeqCst),
+            signed_in && st.friends.cant_connect.load(Ordering::SeqCst),
+            session
+                .map(|s| s.handle.clone())
+                .or_else(|| setting(app, sync::keys::USER)),
+            session.and_then(|_| st.friends.list.lock_ok().clone()),
+        )
+    });
     serde_json::json!({
         "signed_in": signed_in,
-        "connected": signed_in && st.friends.connected.load(Ordering::SeqCst),
-        "cant_connect": signed_in && st.friends.cant_connect.load(Ordering::SeqCst),
-        "me": setting(app, sync::keys::USER),
-        "list": if signed_in { st.friends.list.lock_ok().clone() } else { None },
+        "connected": connected,
+        "cant_connect": cant_connect,
+        "me": me,
+        "list": list,
         "muted": muted(app),
         "listening_to": my_presence(app).listening_to,
         "show_spotify_status": setting(app, "show_spotify_status").as_deref() != Some("0"),
@@ -306,51 +319,67 @@ pub fn view(app: &AppHandle) -> Value {
 
 /// Signed in with the presence socket up.
 pub fn connected(app: &AppHandle) -> bool {
-    sync::signed_in(app)
-        && app
-            .state::<AppState>()
-            .friends
-            .connected
-            .load(Ordering::SeqCst)
+    let st = app.state::<AppState>();
+    sync::with_session(app, |session| {
+        session.is_some() && st.friends.connected.load(Ordering::SeqCst)
+    })
 }
 
 /// Incoming friend requests waiting in the cached list (0 while signed out).
 pub fn pending_requests(app: &AppHandle) -> usize {
-    if !sync::signed_in(app) {
-        return 0;
-    }
-    app.state::<AppState>()
-        .friends
-        .list
-        .lock_ok()
-        .as_ref()
-        .and_then(|l| l.get("incoming"))
-        .and_then(|v| v.as_array())
-        .map_or(0, |a| a.len())
+    let st = app.state::<AppState>();
+    sync::with_session(app, |session| {
+        if session.is_none() {
+            return 0;
+        }
+        st.friends
+            .list
+            .lock_ok()
+            .as_ref()
+            .and_then(|l| l.get("incoming"))
+            .and_then(|v| v.as_array())
+            .map_or(0, |a| a.len())
+    })
 }
 
-/// Start the presence thread (no-op when already running or signed out).
+/// Start the presence thread of the current session (no-op when it already runs or
+/// signed out). A thread of an earlier session may still be on its way out.
 pub fn start(app: &AppHandle) {
     let st = app.state::<AppState>();
-    if !sync::signed_in(app) || st.friends.running.swap(true, Ordering::SeqCst) {
+    let gen = sync::session_gen(app);
+    let fresh = sync::with_current(app, gen, || {
+        st.friends.active_presence_gen.swap(gen, Ordering::SeqCst) != gen
+    });
+    if fresh != Some(true) {
         return;
     }
     let app2 = app.clone();
     let spawned = std::thread::Builder::new()
         .name("fraglink-presence".into())
         .spawn(move || {
-            run(&app2);
+            run(&app2, gen);
             let st = app2.state::<AppState>();
-            st.friends.connected.store(false, Ordering::SeqCst);
-            st.friends.cant_connect.store(false, Ordering::SeqCst);
-            *st.friends.list.lock_ok() = None;
-            st.friends.running.store(false, Ordering::SeqCst);
-            emit(&app2);
-            log::info!("presence: stopped");
+            // a newer session's state is not ours to clear
+            let cleared = sync::with_current(&app2, gen, || reset(&app2));
+            sync::release(&st.friends.active_presence_gen, gen);
+            if cleared.is_some() {
+                emit(&app2);
+            }
+            log::info!("presence: {gen} stopped");
         });
     if spawned.is_err() {
-        st.friends.running.store(false, Ordering::SeqCst);
+        sync::release(&st.friends.active_presence_gen, gen);
     }
+}
+
+/// Forget one account's friends and stop counting. Called with the session lock held.
+pub fn reset(app: &AppHandle) {
+    let st = app.state::<AppState>();
+    st.friends.connected.store(false, Ordering::SeqCst);
+    st.friends.cant_connect.store(false, Ordering::SeqCst);
+    *st.friends.list.lock_ok() = None;
+    st.friends.last_toast.lock_ok().clear();
+    set_live(app, false);
 }
 
 /// Hours only count while connected (dev.14): the tracker runs only while the
@@ -379,15 +408,15 @@ pub fn request_refresh(app: &AppHandle) {
         .store(true, Ordering::SeqCst);
 }
 
-fn sleep_while_signed_in(app: &AppHandle, wait: Duration) -> bool {
+fn sleep_while_current(app: &AppHandle, gen: u64, wait: Duration) -> bool {
     let end = Instant::now() + wait;
     while Instant::now() < end {
-        if !sync::signed_in(app) {
+        if !sync::is_current_session(app, gen) {
             return false;
         }
         std::thread::sleep((end - Instant::now()).min(Duration::from_secs(1)));
     }
-    sync::signed_in(app)
+    sync::is_current_session(app, gen)
 }
 
 /// Random 0.0..1.0 without an extra crate (RandomState is seeded per process).
@@ -420,11 +449,11 @@ fn backoff_delay(attempt: u32, retry_after: Option<u64>) -> Duration {
     Duration::try_from_secs_f64(secs).unwrap_or(Duration::from_secs_f64(BACKOFF_MAX))
 }
 
-fn run(app: &AppHandle) {
+fn run(app: &AppHandle, gen: u64) {
     let st = app.state::<AppState>();
     let mut attempt = 0u32;
-    log::info!("presence: started");
-    while let Some(client) = sync::client(app) {
+    log::info!("presence: {gen} started");
+    while let Some(client) = sync::client_for(app, gen) {
         let mut sock = match client.presence() {
             Ok(s) => s,
             Err(SyncError::Unauthorized) => {
@@ -435,14 +464,17 @@ fn run(app: &AppHandle) {
             Err(e) => {
                 let wait = backoff_delay(attempt, e.retry_after());
                 attempt += 1;
-                if !st.friends.cant_connect.swap(true, Ordering::SeqCst) {
+                let first = sync::with_current(app, gen, || {
+                    !st.friends.cant_connect.swap(true, Ordering::SeqCst)
+                });
+                if first == Some(true) {
                     emit(app);
                 }
                 log::info!(
                     "presence: can't connect ({e}); retry in {:.0}s",
                     wait.as_secs_f64()
                 );
-                if !sleep_while_signed_in(app, wait) {
+                if !sleep_while_current(app, gen, wait) {
                     return;
                 }
                 continue;
@@ -450,18 +482,28 @@ fn run(app: &AppHandle) {
         };
         let connected_at = Instant::now();
         log::info!("presence: connected");
-        st.friends.connected.store(true, Ordering::SeqCst);
-        st.friends.cant_connect.store(false, Ordering::SeqCst);
-        set_live(app, true);
+        let live = sync::with_current(app, gen, || {
+            st.friends.connected.store(true, Ordering::SeqCst);
+            st.friends.cant_connect.store(false, Ordering::SeqCst);
+            set_live(app, true);
+        });
+        if live.is_none() {
+            sock.close();
+            return;
+        }
         emit(app);
-        let reason = session(app, &client, &mut sock);
-        st.friends.connected.store(false, Ordering::SeqCst);
-        set_live(app, false);
-        emit(app);
+        let reason = session(app, gen, &client, &mut sock);
+        let ended = sync::with_current(app, gen, || {
+            st.friends.connected.store(false, Ordering::SeqCst);
+            set_live(app, false);
+        });
+        if ended.is_some() {
+            emit(app);
+        }
         match reason {
             Ok(()) => {
                 sock.close();
-                return; // signed out
+                return; // signed out or switched account
             }
             Err(e) => {
                 // A connection that lived a while resets the backoff; one that drops right
@@ -477,7 +519,7 @@ fn run(app: &AppHandle) {
                     "presence: connection lost ({e}); reconnecting in {:.0}s",
                     wait.as_secs_f64()
                 );
-                if !sleep_while_signed_in(app, wait) {
+                if !sleep_while_current(app, gen, wait) {
                     return;
                 }
             }
@@ -485,23 +527,32 @@ fn run(app: &AppHandle) {
     }
 }
 
-/// One connected session. Ok(()) = signed out; Err = reconnect.
-fn session(app: &AppHandle, client: &Client, sock: &mut PresenceSocket) -> Result<(), SyncError> {
+/// One connected socket. Ok(()) = signed out or switched account; Err = reconnect.
+fn session(
+    app: &AppHandle,
+    gen: u64,
+    client: &Client,
+    sock: &mut PresenceSocket,
+) -> Result<(), SyncError> {
     let st = app.state::<AppState>();
     let mut sent = my_presence(app);
     sock.send_presence(&sent)?;
     let mut last_ping = Instant::now();
     let mut last_check = Instant::now();
     loop {
-        if !sync::signed_in(app) {
+        if !sync::is_current_session(app, gen) {
             return Ok(());
         }
         // poll() waits up to the socket read timeout (500 ms).
         if let Some(ev) = sock.poll()? {
-            handle(app, client, ev);
+            handle(app, gen, client, ev);
+        }
+        // the account may have changed while we waited
+        if !sync::is_current_session(app, gen) {
+            return Ok(());
         }
         if st.friends.refresh.swap(false, Ordering::SeqCst) {
-            refresh(app, client);
+            refresh(app, gen, client);
         }
         if st.friends.dirty.swap(false, Ordering::SeqCst)
             || last_check.elapsed() >= Duration::from_secs(3)
@@ -521,12 +572,19 @@ fn session(app: &AppHandle, client: &Client, sock: &mut PresenceSocket) -> Resul
     }
 }
 
-fn refresh(app: &AppHandle, client: &Client) {
+/// Cache a friends list fetched by session `gen`; dropped if that session has ended.
+pub fn set_list(app: &AppHandle, gen: u64, list: Value) {
+    let applied = sync::with_current(app, gen, || {
+        *app.state::<AppState>().friends.list.lock_ok() = Some(list);
+    });
+    if applied.is_some() {
+        emit(app);
+    }
+}
+
+fn refresh(app: &AppHandle, gen: u64, client: &Client) {
     match client.friends() {
-        Ok(v) => {
-            *app.state::<AppState>().friends.list.lock_ok() = Some(v);
-            emit(app);
-        }
+        Ok(v) => set_list(app, gen, v),
         Err(e) => log::info!("presence: friends refresh failed: {e}"),
     }
 }
@@ -562,27 +620,35 @@ fn display_name(list: &Option<Value>, handle: &str) -> String {
         .unwrap_or_else(|| handle.to_string())
 }
 
-fn handle(app: &AppHandle, client: &Client, ev: Event) {
+fn handle(app: &AppHandle, gen: u64, client: &Client, ev: Event) {
     let st = app.state::<AppState>();
     match ev {
-        Event::Hello { friends } => {
-            *st.friends.list.lock_ok() = Some(friends);
-            emit(app);
-        }
+        Event::Hello { friends } => set_list(app, gen, friends),
         Event::Presence(p) => {
-            let (name, was) = {
+            let applied = sync::with_current(app, gen, || {
                 let mut l = st.friends.list.lock_ok();
                 let was = old_status(&l, &p.handle);
                 if let Some(v) = l.as_mut() {
                     apply_presence(v, &p);
                 }
                 (display_name(&l, &p.handle), was)
+            });
+            let Some((name, was)) = applied else {
+                return;
             };
             emit(app);
             let playing = st.engine.lock_ok().tracker.now_playing().is_some();
             let key = p.handle.to_lowercase();
             let last = st.friends.last_toast.lock_ok().get(&key).copied();
+            if !sync::is_current_session(app, gen) {
+                return;
+            }
             if should_toast(&p, &prefs(app), playing, last, now()) {
+                // fetching the icon can take a while: check the account again after it
+                let icon = crate::icons::one(app, p.game_id.as_deref().unwrap_or(""), true);
+                if !sync::is_current_session(app, gen) {
+                    return;
+                }
                 st.friends.last_toast.lock_ok().insert(key, now());
                 crate::windows::show_toast(
                     app,
@@ -592,7 +658,7 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
                         line: "is now playing".into(),
                         game_id: p.game_id.clone().unwrap_or_default(),
                         game: p.game_name.clone().unwrap_or_default(),
-                        icon: crate::icons::one(app, p.game_id.as_deref().unwrap_or(""), true),
+                        icon,
                         detail: p.game_detail.clone().unwrap_or_default(),
                         ..Default::default()
                     },
@@ -627,7 +693,10 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
             display_name,
             message,
         } => {
-            refresh(app, client);
+            refresh(app, gen, client);
+            if !sync::is_current_session(app, gen) {
+                return;
+            }
             crate::sounds::maybe_play(app, "request");
             let p = prefs(app);
             if p.toasts
@@ -654,7 +723,7 @@ fn handle(app: &AppHandle, client: &Client, ev: Event) {
                 );
             }
         }
-        Event::FriendAccepted { .. } | Event::FriendRemoved { .. } => refresh(app, client),
+        Event::FriendAccepted { .. } | Event::FriendRemoved { .. } => refresh(app, gen, client),
         Event::Pong => {}
         Event::Error { message } => log::warn!("presence: server said: {message}"),
     }
