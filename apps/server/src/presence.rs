@@ -540,12 +540,129 @@ pub async fn presence_for_others(st: &AppState, user: Uuid) -> ApiResult<Presenc
     Ok(one.remove(&user).unwrap_or_else(PresenceView::offline))
 }
 
+/// Clear games `viewer` may not be told about under the 18+ rule
+/// ([`crate::game_flags`]). Like [`hide_hidden_games`], it goes by the stored presence id.
+pub async fn hide_adult_games(
+    st: &AppState,
+    viewer: Option<Uuid>,
+    views: &mut HashMap<Uuid, PresenceView>,
+) -> ApiResult<()> {
+    let ids: Vec<Uuid> = views.keys().copied().collect();
+    if ids.is_empty() {
+        return Ok(());
+    }
+    let live: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT p.user_id, p.game_id FROM presence p
+         JOIN game_flags f ON f.game_id = p.game_id AND f.is_adult
+         WHERE p.user_id = ANY($1)",
+    )
+    .bind(&ids)
+    .fetch_all(&st.db)
+    .await?;
+    if live.is_empty() {
+        return Ok(());
+    }
+    let gate = crate::game_flags::Gate::load(st, viewer, &ids).await?;
+    for (uid, gid) in live {
+        if gate.hides(uid, &gid) {
+            if let Some(v) = views.get_mut(&uid) {
+                strip_game(v);
+            }
+        }
+    }
+    Ok(())
+}
+
+/// [`presence_for_others`] as one particular viewer may see it.
+pub async fn presence_for_viewer(
+    st: &AppState,
+    user: Uuid,
+    viewer: Uuid,
+) -> ApiResult<PresenceView> {
+    let mut one = HashMap::from([(user, presence_for_others(st, user).await?)]);
+    hide_adult_games(st, Some(viewer), &mut one).await?;
+    Ok(one.remove(&user).unwrap_or_else(PresenceView::offline))
+}
+
+/// Whether the game in `user`'s presence row is an 18+ game.
+async fn playing_adult(st: &AppState, user: Uuid) -> ApiResult<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM presence p
+         JOIN game_flags f ON f.game_id = p.game_id AND f.is_adult WHERE p.user_id = $1)",
+    )
+    .bind(user)
+    .fetch_one(&st.db)
+    .await?)
+}
+
+/// Send `after` to every friend, each getting only what they may see. With `before`
+/// (the earlier view and whether its game was 18+), friends who see no difference are
+/// skipped.
+async fn fan_out(
+    st: &AppState,
+    user: Uuid,
+    handle: &str,
+    before: Option<(&PresenceView, bool)>,
+    after: &PresenceView,
+) -> ApiResult<()> {
+    let friend_ids = friends::friend_ids(st, user).await?;
+    let after_adult = playing_adult(st, user).await?;
+    let allowed = if after_adult || before.is_some_and(|b| b.1) {
+        crate::game_flags::viewers_allowed(st, user, &friend_ids).await?
+    } else {
+        Vec::new()
+    };
+    for f in friend_ids {
+        let seen = |v: &PresenceView, adult: bool| {
+            let mut v = v.clone();
+            if adult && !allowed.contains(&f) {
+                strip_game(&mut v);
+            }
+            v
+        };
+        let now = seen(after, after_adult);
+        let mut started = false;
+        if let Some((view, adult)) = before {
+            let was = seen(view, adult);
+            if was == now {
+                continue;
+            }
+            started = now.game_id.is_some() && now.game_id != was.game_id;
+        }
+        st.hub
+            .send(f, ServerMsg::Presence(now.with_handle(handle, started)));
+    }
+    Ok(())
+}
+
 /// Push the friends-visible presence of `user` to every friend (hide/unhide, etc.).
 pub async fn push_to_friends(st: &AppState, user: Uuid, handle: &str) -> ApiResult<()> {
     let p = presence_for_others(st, user).await?;
-    let msg = ServerMsg::Presence(p.with_handle(handle, false));
-    for f in friends::friend_ids(st, user).await? {
-        st.hub.send(f, msg.clone());
+    fan_out(st, user, handle, None, &p).await
+}
+
+/// Send `user` their friends list again, for when what they may see has changed.
+pub async fn resend_friends(st: &AppState, user: Uuid) -> ApiResult<()> {
+    let list = friends::list(st, user).await?;
+    st.hub.send(
+        user,
+        ServerMsg::Hello {
+            friends: serde_json::to_value(list).unwrap_or_default(),
+        },
+    );
+    Ok(())
+}
+
+/// A game's flags changed: update the friends of everyone who is in a game now.
+pub async fn resend_in_game(st: &AppState) -> ApiResult<()> {
+    let playing: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT u.id, u.handle FROM presence p JOIN users u ON u.id = p.user_id
+         WHERE p.game_id IS NOT NULL AND p.status IN ('online', 'away')",
+    )
+    .fetch_all(&st.db)
+    .await?;
+    for (id, handle) in playing {
+        push_to_friends(st, id, &handle).await?;
     }
     Ok(())
 }
@@ -826,6 +943,7 @@ pub async fn set_from_with(
     };
     let now = Utc::now();
     let before = presence_for_others(st, user).await?;
+    let before_adult = playing_adult(st, user).await?;
     let prev: Option<(
         Option<String>,
         Option<DateTime<Utc>>,
@@ -962,11 +1080,7 @@ pub async fn set_from_with(
     .await?;
     let after = presence_for_others(st, user).await?;
     if after != before {
-        let started = after.game_id.is_some() && after.game_id != before.game_id;
-        let msg = ServerMsg::Presence(after.with_handle(handle, started));
-        for f in friends::friend_ids(st, user).await? {
-            st.hub.send(f, msg.clone());
-        }
+        fan_out(st, user, handle, Some((&before, before_adult)), &after).await?;
     }
     Ok(())
 }

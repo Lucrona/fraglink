@@ -194,7 +194,7 @@
     launchGame: () => ok(),
     pickExe: () => ok('C:\\Games\\MyIndie\\MyIndie.exe'),
     openWebsite: () => ok(),
-    privacy: (patch) => { const m = mockPriv; if (patch.privacy) Object.assign(m.privacy, patch.privacy); for (const k of ['public_profile', 'share_activity', 'show_friends']) if (k in patch) m[k] = patch[k]; return ok(m); },
+    privacy: (patch) => { const m = mockPriv; if (patch.privacy) Object.assign(m.privacy, patch.privacy); for (const k of ['public_profile', 'share_activity', 'show_friends', 'show_adult_games', 'show_adult_publicly']) if (k in patch) m[k] = patch[k]; return ok(m); },
     notifications: (patch) => ok(patch),
     connections: () => ok(mockConn),
     announcement: () => ok({ announcement: new URLSearchParams(location.search).get('news') ? { id: 7, message: new URLSearchParams(location.search).get('news'), style: 'info', link: 'https://playfraglink.com/' } : null }),
@@ -250,7 +250,7 @@
     grimm: { shares: false },
   };
   const hist = h => { const x = HIST[h.toLowerCase()] || { week: (h.length * 7919 % 20 + 3), total: h.length * 37, top: 'Dota 2', games: [['steam:570', 'Dota 2', h.length * 30, 0]] }; return { shares: true, ...x }; };
-  const mockPriv = { public_profile: true, share_activity: true, show_friends: true, privacy: { real_name: false, age: false } };
+  const mockPriv = { public_profile: true, share_activity: true, show_friends: true, show_adult_games: false, show_adult_publicly: false, adult_settings: true, privacy: { real_name: false, age: false } };
   const mockConn = { steam: { available: true, linked: { uid: '7656119', display: 'Lucrona', verified: true } }, discord: { available: false, linked: null }, bnet: { available: true, linked: null } };
   const mockFriends = {
     friends: [

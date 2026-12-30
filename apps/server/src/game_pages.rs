@@ -420,11 +420,13 @@ async fn top_players(
          FROM play_sessions s JOIN users u ON u.id = s.user_id
          WHERE s.game_id = $1 AND {inw} AND {who}
            AND ($5::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $5) OR (b.blocker = $5 AND b.blocked = u.id)))
+           AND {adult_ok}
          GROUP BY u.handle, u.display_name
          HAVING sum({secs}) >= 30
          ORDER BY s DESC, u.handle
          LIMIT $4",
         who = PUBLIC_BOARD,
+        adult_ok = crate::game_flags::sql_visible("$1", "u.id", "$5"),
     );
     let rows: Vec<(String, Option<String>, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
         .bind(game_id)
@@ -450,21 +452,28 @@ async fn top_players(
         .collect())
 }
 
-async fn public_board_count(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<i64> {
+async fn public_board_count(
+    db: &PgPool,
+    game_id: &str,
+    w: &week::Window,
+    viewer: Option<uuid::Uuid>,
+) -> ApiResult<i64> {
     let secs = week::secs_sql("$2", "$3");
     let inw = week::in_window_sql("$2", "$3");
     let sql = format!(
         "SELECT count(*)::bigint FROM (
             SELECT u.id FROM play_sessions s JOIN users u ON u.id = s.user_id
-            WHERE s.game_id = $1 AND {inw} AND {who}
+            WHERE s.game_id = $1 AND {inw} AND {who} AND {adult_ok}
             GROUP BY u.id HAVING sum({secs}) >= 30
          ) t",
         who = PUBLIC_BOARD,
+        adult_ok = crate::game_flags::sql_visible("$1", "u.id", "$4"),
     );
     Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(game_id)
         .bind(w.bounds[0])
         .bind(w.bounds[week::DAYS])
+        .bind(viewer)
         .fetch_one(db)
         .await?)
 }
@@ -643,7 +652,14 @@ async fn trending_ids(
         .map(|(id, now, _)| (id, now))
         .collect();
     out.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
-    Ok(out.into_iter().take(24).map(|(id, _)| id).collect())
+    // the tab is the same for everyone, so it never carries an 18+ game
+    let adult = crate::game_flags::adult_ids(st).await?;
+    Ok(out
+        .into_iter()
+        .filter(|(id, _)| !adult.contains(id))
+        .take(24)
+        .map(|(id, _)| id)
+        .collect())
 }
 
 pub fn is_trending(now: i64, prev: i64, ratio: f64, min_secs: i64) -> bool {
@@ -730,6 +746,11 @@ async fn page_api(
         return Err(AppError::not_found());
     };
     let viewer = m.0.as_ref().map(|a| a.user.id);
+    if crate::game_flags::is_adult(&st, &game_id).await?
+        && !crate::game_flags::may_open_page(&st, viewer, &game_id).await?
+    {
+        return Err(AppError::not_found());
+    }
     Ok(Json(page_payload(&st, &index, &game_id, viewer).await?))
 }
 
@@ -741,6 +762,14 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
     let Some(game_id) = resolve_slug(&index, &slug).map(|s| s.to_string()) else {
         return missing_game_page(&st, true);
     };
+    // An HTML request carries no sign-in, so an 18+ game gets the plain shell: no name
+    // in the title or link previews, and no redirect to the slug that spells it. The page
+    // script then asks the API, which knows who is looking.
+    match crate::game_flags::is_adult(&st, &game_id).await {
+        Ok(false) => {}
+        Ok(true) => return unnamed_game_page(&st),
+        Err(e) => return e.into_response(),
+    }
     let canon = slug_for(&index, &game_id);
     if slugify(&slug) != canon {
         return Redirect::permanent(&format!("/games/{canon}")).into_response();
@@ -784,6 +813,32 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
         .into_response();
     r.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    r
+}
+
+/// The game page shell with nothing about the game in it (18+ games).
+fn unnamed_game_page(st: &AppState) -> Response {
+    let body = match std::fs::read_to_string(st.cfg.site_dir.join(PAGE_HTML)) {
+        Ok(p) => p,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let head = "<title>Game · Fraglink</title><meta name=\"robots\" content=\"noindex\">";
+    let html = match (body.find(SEO_START), body.find(SEO_END)) {
+        (Some(a), Some(z)) if a < z => {
+            format!("{}{head}{}", &body[..a], &body[z + SEO_END.len()..])
+        }
+        _ => body,
+    };
+    let mut r = (
+        StatusCode::OK,
+        [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+        html,
+    )
+        .into_response();
+    r.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    r.headers_mut()
+        .insert("x-robots-tag", HeaderValue::from_static("noindex"));
     r
 }
 
@@ -858,7 +913,7 @@ async fn page_payload(
     } else {
         Value::Null
     };
-    let board_n = public_board_count(&st.db, game_id, &this_w).await?;
+    let board_n = public_board_count(&st.db, game_id, &this_w, viewer).await?;
     let show_top = board_n >= min;
     let top = if show_top {
         Value::Array(top_players(&st.db, game_id, &this_w, TOP_PLAYERS, viewer).await?)
@@ -874,6 +929,7 @@ async fn page_payload(
         "name": game.name,
         "slug": slug_for(index, &game.id),
         "steam_appid": game.steam_appid,
+        "verified": crate::game_flags::is_verified(st, game_id).await?,
         "stats_visible": show_stats,
         "stats": stats,
         "top_players_visible": show_top,
@@ -1601,11 +1657,6 @@ pub(crate) fn steam_appdetails_url(base: &str, appid: u32) -> String {
     format!("{base}/api/appdetails?appids={appid}&l=english&cc=us")
 }
 
-/// Same store lookup with `filters=basic`, used when resolving a Steam app name.
-pub(crate) fn steam_appdetails_basic_url(base: &str, appid: u32) -> String {
-    format!("{base}/api/appdetails?appids={appid}&filters=basic&l=english&cc=us")
-}
-
 pub fn parse_appdetails(text: &str, appid: u32) -> anyhow::Result<Value> {
     let v: Value = serde_json::from_str(text)?;
     let d = v
@@ -2061,6 +2112,9 @@ pub(crate) async fn upsert_details(
     if ok && listing_signals(before.as_ref()) != listing_signals(data) {
         // Adult/junk visibility is derived from these store fields.
         crate::game_history::invalidate_catalogue(st);
+    }
+    if ok {
+        crate::game_flags::refresh_for_details(st, game_id, appid).await;
     }
     if let Err(e) = sync_warm_queue_due(st, game_id).await {
         tracing::debug!("warm queue due {game_id}: {e}");
@@ -2905,11 +2959,6 @@ mod tests {
         assert_eq!(
             details,
             "https://store.steampowered.com/api/appdetails?appids=1172470&l=english&cc=us"
-        );
-        let basic = steam_appdetails_basic_url("https://store.steampowered.com", 209000);
-        assert_eq!(
-            basic,
-            "https://store.steampowered.com/api/appdetails?appids=209000&filters=basic&l=english&cc=us"
         );
         let news = steam_news_url("https://api.steampowered.com/", 730);
         assert!(news.contains("l=english"), "{news}");

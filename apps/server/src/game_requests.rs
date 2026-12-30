@@ -459,6 +459,7 @@ async fn admin_approve(
     .execute(&mut *tx)
     .await?;
     tx.commit().await?;
+    crate::game_flags::refresh_logged(&st, std::slice::from_ref(&game_id)).await;
     crate::game_history::invalidate_catalogue(&st);
     admin::audit(
         &st,

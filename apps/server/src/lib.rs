@@ -28,6 +28,7 @@ pub mod error;
 pub mod features;
 pub mod friends;
 pub mod game_feed_defaults;
+pub mod game_flags;
 pub mod game_history;
 pub mod game_meta;
 pub mod game_overrides;

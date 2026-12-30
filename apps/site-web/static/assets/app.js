@@ -1968,6 +1968,9 @@ pages.players = async () => {
 
 
 let gpResize = null;
+/* Staff-verified tick: the same mark and wording as the desktop app. */
+const VTICK_TIP = "Fraglink has verified this game's details and confirmed that playtime tracking works.";
+const VTICK = `<i class="vtick" title="${VTICK_TIP.replace("'", "&#39;")}" aria-label="${VTICK_TIP.replace("'", "&#39;")}" role="img"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="#3b82f6" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8.2l2 2 4-4.2"/></svg></i>`;
 pages.game = async () => {
   const root = document.querySelector("[data-game-root]");
   if (!root) return;
@@ -2055,7 +2058,7 @@ pages.game = async () => {
   <section class="head">
     <div class="gp-art">${art}</div>
     <div>
-      <h1>${esc(d.name)}</h1>
+      <h1>${esc(d.name)}${d.verified ? VTICK : ""}</h1>
       <div class="sub">Hours on Fraglink, who's playing, info and news.</div>
       ${about}
       ${store}
@@ -2658,9 +2661,9 @@ pages.profile = async () => {
   const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
   const mpRow = (g, i, week) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${week ? `${totalLabel(g.total_min)} total` : weekHours(g) + " · past 7 days"} · ${lastPlayed(g.last_played_at)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / (week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`;
   const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
-      <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
+      <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n mp-week">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
       <tbody>${topGames.map((g, i) => mpRow(g, i, false)).join("")}</tbody>
-      <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n mp-week">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
     </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="/u/${encodeURIComponent(p.handle)}/games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`, "mp");
 
   // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
@@ -3159,6 +3162,7 @@ pages.settings = async () => {
           "Please add your date of birth. You must be at least 13. Under-18 accounts start private; you can switch to public any time. Once saved, only support can correct it.");
       })()}${row("Private profile", `<label><input type="checkbox" name="private_profile" ${priv ? "checked" : ""}>Only my friends can see my profile</label>`, u.is_minor ? "Under-18 accounts start private. You can make your profile public any time; everyone will be able to see it." : "Your profile is public by default. Private: everyone else just sees your name and picture, you're left out of the home page and game page lists, and your signature image is switched off.")}
       ${row("Show on my profile", `${sw("now_playing", "Now Playing (the game I'm in right now)")}${sw("games", "Games &amp; hours")}<label style="display:block;margin:3px 0"><input type="checkbox" name="share_activity" ${u.share_activity ? "checked" : ""}>Activity (recent play history)</label><label style="display:block;margin:3px 0"><input type="checkbox" name="show_friends" ${u.show_friends ? "checked" : ""}>Friends list</label>${sw("rig", "Gaming rig")}${sw("name_history", "Previous nicknames (\"Previously known as\")")}`, "Hiding Now Playing also keeps you off the home page Now Playing list and your signature image. Your friends still see your status in the app; pick Invisible there to hide it.")}
+      ${u.adult_settings ? row("18+ games", `<label style="display:block;margin:3px 0"><input type="checkbox" name="show_adult_games" ${u.show_adult_games && !u.is_minor ? "checked" : ""}${u.is_minor ? " disabled" : ""}>Show 18+ games</label><label style="display:block;margin:3px 0"><input type="checkbox" name="show_adult_publicly" ${u.show_adult_publicly && !u.is_minor ? "checked" : ""}${u.is_minor ? " disabled" : ""}>Display my 18+ games publicly</label>`, u.is_minor ? "18+ settings are for players aged 18 or over." : "Both are off unless you turn them on. The first shows you other players' 18+ games, if they display them. The second lets players who show 18+ games see yours. You always see your own.") : ""}
       ${row("Personal details", `${sw("about", "About me")}${sw("location", "Location &amp; country")}${sw("gaming_style", "Gaming style")}${sw("gaming_preferences", "Gaming preferences")}${sw("real_name", "Real name")}${sw("gender", "Gender")}${sw("age", "Age")}`)}
       ${row("Achievements", `${sw("achievements", "Show my achievements")}`, "Needs Games &amp; hours shown.")}
       ${FEATURES.wow_characters ? row("WoW characters", `${sw("wow_characters", "Show my WoW characters and /played")}`, "Cards for each character from the Fraglink /played addon. You can also hide single characters on your profile.") : ""}

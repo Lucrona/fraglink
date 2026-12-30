@@ -115,7 +115,7 @@ fn looks_like_demo(name: &str) -> bool {
         || contains_phrase(name, "デモ版")
 }
 
-fn looks_adult(name: &str) -> bool {
+pub(crate) fn looks_adult(name: &str) -> bool {
     const WORDS: &[&str] = &[
         "hentai", "eroge", "nsfw", "porn", "porno", "nukige", "ecchi", "futa", "oppai", "ntr",
         "r-18", "18+",

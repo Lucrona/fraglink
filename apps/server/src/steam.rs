@@ -664,6 +664,9 @@ async fn import_inner(state: &AppState, user_id: Uuid) -> ApiResult<ImportResult
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // imported games are named from Steam: check any new or renamed one for 18+
+    let touched: Vec<String> = changed.iter().map(|c| c.0.clone()).collect();
+    crate::game_flags::refresh_logged(state, &touched).await;
     Ok(ImportResult {
         games: n,
         minutes_total: total,

@@ -50,6 +50,7 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/api/v1/admin/games/{id}", get(game_detail).post(game_save))
         .route("/api/v1/admin/games/{id}/delete", post(game_delete))
+        .route("/api/v1/admin/games/{id}/flags", post(game_flags_save))
         .route(
             "/api/v1/admin/games/{id}/media",
             get(media_get).post(media_set),
@@ -437,6 +438,7 @@ async fn approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_flags::refresh_logged(&st, std::slice::from_ref(&id)).await;
     crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,
@@ -628,6 +630,7 @@ async fn game_info(st: &AppState, id: &str) -> ApiResult<Option<Value>> {
         "updated_at": updated_at,
         "override": o,
         "catalogue_filter": catalogue_filter,
+        "flags": crate::game_flags::admin_view(st, id).await?,
         "icon": crate::icons::icon_path(id, 32),
         "icon64": crate::icons::icon_path(id, 64),
     })))
@@ -1122,8 +1125,102 @@ async fn game_save(
     tx.commit().await?;
     let m = game_overrides::reload(&st).await?;
     crate::game_history::invalidate_catalogue(&st);
+    // a new name can change what the 18+ name check finds
+    if before.as_ref().and_then(|b| b.name.as_ref()) != name.as_ref() {
+        crate::game_flags::refresh_logged(&st, std::slice::from_ref(&id)).await;
+    }
     let after = m.get(&id).cloned();
     audit(&st, &s, "game.edit", &id, json!(before), json!(after)).await?;
+    Ok(Json(game_info(&st, &id).await?.unwrap_or(Value::Null)))
+}
+
+#[derive(Deserialize)]
+struct GameFlagsSave {
+    /// None = keep the stored value
+    #[serde(default)]
+    verified: Option<bool>,
+    /// `auto`, `yes` or `no`; None = keep
+    #[serde(default)]
+    adult: Option<String>,
+}
+
+/// The "Verified by Fraglink" tick and the 18+ decision. Saved on their own so the
+/// larger game form can't overwrite a change another staff member just made.
+async fn game_flags_save(
+    State(st): State<AppState>,
+    s: Staff,
+    Path(id): Path<String>,
+    Json(r): Json<GameFlagsSave>,
+) -> ApiResult<Json<Value>> {
+    s.need(Role::Admin)?;
+    if !valid_game_id(&id) || game_info(&st, &id).await?.is_none() {
+        return Err(AppError::not_found());
+    }
+    if r.adult
+        .as_deref()
+        .is_some_and(|a| !["auto", "yes", "no"].contains(&a))
+    {
+        return Err(bad("invalid_adult", "18+ must be automatic, yes or no."));
+    }
+    let mut tx = st.db.begin().await?;
+    sqlx::query("INSERT INTO game_flags(game_id) VALUES($1) ON CONFLICT (game_id) DO NOTHING")
+        .bind(&id)
+        .execute(&mut *tx)
+        .await?;
+    // the row lock makes simultaneous saves take turns, so each history entry records
+    // what it really replaced
+    let (was_verified, was_adult): (bool, String) = sqlx::query_as(
+        "SELECT verified_at IS NOT NULL, adult_override FROM game_flags WHERE game_id = $1 FOR UPDATE",
+    )
+    .bind(&id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let verified = r.verified.unwrap_or(was_verified);
+    let adult = r.adult.unwrap_or_else(|| was_adult.clone());
+    let diff = crate::game_history::fields_changed(&[
+        ("verified", json!(was_verified), json!(verified)),
+        ("adult", json!(was_adult), json!(adult)),
+    ]);
+    if let Some(diff) = diff {
+        sqlx::query(
+            "UPDATE game_flags SET
+               verified_at = CASE WHEN $2 THEN coalesce(verified_at, now()) END,
+               verified_by = CASE WHEN NOT $2 THEN NULL WHEN verified_at IS NULL THEN $4 ELSE verified_by END,
+               adult_override = $3, updated_at = now()
+             WHERE game_id = $1",
+        )
+        .bind(&id)
+        .bind(verified)
+        .bind(&adult)
+        .bind(s.user.id)
+        .execute(&mut *tx)
+        .await?;
+        let name = names::public_name(&st, &id).await?;
+        let label = crate::game_history::game_label(&id, name.as_deref());
+        crate::game_history::insert(
+            &mut tx,
+            &st,
+            crate::game_history::New::admin(
+                &s,
+                "edited",
+                format!("Changed verified or 18+ setting for {label}"),
+            )
+            .game(&id, Some(label.clone()))
+            .diff(diff),
+        )
+        .await?;
+        tx.commit().await?;
+        crate::game_flags::published(&st).await;
+        audit(
+            &st,
+            &s,
+            "game.edit",
+            &id,
+            json!({ "verified": was_verified, "adult": was_adult }),
+            json!({ "verified": verified, "adult": adult }),
+        )
+        .await?;
+    }
     Ok(Json(game_info(&st, &id).await?.unwrap_or(Value::Null)))
 }
 
@@ -1218,6 +1315,7 @@ async fn game_retire(
     .bind(names::UNLISTED_TITLE)
     .execute(&mut *tx)
     .await?;
+    crate::game_flags::carry_adult(&mut tx, &id, &successor).await?;
     // shows up in Game approvals, suggested under the old name
     let sugg: String = name.chars().take(80).collect();
     sqlx::query(
@@ -1302,6 +1400,7 @@ async fn retire_partly(
             .bind(names::UNLISTED_TITLE)
             .execute(&mut *tx)
             .await?;
+        crate::game_flags::carry_adult(&mut tx, &id, sid).await?;
         sqlx::query(
             "INSERT INTO game_suggestions(exe, name, reports) VALUES($1, $2, 1)
              ON CONFLICT ((lower(exe)), (lower(name))) DO UPDATE SET status = 'new', last_at = now()",
@@ -3276,6 +3375,7 @@ pub(crate) async fn move_rows_and_retire(
     into: &str,
     by: Option<uuid::Uuid>,
 ) -> ApiResult<()> {
+    crate::game_flags::carry_adult(tx, id, into).await?;
     for q in [
         "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
         "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
@@ -3622,6 +3722,7 @@ async fn unknown_map(
     }
     names::ensure_game_row(&st, &to).await?;
     let mut tx = st.db.begin().await?;
+    crate::game_flags::carry_adult(&mut tx, &id, &to).await?;
     let moved = sqlx::query("UPDATE sessions SET game_id = $2 WHERE game_id = $1")
         .bind(&id)
         .bind(&to)
@@ -3710,6 +3811,7 @@ async fn unknown_approve(
     )
     .await?;
     tx.commit().await?;
+    crate::game_flags::refresh_logged(&st, std::slice::from_ref(&id)).await;
     crate::game_history::invalidate_catalogue(&st);
     audit(
         &st,

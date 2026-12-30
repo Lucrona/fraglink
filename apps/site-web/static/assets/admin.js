@@ -608,6 +608,7 @@ async function editGame(id) {
     api("/admin/games/" + encodeURIComponent(id) + "/page").catch(() => ({}))
   ]);
   const o = g.override || {};
+  const fl = g.flags || {};
   const bust = "?t=" + Date.now();
   box.innerHTML = `<h2><span class="tab">Edit game</span><span class="more"><a href="#games/log/${encodeURIComponent(id)}">Change log</a></span></h2><div class="body"><form method="post" action="/api/v1/form-fallback" class="f" id="gf">
     <div><b>${esc(g.public_name || g.name || g.id)}</b> <span class="mono dimt">${esc(g.id)}</span><div class="dimt">Sources: ${srcChips(g)}${g.updated_at ? ` · last changed ${when(g.updated_at)}` : ""} · ${g.players} players · ${hrs(g.total_min)} (tracked ${hrs(g.tracked_min)} · imported ${hrs(g.imported_min)})</div></div>
@@ -622,6 +623,16 @@ async function editGame(id) {
     <label>Folder hints (one per line)<textarea class="in" name="hints" placeholder="World of Warcraft/_retail_">${esc((o.path_hints || []).map(h => h.replace(/^\/|\/$/g, "")).join("\n"))}</textarea><small>This game's programs (${esc((g.exes || []).join(", ") || "none known")}) only count as this game inside a folder containing one of these. Use it when two games share an exe name. Empty = anywhere.</small></label>
     <div class="row"><button class="btn dl">Save</button><span class="dimt">Edits stay in place when the games list refreshes.</span></div>
     <div class="alert" id="gmsg" hidden></div></form>
+    <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
+    <form method="post" action="/api/v1/form-fallback" class="f" id="gflags">
+      <label class="check"><input type="checkbox" name="verified" ${fl.verified ? "checked" : ""}> <span style="min-width:0;flex:1">Verified by Fraglink (blue tick): details checked and playtime tracking confirmed${fl.verified && fl.verified_at ? ` <span class="dimt">since ${when(fl.verified_at)}</span>` : ""}</span></label>
+      <fieldset class="f" style="border:0;padding:0;margin:0;min-width:0"><legend style="font-weight:inherit">18+ game</legend>
+        ${[["auto", "Automatic (Steam content descriptors and name)"], ["yes", "Yes, 18+"], ["no", "No, not 18+"]].map(([v, l]) => `<label class="check"><input type="radio" name="adult" value="${v}" ${(fl.adult_override || "auto") === v ? "checked" : ""}> <span style="min-width:0;flex:1">${l}</span></label>`).join("")}
+        <small style="display:block;overflow-wrap:break-word">Currently ${fl.is_adult ? "treated as 18+" : "not treated as 18+"}. 18+ games are never on the Games page, even with "Always show", and only adults who opted in see other players' 18+ games.</small>
+      </fieldset>
+      <div class="row"><button class="btn dl">Save</button></div>
+      <div class="alert" id="gflagsmsg" hidden></div>
+    </form>
     <hr style="border:0;border-top:1px solid var(--line);margin:14px 0">
     <form method="post" action="/api/v1/form-fallback" class="f" id="gpage">
       <label>Game page</label>
@@ -675,6 +686,18 @@ async function editGame(id) {
       await api("/admin/games/" + encodeURIComponent(id), { method: "POST", body: { name: f.name.value.trim() || null, hidden: f.hidden.checked, catalogue_listing: listingEl ? listingEl.value : "auto", extra_exes: f.exes.value.split(/\n|,/).map(s => s.trim()).filter(Boolean), aliases: f.aliases.value.split("\n").map(s => s.trim()).filter(Boolean), path_hints: f.hints.value.split("\n").map(s => s.trim()).filter(Boolean) } });
       await relist(id); const sm = $("#gmsg"); if (sm) msg(sm, "Saved.", true);
     } catch (x) { msg($("#gmsg"), x.message); }
+  });
+  $("#gflags").addEventListener("submit", async e => {
+    e.preventDefault(); const f = e.target;
+    // only what this person changed, so another staff member's change isn't undone
+    const body = {};
+    const verified = f.verified.checked, adult = f.querySelector("input[name=adult]:checked").value;
+    if (verified !== !!fl.verified) body.verified = verified;
+    if (adult !== (fl.adult_override || "auto")) body.adult = adult;
+    try {
+      await api(gid + "/flags", { method: "POST", body });
+      await relist(id); const sm = $("#gflagsmsg"); if (sm) msg(sm, "Saved.", true);
+    } catch (x) { msg($("#gflagsmsg"), x.message); }
   });
   const gpf = $("#gpage");
   if (gpf) gpf.addEventListener("submit", async e => {

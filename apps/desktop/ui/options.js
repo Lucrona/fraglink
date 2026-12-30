@@ -39,7 +39,7 @@
   }
   const SOURCES = { steam: 'Steam', epic: 'Epic', gog: 'GOG', battlenet: 'Battle.net', ea: 'EA app', ubisoft: 'Ubisoft Connect', xbox: 'Xbox', rsi: 'RSI Launcher', scan: 'found in your game folders', windows: 'installed', seen: 'seen running', manual: 'added by you', tracked: 'played before', signature: '', detectable: '' };
   // beta.6: Discord-style tick for games staff confirmed detection for
-  const VTICK = '<i class="vtick" title="Verified by Fraglink" aria-label="Verified by Fraglink" role="img"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="#3b82f6" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8.2l2 2 4-4.2"/></svg></i>';
+  const VTICK = '<i class="vtick" title="Fraglink has verified this game&#39;s details and confirmed that playtime tracking works." aria-label="Fraglink has verified this game&#39;s details and confirmed that playtime tracking works." role="img"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="#3b82f6" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8.2l2 2 4-4.2"/></svg></i>';
   const PAGES = { notifications: 'general', advanced: 'general', tracking: 'connections' }; // old page names
 
   // Options always uses the dark look (Dark is the only skin since 0.2.0-dev.20), plus the chosen theme.
@@ -243,22 +243,28 @@
   function paintPrivacy(a) {
     const pv = a.privacy || {};
     $$('[data-pv]').forEach(c => { c.checked = pv[c.dataset.pv] !== false; });
-    const top = { private: a.public_profile === false, share_activity: a.share_activity !== false, show_friends: a.show_friends !== false };
+    // the two 18+ switches are off unless the account turned them on
+    const top = { private: a.public_profile === false, share_activity: a.share_activity !== false, show_friends: a.show_friends !== false,
+      show_adult_games: a.show_adult_games === true, show_adult_publicly: a.show_adult_publicly === true };
     $$('[data-pv-top]').forEach(c => { c.checked = !!top[c.dataset.pvTop]; });
     // Save reply has no is_minor — keep the flag from Account info (beta.2).
     // Under-18 may switch to public after confirm; do not lock the checkbox.
     if ('is_minor' in a) minor = !!a.is_minor;
+    // under-18s and accounts with no date of birth don't get the 18+ switches
+    const adultOk = a.adult_settings === true;
+    $$('[data-adult]').forEach(c => { c.parentElement.hidden = !adultOk; if (!adultOk) { c.checked = false; c.disabled = true; } });
   }
   let minor = false;
   async function renderPrivacy() {
     const m = $('#pv-msg'), boxes = $$('#pv-box input');
     const signed = await signedIn();
     boxes.forEach(c => { c.disabled = !signed; });
+    $$('[data-adult]').forEach(c => { c.parentElement.hidden = !signed; });
     if (!signed) { boxes.forEach(c => { c.checked = false; }); m.textContent = 'Sign in (Account tab) to choose what others see.'; return; }
     try {
       const a = await FLB.accountInfo(); paintPrivacy(a);
       m.textContent = a.is_minor
-        ? 'Saved as soon as you click. Under-18 accounts start private; you can make your profile public any time.'
+        ? 'Saved as soon as you click. Under-18 accounts start private; you can make your profile public any time. 18+ settings are for players aged 18 or over.'
         : 'Saved as soon as you click.';
     } catch (e) { m.textContent = String(e); }
     renderSpotifyToggle();

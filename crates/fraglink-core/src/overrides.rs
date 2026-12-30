@@ -45,6 +45,10 @@ pub struct OverrideFile {
     /// `verified` in games.json. Room for an Admin toggle later. Older apps ignore it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub verified: Vec<String>,
+    /// Set by the server: every game staff have verified. When present it is the whole
+    /// answer for the tick (bundled lists are only the offline fallback).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staff_verified: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -59,12 +63,22 @@ pub struct Overrides {
     rules: Vec<Rule>,
     aliases: std::collections::HashMap<String, String>,
     verified: std::collections::HashSet<String>,
+    staff_verified: Option<std::collections::HashSet<String>>,
 }
 
 impl Overrides {
     /// Staff confirmed detection works for this game id.
     pub fn is_verified(&self, id: &str) -> bool {
         self.verified.contains(&id.to_lowercase())
+    }
+
+    /// Whether to show the verified tick: the server's staff-verified set when this file
+    /// carries one, else `bundled` (games.json) or the bundled list above.
+    pub fn verified_tick(&self, id: &str, bundled: bool) -> bool {
+        match &self.staff_verified {
+            Some(staff) => staff.contains(&id.to_lowercase()),
+            None => bundled || self.is_verified(id),
+        }
     }
 
     pub fn builtin() -> Self {
@@ -102,11 +116,15 @@ impl Overrides {
             .map(|v| v.trim().to_lowercase())
             .filter(|v| !v.is_empty())
             .collect();
+        let staff_verified = f
+            .staff_verified
+            .map(|s| s.iter().map(|v| v.trim().to_lowercase()).collect());
         Ok(Overrides {
             version: f.version,
             rules,
             aliases,
             verified,
+            staff_verified,
         })
     }
 
@@ -292,5 +310,18 @@ mod verified_tests {
         // older server copies without the field still parse
         let old = Overrides::from_json(r#"{"schema":1,"version":"t","rules":[]}"#).unwrap();
         assert!(!old.is_verified("112_operator"));
+    }
+
+    #[test]
+    fn staff_set_wins_over_bundled_ticks() {
+        // no staff set (offline, or an older server): bundled lists
+        assert!(Overrides::builtin().verified_tick("wow", true));
+        assert!(Overrides::builtin().verified_tick("112_operator", false));
+        let staff = Overrides::from_json(
+            r#"{"schema":1,"version":"t","rules":[],"staff_verified":["CS2"]}"#,
+        )
+        .unwrap();
+        assert!(staff.verified_tick("cs2", false));
+        assert!(!staff.verified_tick("wow", true), "staff removed it");
     }
 }

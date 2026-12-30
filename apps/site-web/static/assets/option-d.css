@@ -305,6 +305,11 @@ table.gt td.g > .glink,table.gt td.g > a.glink{vertical-align:middle}
 table.gt th.bar,table.gt td.bar{width:170px}
 table.gt tfoot td{height:42px;border-bottom:0;border-top:1px solid var(--line2);font-weight:500;background:#181a1e}
 table.gt tfoot td.n{color:var(--tx)}
+/* staff-verified tick beside a game's name */
+.vtick{display:inline-block;vertical-align:-1px;margin-left:6px;line-height:0;font-style:normal}
+.vtick svg{width:.7em;height:.7em}
+/* Most played: the Past 7 days column belongs to that view only (All time is mostly dashes) */
+.mp-table:not([data-mp-mode="week"]) .mp-week{display:none}
 .weekbars{padding:18px 22px 16px}
 .weekbars .bars{height:136px}
 .weekbars .bars .d{height:136px}
