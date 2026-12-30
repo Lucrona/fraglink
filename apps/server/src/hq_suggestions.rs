@@ -289,6 +289,32 @@ pub async fn page(db: &PgPool, f: &Filter) -> ApiResult<Value> {
     }))
 }
 
+/// Record a staff change in the admin audit log, in the same transaction as the change.
+async fn audit_tx(
+    tx: &mut sqlx::Transaction<'_, Postgres>,
+    s: &Staff,
+    action: &str,
+    id: i64,
+    before: Value,
+    after: Value,
+) -> ApiResult<()> {
+    sqlx::query(
+        "INSERT INTO admin_audit(actor_id, actor_handle, action, target, before, after, ip, source, user_agent)
+         VALUES($1, $2, $3, $4, $5, $6, $7, 'hq', $8)",
+    )
+    .bind(s.user.id)
+    .bind(&s.user.handle)
+    .bind(action)
+    .bind(format!("hq_suggestion:{id}"))
+    .bind(before)
+    .bind(after)
+    .bind(&s.ip)
+    .bind(&s.user_agent)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 /// Owner or admin, signed in to HQ. A locked sign-in (too many wrong passwords or
 /// codes) is refused too.
 fn gate(st: &AppState, s: &Staff) -> ApiResult<()> {
@@ -336,6 +362,17 @@ async fn create(
             )
         }
     })?;
+    if created {
+        crate::admin::audit(
+            &st,
+            &s,
+            "hq_suggestion_add",
+            &format!("hq_suggestion:{id}"),
+            Value::Null,
+            json!({ "title": n.title.trim(), "area": n.area }),
+        )
+        .await?;
+    }
     Ok(private(json!({ "id": id, "created": created })))
 }
 
@@ -354,6 +391,12 @@ async fn set_status(
 ) -> ApiResult<impl IntoResponse> {
     gate(&st, &s)?;
     one_of(&r.status, &STATUSES, "Status").map_err(|m| bad("invalid_status", &m))?;
+    let mut tx = st.db.begin().await?;
+    let before: Option<String> =
+        sqlx::query_scalar("SELECT status FROM hq_suggestions WHERE id = $1 FOR UPDATE")
+            .bind(r.id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let item: Option<Item> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE hq_suggestions
          SET status = $2, rev = rev + 1, updated_at = now(), status_changed_at = now()
@@ -362,8 +405,20 @@ async fn set_status(
     .bind(r.id)
     .bind(&r.status)
     .bind(r.rev)
-    .fetch_optional(&st.db)
+    .fetch_optional(&mut *tx)
     .await?;
+    if item.is_some() {
+        audit_tx(
+            &mut tx,
+            &s,
+            "hq_suggestion_status",
+            r.id,
+            json!({ "status": before }),
+            json!({ "status": r.status }),
+        )
+        .await?;
+    }
+    tx.commit().await?;
     match item {
         Some(item) => Ok(private(json!({ "item": item }))),
         None => Err(missing_or(&st.db, r.id).await?),
@@ -409,13 +464,31 @@ async fn set_reply(
         "" => None,
         v => Some(text(v, REPLY_MAX, "Reply").map_err(|m| bad("invalid_reply", &m))?),
     };
+    let mut tx = st.db.begin().await?;
+    let before: Option<Option<String>> =
+        sqlx::query_scalar("SELECT reply FROM hq_suggestions WHERE id = $1 FOR UPDATE")
+            .bind(r.id)
+            .fetch_optional(&mut *tx)
+            .await?;
     let item: Option<Item> = sqlx::query_as(AssertSqlSafe(format!(
         "UPDATE hq_suggestions SET reply = $2, updated_at = now() WHERE id = $1 RETURNING {COLS}"
     )))
     .bind(r.id)
-    .bind(reply)
-    .fetch_optional(&st.db)
+    .bind(&reply)
+    .fetch_optional(&mut *tx)
     .await?;
+    if item.is_some() {
+        audit_tx(
+            &mut tx,
+            &s,
+            "hq_suggestion_reply",
+            r.id,
+            json!({ "reply": before.flatten() }),
+            json!({ "reply": reply }),
+        )
+        .await?;
+    }
+    tx.commit().await?;
     match item {
         Some(item) => Ok(private(json!({ "item": item }))),
         None => Err(missing_or(&st.db, r.id).await?),

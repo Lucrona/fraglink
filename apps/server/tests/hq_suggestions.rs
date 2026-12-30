@@ -506,3 +506,86 @@ async fn filters_sorting_and_pages(pool: PgPool) {
         (Some(50), "t14")
     );
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn staff_changes_are_audited(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let tok = signup(&app, "sugaudit@example.com", "sugaudit").await;
+    set_role(&pool, "sugaudit", Some("admin")).await;
+    let (_secret, codes) = enable_mfa(&app, &tok).await;
+    let (cookie, csrf) = hq_login(&app, "sugaudit", &codes[0]).await;
+    let (id, _) = sug::add(&pool, &idea("cto", "Audit me")).await.unwrap();
+
+    let r = staff_hq(
+        &app,
+        "POST",
+        STATUS,
+        &cookie,
+        &csrf,
+        Some(json!({ "id": id, "status": "yes", "rev": 0 })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    // a stale answer changes nothing and is not audited
+    let r = staff_hq(
+        &app,
+        "POST",
+        STATUS,
+        &cookie,
+        &csrf,
+        Some(json!({ "id": id, "status": "no", "rev": 0 })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::CONFLICT, "{}", r.text);
+    let r = staff_hq(
+        &app,
+        "POST",
+        REPLY,
+        &cookie,
+        &csrf,
+        Some(json!({ "id": id, "reply": "Ship it" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let r = staff_hq(
+        &app,
+        "POST",
+        LIST,
+        &cookie,
+        &csrf,
+        Some(json!({ "title": "Owner idea", "why": "Because" })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+
+    let rows: Vec<(String, String, String, Option<Value>, Option<Value>, String)> = sqlx::query_as(
+        "SELECT actor_handle, action, target, before, after, source FROM admin_audit
+         WHERE action LIKE 'hq_suggestion%' ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let target = format!("hq_suggestion:{id}");
+    assert_eq!(rows.len(), 3, "{rows:?}");
+    assert!(rows.iter().all(|r| r.0 == "sugaudit" && r.5 == "hq"));
+    assert_eq!(
+        (rows[0].1.as_str(), &rows[0].2),
+        ("hq_suggestion_status", &target)
+    );
+    assert_eq!(
+        (rows[0].3.clone(), rows[0].4.clone()),
+        (
+            Some(json!({ "status": "new" })),
+            Some(json!({ "status": "yes" }))
+        )
+    );
+    assert_eq!(rows[1].1, "hq_suggestion_reply");
+    assert_eq!(
+        (rows[1].3.clone(), rows[1].4.clone()),
+        (
+            Some(json!({ "reply": null })),
+            Some(json!({ "reply": "Ship it" }))
+        )
+    );
+    assert_eq!(rows[2].1, "hq_suggestion_add");
+}
