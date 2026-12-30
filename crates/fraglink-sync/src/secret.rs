@@ -8,27 +8,110 @@
 use base64::engine::general_purpose::STANDARD as B64;
 use base64::Engine;
 
-/// Encode a token for storage.
-pub fn protect(token: &str) -> String {
-    #[cfg(windows)]
-    {
-        if let Some(blob) = dpapi::protect(token.as_bytes()) {
-            return format!("dpapi:{}", B64.encode(blob));
-        }
-    }
-    format!("plain:{}", B64.encode(token.as_bytes()))
+/// What a stored token turned out to be.
+#[derive(Clone, PartialEq, Eq)]
+pub enum TokenRead {
+    /// Stored the way this platform stores it.
+    Protected(String),
+    /// Written by an older version: store it again with [`protect`].
+    LegacyPlain(String),
+    /// Corrupt, or can't be decrypted here.
+    Invalid,
+}
+
+/// A stored sign-in brought back at startup (see [`restore`]).
+#[derive(Clone, PartialEq, Eq)]
+pub struct Restored {
+    pub token: String,
+    /// New value for the stored setting (`""` clears it); `None` leaves it alone.
+    pub store: Option<String>,
+    /// False: signed in for this run only.
+    pub persisted: bool,
+}
+
+/// Encode a token for storage. `None` if it can't be protected: store nothing.
+pub fn protect(token: &str) -> Option<String> {
+    encode_with(token, cfg!(windows), encrypt)
+}
+
+/// Decode a stored token, saying how it was stored.
+pub fn unprotect_status(stored: &str) -> TokenRead {
+    decode_with(stored, cfg!(windows), decrypt)
 }
 
 /// Decode a stored token. `None` if it is corrupt or can't be decrypted
 /// (e.g. the database was copied to another PC or Windows account).
 pub fn unprotect(stored: &str) -> Option<String> {
+    match unprotect_status(stored) {
+        TokenRead::Protected(t) | TokenRead::LegacyPlain(t) => Some(t),
+        TokenRead::Invalid => None,
+    }
+}
+
+/// What startup does with a stored token. `None`: not signed in, leave the setting as it is.
+pub fn restore(read: TokenRead, protect: impl FnOnce(&str) -> Option<String>) -> Option<Restored> {
+    match read {
+        TokenRead::Protected(token) => Some(Restored {
+            token,
+            store: None,
+            persisted: true,
+        }),
+        TokenRead::LegacyPlain(token) => {
+            let new = protect(&token);
+            Some(Restored {
+                persisted: new.is_some(),
+                store: Some(new.unwrap_or_default()),
+                token,
+            })
+        }
+        TokenRead::Invalid => None,
+    }
+}
+
+/// [`protect`] with the platform and the encryption passed in, so tests can cover both.
+fn encode_with(
+    token: &str,
+    windows: bool,
+    encrypt: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> Option<String> {
+    if windows {
+        return encrypt(token.as_bytes()).map(|blob| format!("dpapi:{}", B64.encode(blob)));
+    }
+    Some(format!("plain:{}", B64.encode(token.as_bytes())))
+}
+
+fn decode_with(
+    stored: &str,
+    windows: bool,
+    decrypt: impl FnOnce(&[u8]) -> Option<Vec<u8>>,
+) -> TokenRead {
+    let text = |b: Vec<u8>| String::from_utf8(b).ok();
     if let Some(b) = stored.strip_prefix("plain:") {
-        return String::from_utf8(B64.decode(b).ok()?).ok();
+        return match B64.decode(b).ok().and_then(text) {
+            Some(t) if windows => TokenRead::LegacyPlain(t),
+            Some(t) => TokenRead::Protected(t),
+            None => TokenRead::Invalid,
+        };
     }
-    #[cfg(windows)]
-    if let Some(b) = stored.strip_prefix("dpapi:") {
-        return String::from_utf8(dpapi::unprotect(&B64.decode(b).ok()?)?).ok();
-    }
+    stored
+        .strip_prefix("dpapi:")
+        .filter(|_| windows)
+        .and_then(|b| B64.decode(b).ok())
+        .and_then(|b| decrypt(&b))
+        .and_then(text)
+        .map_or(TokenRead::Invalid, TokenRead::Protected)
+}
+
+#[cfg(windows)]
+use dpapi::{protect as encrypt, unprotect as decrypt};
+
+#[cfg(not(windows))]
+fn encrypt(_: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(not(windows))]
+fn decrypt(_: &[u8]) -> Option<Vec<u8>> {
     None
 }
 
@@ -105,20 +188,65 @@ mod dpapi {
 mod tests {
     use super::*;
 
+    /// Stand-in for DPAPI: reversible, and not the input.
+    fn flip(d: &[u8]) -> Option<Vec<u8>> {
+        Some(d.iter().map(|b| !b).collect())
+    }
+
     #[test]
     fn round_trip() {
         let t = "abc_DEF-123";
-        let s = protect(t);
+        let s = protect(t).unwrap();
         assert!(!s.contains(t), "token must not be stored verbatim: {s}");
         #[cfg(windows)]
         assert!(s.starts_with("dpapi:"), "{s}");
+        assert!(unprotect_status(&s) == TokenRead::Protected(t.into()));
         assert_eq!(unprotect(&s).as_deref(), Some(t));
     }
 
     #[test]
     fn garbage_is_rejected() {
-        assert_eq!(unprotect("nonsense"), None);
-        assert_eq!(unprotect("plain:!!!"), None);
-        assert_eq!(unprotect("dpapi:AAAA"), None);
+        for bad in ["nonsense", "plain:!!!", "dpapi:AAAA", "dpapi:!!!", ""] {
+            assert_eq!(unprotect(bad), None, "{bad}");
+            assert!(unprotect_status(bad) == TokenRead::Invalid, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_failed_windows_encryption_stores_nothing() {
+        assert_eq!(encode_with("tok", true, |_| None), None);
+        let s = encode_with("tok", true, flip).unwrap();
+        assert!(s.starts_with("dpapi:"), "{s}");
+        assert!(decode_with(&s, true, flip) == TokenRead::Protected("tok".into()));
+        assert!(decode_with(&s, true, |_| None) == TokenRead::Invalid);
+    }
+
+    #[test]
+    fn older_saved_sign_in_is_stored_again() {
+        let old = encode_with("tok", false, |_| None).unwrap();
+        let read = decode_with(&old, true, flip);
+        assert!(read == TokenRead::LegacyPlain("tok".into()));
+        let r = restore(read, |t| encode_with(t, true, flip)).unwrap();
+        assert_eq!(r.token, "tok");
+        assert!(r.persisted);
+        assert!(r.store.unwrap().starts_with("dpapi:"));
+    }
+
+    #[test]
+    fn older_saved_sign_in_is_cleared_when_it_cannot_be_stored_again() {
+        let r = restore(TokenRead::LegacyPlain("tok".into()), |t| {
+            encode_with(t, true, |_| None)
+        })
+        .unwrap();
+        assert_eq!(r.token, "tok", "still signed in for this run");
+        assert!(!r.persisted);
+        assert_eq!(r.store.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn current_and_unreadable_sign_ins_are_left_alone() {
+        let r = restore(TokenRead::Protected("tok".into()), |_| panic!("not needed")).unwrap();
+        assert!(r.persisted && r.store.is_none());
+        assert!(restore(TokenRead::Invalid, |_| panic!("not needed")).is_none());
     }
 }

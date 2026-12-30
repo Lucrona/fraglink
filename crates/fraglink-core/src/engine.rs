@@ -152,6 +152,9 @@ pub struct Engine {
     /// process keeps its first id for its lifetime (a Steam rescan or a list update
     /// can't switch it to another id mid-session).
     pinned: std::collections::HashMap<String, (String, String)>,
+    /// "pid|exe path" -> game id of processes that were running as a game when it was
+    /// excluded: they stay untracked even if they are now classified as something else.
+    excluded_running: std::collections::HashMap<String, String>,
     prompt: PromptWatch,
     /// Seconds before the "Track it as a game?" prompt (tests and simulation shorten it).
     pub prompt_after_secs: i64,
@@ -190,6 +193,7 @@ impl Engine {
             steam_loaded_at: None,
             seen: Default::default(),
             pinned: Default::default(),
+            excluded_running: Default::default(),
             prompt: PromptWatch::default(),
             prompt_after_secs: PROMPT_AFTER_SECS,
             dismissed: Default::default(),
@@ -241,6 +245,17 @@ impl Engine {
         self.detector.tags = self.tracker.store.manual_tags()?;
         self.detector.excluded_games = self.tracker.store.excluded_game_ids()?;
         self.detector.excluded_exes = self.tracker.store.excluded_exes()?;
+        // an excluded game must not come back through a pinned identity
+        let excluded = &self.detector.excluded_games;
+        self.excluded_running.retain(|_, id| excluded.contains(id));
+        let running = &mut self.excluded_running;
+        self.pinned.retain(|key, (id, _)| {
+            let gone = excluded.contains(id);
+            if gone {
+                running.insert(key.clone(), id.clone());
+            }
+            !gone
+        });
         self.dismissed = self
             .tracker
             .store
@@ -530,9 +545,20 @@ impl Engine {
         let appid = self.env.steam_running_appid();
         let mut dets = self.detector.detect(&procs, appid);
         pin_identities(&mut self.pinned, &mut dets, &procs);
+        let live: std::collections::HashSet<String> = procs
+            .iter()
+            .filter_map(|p| Some(process_key(p.pid, p.path.as_deref()?)))
+            .collect();
+        self.excluded_running.retain(|k, _| live.contains(k));
+        dets.retain(|d| {
+            !self.detector.excluded_games.contains(&d.game_id)
+                && !detection_key(d, &procs).is_some_and(|k| self.excluded_running.contains_key(&k))
+        });
         let mut running = Vec::with_capacity(dets.len());
         for d in &dets {
-            let path = d.exe.as_ref().and_then(|x| {
+            // by name only when the detection doesn't say which process it was
+            let path = d.exe_path.clone().or_else(|| {
+                let x = d.exe.as_ref().filter(|_| d.pid.is_none())?;
                 procs
                     .iter()
                     .find(|p| p.name.eq_ignore_ascii_case(x))
@@ -711,6 +737,23 @@ impl InstallScan {
     }
 }
 
+fn process_key(pid: u32, path: &str) -> String {
+    format!("{pid}|{}", crate::signatures::normalize_path(path))
+}
+
+/// The key of the process a detection came from.
+fn detection_key(d: &crate::detector::Detection, procs: &[ProcInfo]) -> Option<String> {
+    let exe = d.exe.as_deref()?;
+    if let (Some(pid), Some(path)) = (d.pid, d.exe_path.as_deref()) {
+        return Some(process_key(pid, path));
+    }
+    let p = procs.iter().find(|p| match d.pid {
+        Some(pid) => p.pid == pid,
+        None => p.name.eq_ignore_ascii_case(exe),
+    })?;
+    Some(process_key(p.pid, p.path.as_deref()?))
+}
+
 /// Keep each running game process on the id it was first detected as. Processes
 /// that exited are forgotten; two detections that end up on one id count once.
 pub fn pin_identities(
@@ -718,27 +761,22 @@ pub fn pin_identities(
     dets: &mut Vec<crate::detector::Detection>,
     procs: &[ProcInfo],
 ) {
-    let key = |p: &ProcInfo| {
-        p.path
-            .as_deref()
-            .map(|x| format!("{}|{}", p.pid, crate::signatures::normalize_path(x)))
-    };
-    let live: std::collections::HashSet<String> = procs.iter().filter_map(key).collect();
+    let live: std::collections::HashSet<String> = procs
+        .iter()
+        .filter_map(|p| Some(process_key(p.pid, p.path.as_deref()?)))
+        .collect();
     pinned.retain(|k, _| live.contains(k));
     for d in dets.iter_mut() {
-        let Some(exe) = d.exe.as_deref() else {
-            continue;
-        };
-        let Some(k) = procs
-            .iter()
-            .find(|p| p.name.eq_ignore_ascii_case(exe))
-            .and_then(key)
-        else {
+        let Some(k) = detection_key(d, procs) else {
             continue;
         };
         match pinned.get(&k) {
             Some((id, name)) if *id != d.game_id => {
-                log::info!("keeping {exe} as {id} (now detected as {})", d.game_id);
+                log::info!(
+                    "keeping {} as {id} (now detected as {})",
+                    d.exe.as_deref().unwrap_or_default(),
+                    d.game_id
+                );
                 d.game_id = id.clone();
                 d.name = name.clone();
             }
@@ -1041,6 +1079,8 @@ mod tests {
             source: DetectSource::Detectable,
             exe: exe.map(Into::into),
             steam_appid: id.strip_prefix("steam:").and_then(|a| a.parse().ok()),
+            pid: None,
+            exe_path: None,
         };
         let procs = vec![ProcInfo {
             pid: 7,
@@ -1068,5 +1108,102 @@ mod tests {
         pin_identities(&mut pinned, &mut d, &procs2);
         assert_eq!(d[0].game_id, "steam:793460");
         assert_eq!(pinned.len(), 1);
+    }
+
+    /// Processes set by the test, so it can have any pids and paths.
+    struct Procs(Vec<ProcInfo>);
+
+    impl Environment for Procs {
+        fn processes(&mut self) -> Vec<ProcInfo> {
+            self.0.clone()
+        }
+        fn idle_seconds(&mut self) -> u64 {
+            0
+        }
+        fn steam_running_appid(&mut self) -> Option<u32> {
+            None
+        }
+        fn label(&self) -> &'static str {
+            "test"
+        }
+    }
+
+    fn engine_with(procs: Vec<ProcInfo>) -> Engine {
+        std::env::set_var("FRAGLINK_STEAM_DIR", "/nonexistent-steam-dir");
+        Engine::new(
+            Store::open_in_memory().unwrap(),
+            Box::new(Procs(procs)),
+            fixed_offset_day_fn(0),
+        )
+        .unwrap()
+    }
+
+    fn wow(pid: u32, flavour: &str) -> ProcInfo {
+        ProcInfo {
+            pid,
+            name: "Wow.exe".into(),
+            path: Some(format!(r"E:\World of Warcraft\{flavour}\Wow.exe")),
+        }
+    }
+
+    #[test]
+    fn processes_sharing_an_exe_name_keep_their_own_game_and_path() {
+        let procs = vec![wow(1, "_retail_"), wow(2, "_forever_")];
+        let mut e = engine_with(procs.clone());
+        for t in [0, 5] {
+            e.step(1_790_000_000 + t).unwrap();
+            for (id, p) in [("wow", &procs[0]), ("wow_forever", &procs[1])] {
+                assert_eq!(e.seen[id].exe_path, p.path, "{id}");
+                let launch = format!("{}{id}", crate::catalog::EXE_KEY);
+                assert_eq!(
+                    e.tracker.store.get_setting(&launch).unwrap(),
+                    p.path,
+                    "{id} launch path"
+                );
+                let key = process_key(p.pid, p.path.as_deref().unwrap());
+                assert_eq!(e.pinned[&key].0, id);
+            }
+        }
+    }
+
+    #[test]
+    fn a_pinned_game_that_is_excluded_does_not_come_back_when_reclassified() {
+        let exe = ProcInfo {
+            pid: 7,
+            name: "Odd.exe".into(),
+            path: Some(r"D:\Games\Odd\Odd.exe".into()),
+        };
+        let mut e = engine_with(vec![exe]);
+        let t0 = 1_790_000_000;
+        e.tag_exe("Odd.exe", "First Name", t0).unwrap();
+        e.step(t0).unwrap();
+        assert_eq!(e.now_playing().unwrap().game_id, "manual:first-name");
+        e.set_game_excluded("manual:first-name", true, t0 + 5)
+            .unwrap();
+        assert!(e.pinned.is_empty());
+        // the same running program is now classified as something else
+        e.tag_exe("Odd.exe", "Second Name", t0 + 10).unwrap();
+        for t in [15, 20] {
+            e.step(t0 + t).unwrap();
+            assert!(e.now_playing().is_none());
+            assert!(!e.seen.contains_key("manual:second-name"));
+        }
+        // included again: the running program is tracked again
+        e.set_game_excluded("manual:first-name", false, t0 + 25)
+            .unwrap();
+        e.step(t0 + 30).unwrap();
+        assert!(e.now_playing().is_some());
+    }
+
+    #[test]
+    fn a_pin_cannot_bring_back_an_excluded_id() {
+        let procs = vec![wow(1, "_retail_")];
+        let mut e = engine_with(procs.clone());
+        let key = process_key(1, procs[0].path.as_deref().unwrap());
+        e.pinned
+            .insert(key, ("excluded_game".into(), "Excluded".into()));
+        e.detector.excluded_games.insert("excluded_game".into());
+        e.step(1_790_000_000).unwrap();
+        assert!(e.now_playing().is_none());
     }
 }
