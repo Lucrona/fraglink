@@ -27,6 +27,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.
+- Release dates on the website no longer show a day early.
+- Game page artwork shows the whole picture instead of being cropped.
+- Game pages with no stats yet show one short note, and Show more appears only when there is more to read.
+- The Games list on phones shows one set of page buttons, full genre names, and larger game names and icons.
+- Game pages leave off news more than a year old.
+- The game in a "Playing" line now links to its page.
+- The homepage game count matches the Games list.
 - The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
 - Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
 - The signed-out homepage expand icon shows beside Click to expand.

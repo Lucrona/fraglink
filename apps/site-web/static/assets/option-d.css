@@ -643,7 +643,8 @@ table.gt th.bar{font-weight:500}
 .feed .who,.feed .who a,.fr a{color:var(--tx)}
 .feed .who a:hover,.fr a:hover{color:#fff}
 table.ct td.g .gi,.gl td.g .gi{width:auto;height:auto;min-width:0;background:none;border:0;justify-content:flex-start}
-table.ct td.g .gi img.ic,.gl td.g .gi img.ic,table.ct td.g .gi > .gi,.gl td.g .gi > .gi{width:24px;height:30px;object-fit:contain;flex:none}
+table.ct td.g .gi img.ic,table.ct td.g .gi > .gi{width:24px;height:30px;object-fit:contain;flex:none}
+table.gl td.g .gi img.ic,table.gl td.g .gi > .gi{width:28px;height:28px;object-fit:contain;flex:none}
 table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
 .yw .in{background:none;border:0;padding:0;min-height:0;width:auto}
 @media (max-width:980px){
@@ -781,14 +782,17 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .tt td.bar,.ct td.bar,.gt td.bar,.gl td.bar,.gl td.gen,.gl td.plat,.tt th.bar{display:none !important}
   .tt td.rk,.ct td.rk,.gt td.rk,.gl td.rk{grid-column:1;width:28px;font-variant-numeric:tabular-nums}
   .tt td.g,.ct td.g,.gl td.g{grid-column:2;display:flex !important;align-items:center;justify-content:flex-start;gap:8px;font-weight:500;text-align:left}
-  .tt td.g img,.ct td.g img,.gl td.g img,.ct td.g .gi img,.gl td.g .gi img.ic{width:24px;height:24px}
+  .tt td.g img,.ct td.g img,.ct td.g .gi img{width:24px;height:24px}
+  .gl td.g img,.gl td.g .gi img.ic{width:28px;height:28px}
   .tt td.n,.ct td.n,.gl td.n{grid-column:3;text-align:right;font-variant-numeric:tabular-nums;min-width:84px;white-space:nowrap}
   .gname-m,.ct td.g .gi,.gl td.g .gi{display:flex;align-items:center;justify-content:flex-start;gap:8px;min-width:0;flex:1;text-align:left}
   .gname-m{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;min-width:0;flex:1;text-align:left}
   .gl td.g > .gi,.ct td.g > .gi{width:100%;min-width:0}
   table.gl td.g .gi > .gi,table.ct td.g .gi > .gi,table.gl td.g .gi > span.gi,table.ct td.g .gi > span.gi,table.gl td.g img,table.ct td.g img.ic{width:24px !important;height:24px !important;display:inline-flex !important;align-items:center;justify-content:center;background:#22252a;border:1px solid var(--line2);color:#F1F0ED;font-size:12px;font-weight:600;border-radius:2px;flex:none;object-fit:contain}
+  table.gl td.g .gi > .gi,table.gl td.g .gi > span.gi,table.gl td.g img{width:28px !important;height:28px !important}
   table.gl td.g .gi a,table.ct td.g .gi a,.gname-m a{white-space:normal !important;display:-webkit-box !important;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;max-width:100%;width:100%;text-align:left}
-  .gsub-m{display:block;margin-top:2px;font-size:13px;font-weight:400;color:#9A9CA0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:left;width:100%}
+  .gsub-m{display:block;margin-top:2px;font-size:13px;font-weight:400;color:#9A9CA0;white-space:normal;overflow:visible;text-overflow:clip;line-height:1.35;text-align:left;width:100%}
+  .gname-m a{min-width:0;overflow-wrap:anywhere}
   table.gl td.n,table.ct td.n{text-align:right}
   table.gl tr{grid-template-columns:minmax(0,1fr) auto !important}
   table.gl td.rk{display:none !important}
@@ -820,7 +824,7 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .viewtog{display:flex}
   .viewtog button,.viewtog span{flex:1;min-height:44px;justify-content:center}
   .pager{flex-direction:column;gap:10px}
-  .pginfo-d,.pgs-d{display:none}
+  .pager .pginfo-d,.pager .pgs-d{display:none}
   .pgs-m{display:flex;align-items:center;justify-content:space-between;width:100%;gap:10px}
   .pgs-m .pg{min-width:96px}
   .ghead{flex-direction:column;align-items:stretch;gap:12px}
@@ -883,8 +887,9 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .ms-st{display:grid;grid-template-columns:repeat(3,1fr);width:100%}
   .ms-st button{min-height:44px}
   .ms-filters{flex-direction:column;align-items:stretch}
-  .gp-art img,.gp-art{width:100%;height:auto}
-  .gp-art img{width:100%;height:auto;aspect-ratio:16/9;object-fit:cover}
+  .gp .head{flex-direction:column;align-items:stretch}
+  .gp .head .gp-art{flex:none;max-width:100%}
+  .gp .head > div:last-child{flex:none}
   .gp-stats{margin-top:16px}
   .faq-page details{padding:0}
   .faq-page summary{min-height:44px;display:flex;align-items:center;padding:14px 0 14px 16px}
@@ -968,6 +973,7 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
 .gl th.bar,.gl td.bar{width:20%}
 .gl th.n,.gl td.n{width:14%}
 .gl td.g a,.gl td.g .gname-m a{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+table.gl td.g a,.gname-m a{font-size:14px;font-weight:600}
 .gsearch{flex:1 1 280px;min-width:0}
 .gsel{display:flex;align-items:center;gap:8px;height:38px;padding:0 10px;border:1px solid var(--line2);border-radius:2px;background:#111316}
 .gsel .k{color:#9A9CA0;font-size:13px}
@@ -1053,3 +1059,8 @@ dialog.shotbox .shotbox-x:focus-visible,a.appshot:focus-visible{outline:2px soli
 .changelog section[data-k] > h2 .tab{font-size:19px;font-weight:600;color:#F1F0ED}
 .changelog .body li::marker{color:#92969E}
 .changelog .body li + li{margin-top:4px}
+
+/* "Playing <game>": the icon and name are one link to the game page. */
+a.pres-game{color:inherit;text-decoration:none;display:inline-flex;align-items:center;gap:6px;min-width:0}
+a.pres-game:hover .st-txt{text-decoration:underline}
+a.pres-game:focus-visible{outline:2px solid var(--or);outline-offset:2px;border-radius:2px}
