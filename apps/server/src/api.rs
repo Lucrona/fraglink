@@ -1269,6 +1269,7 @@ pub async fn export_json(st: &AppState, user: &User, tz: &str) -> ApiResult<Valu
         "usually_on": q("SELECT coalesce(to_jsonb(usually_on), 'null'::jsonb) FROM users WHERE id = $1").await?,
         "voice_chat": q("SELECT coalesce(to_jsonb(voice_chat), 'null'::jsonb) FROM users WHERE id = $1").await?,
         "gaming_region": q("SELECT coalesce(to_jsonb(gaming_region), 'null'::jsonb) FROM users WHERE id = $1").await?,
+        "app_linked_at": q("SELECT coalesce(to_jsonb(app_linked_at), 'null'::jsonb) FROM users WHERE id = $1").await?,
         "week_timezone": tz,
         "linked_accounts": q("SELECT coalesce(jsonb_agg(to_jsonb(l) - 'user_id'), '[]'::jsonb) FROM linked_accounts l WHERE user_id = $1").await?,
         // Effective per-feature switches (missing key = shown), e.g. connection_names.

@@ -370,6 +370,11 @@ dl.kv dd{color:#E4E4E2}
 .yw .nm{font-family:"Space Grotesk";font-size:24px;font-weight:500;letter-spacing:-.015em;line-height:1.1}
 .yw .nm small{font-family:"Fraglink Mono";font-size:12.5px;color:#B3B5B8;margin-left:6px;font-weight:400}
 .yw .status{margin-top:7px;font-size:14px}
+/* Home "Your week" card status line: keep the dot, "Playing", the game icon and the name on one centre line
+   (the game link is inline-flex, so its baseline is the icon's bottom). Profile header is not affected. */
+.yw .status>span{display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 6px;min-width:0;max-width:100%}
+.yw .status>span .st-txt{min-width:0;overflow-wrap:anywhere}
+.yw .status .listen-st{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .yw .hrs{margin-top:12px;display:flex;align-items:baseline;gap:8px}
 .yw .hrs b{font-family:"Space Grotesk";font-size:32px;font-weight:500;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
 .yw .hrs span{font-size:13.5px;color:#C4C6C8}
@@ -508,6 +513,15 @@ table.gt th.bar{font-weight:500}
 .yw .me{padding:16px 20px}
 .yw .mid{padding:14px 22px 12px}
 .yw .side{padding:14px 18px 12px}
+/* the page column class .mid (site.css) must not size the card's middle column */
+.yw .mid{width:auto;margin:0;min-width:0}
+/* no hours in the past 7 days */
+.yw.week-empty .mid,.yw.week-empty .side{display:flex;flex-direction:column;justify-content:center}
+.yw.week-empty .wk-act{display:flex;flex-direction:column;align-items:flex-start;gap:12px;margin:0;padding:0}
+.yw.week-empty .wk-act p{margin:0;font-size:15px;line-height:1.4;text-wrap:balance;color:var(--tx,#F1F0ED)}
+.yw.week-empty .wk-act .wk-hint{font-size:14px;color:#C4C6C8;margin-top:-6px}
+.yw.week-empty .wk-act a.btn{display:inline-flex;align-items:center;justify-content:center;margin:0;box-sizing:border-box}
+.yw.week-empty .side .appstat{margin:0;padding:0;border-top:0;font-size:13.5px}
 .yw a.nm{display:inline-flex;align-items:baseline;gap:0;color:var(--tx)}
 .yw a.nm:hover{color:#fff;text-decoration:underline;text-decoration-color:#8BB4D8;text-underline-offset:4px}
 .yw .nm .go{margin-left:10px;font-family:"Fraglink Sans";font-size:12.5px;font-weight:400;color:#8BB4D8;letter-spacing:0}
@@ -767,6 +781,8 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .yw .hrs b{font-size:30px}
   .yw .wl,.yw .status,.yw .status .listen-st,.yw .status .st-txt{white-space:normal}
   .yw .mid{padding:14px 16px;border-left:0;border-right:0;border-top:1px solid var(--line)}
+  .yw.week-empty .wk-act a.btn{width:100%;min-height:44px;align-self:stretch}
+  .yw.week-empty .side{padding-top:12px;padding-bottom:12px}
   .yw .bars,.yw .bars .d{height:150px}
   .yw .side{padding:14px 16px;border-top:1px solid var(--line)}
   .yw .mpr span{white-space:normal}
@@ -947,9 +963,6 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
 .yw .me .feat-id{min-width:0;flex:1}
 .yw .nm{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .yw .go{display:inline-block;margin-top:4px;font-size:13px;color:#B5D6F2}
-.yw.week-empty .bars,.yw.week-empty .bars .d{height:48px}
-.yw.week-empty .bars .v{display:none}
-.week-empty-note{margin:8px 0 0}
 .friends-ch{height:46px}
 .friends .friends-n{font-weight:500;color:#B3B5B8}
 .fempty-compact{padding:12px 16px;min-height:48px}

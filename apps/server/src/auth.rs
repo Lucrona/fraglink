@@ -331,6 +331,20 @@ pub async fn issue_token_ctx(
     .bind(&ctx.location)
     .execute(&state.db)
     .await?;
+    // Outlives the token (revoked and idle sign-ins are deleted), so the website can tell
+    // "app not running" from "never had the app".
+    if kind == "device" {
+        // Best effort: a failure here must not stop the app from signing in.
+        if let Err(e) = sqlx::query(
+            "UPDATE users SET app_linked_at = now() WHERE id = $1 AND app_linked_at IS NULL",
+        )
+        .bind(user_id)
+        .execute(&state.db)
+        .await
+        {
+            tracing::warn!(error = ?e, "could not record the first desktop sign-in");
+        }
+    }
     Ok(token)
 }
 
