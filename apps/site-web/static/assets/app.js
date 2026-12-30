@@ -713,11 +713,18 @@ const pages = {};
 /* Entries come from the API only, and only hold what players notice. A heading with
    nothing under it is left out. */
 const CL_PARTS = [["Features", "new"], ["Improvements", "changes"], ["Fixes", "fixes"]];
+/* The monthly history entries (October, November and December 2026) show as "December 2026". */
+const CL_MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+const CL_MONTH_ENTRIES = new Set(["2026-10-31", "2026-11-30", "2026-12-30"]);
+function clMonth(e) {
+  const m = /^(\d{4})-(\d{2})-\d{2}$/.exec(e.date || "");
+  return m && CL_MONTH_ENTRIES.has(e.date) ? CL_MONTHS[+m[2] - 1] + " " + m[1] : e.label;
+}
 function clSection(e) {
   const list = (h, items, html) => items && items.length && html !== "" ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
   const sec = document.createElement("section");
   sec.className = "panel"; sec.dataset.k = e.area; sec.dataset.date = e.date;
-  sec.innerHTML = `<h2>${htab(`<span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(e.label)}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
+  sec.innerHTML = `<h2>${htab(`<span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(clMonth(e))}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
   return sec;
 }
 pages.changelog = async () => {
@@ -1792,8 +1799,8 @@ pages.download = async () => {
         left -= lines.length;
         return lines.length ? `<h4>${h}</h4><ul>${lines.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
       }).join("");
-      const ver = e.version ? (String(e.version).startsWith("v") ? e.version : "v" + e.version) : (e.label || "App");
-      const when = e.date ? shortDay(e.date) : (e.label || "");
+      const ver = e.version ? (String(e.version).startsWith("v") ? e.version : "v" + e.version) : (e.label ? clMonth(e) : "App");
+      const when = e.date ? (CL_MONTH_ENTRIES.has(e.date) ? clMonth(e) : shortDay(e.date)) : (e.label || "");
       return `<article class="card note"><div class="nh"><b>${esc(ver)}</b><span>${esc(when)}</span></div>${groups}<a class="rm" href="/changelog">Full release notes →</a></article>`;
     }).join("");
   } catch (e) {
