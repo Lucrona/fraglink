@@ -235,7 +235,7 @@ Hours are Fraglink's trophy, so every number carries an honest label. Profiles, 
 | Electron | Most mature. | Bundles Chromium + Node: far heavier for a mostly idle tray app, which contradicts "tiny". |
 | Native (C#/WPF/WinUI 3, C++) | Smallest runtime overhead. | The prototype would have to be rebuilt by hand; skins become expensive. |
 
-The prototype's `index.html/styles.css/app.js` becomes the frontend (split into modules, mocks swapped for `invoke()` calls and events). Windows: `main` (chassis), `toast` (created on demand), `options`. The Wine Tahoma-metric clone (LGPL) stays as the fallback font (ship its licence; never bundle Microsoft's Tahoma).
+The prototype's `index.html/styles.css/app.js` becomes the frontend (split into modules, mocks swapped for `invoke()` calls and events). Windows: `main` (chassis), `toast` (created on demand), `options`. The app uses the installed Tahoma, falling back to Verdana (no Tahoma font is bundled; never bundle Microsoft's Tahoma).
 
 **Rust core modules:** `detector` (process polling + matching), `store` (SQLite, WAL), `sync` (outbox → server), `realtime` (WebSocket client), `idle` (`GetLastInputInfo`), `secrets` (Windows Credential Manager via `keyring`), `discord_rp` (IPC), **`wow_local`** (WTF folder names + SavedVariables parser, read-only), **`rig`** (WMI/DXGI, opt-in).
 
@@ -475,7 +475,7 @@ Sequencing note: M1 is useful on its own (a local tracker). M2 + M4 together alr
 | **Website profile v2** (two columns; trust-tier markers; WoW character card with placeholder portrait and "Verified via Battle.net"; signature preview; linked accounts with Verified badges; achievements strip; export link; Cyan Grid / Gold 567) | Basis for the Astro `/u/<handle>` page and `@fraglink/skins`. |
 | **"Estimate your history" modal** | Basis for the onboarding calculator and `/estimate`. |
 | Mock taskbar/tray, `compare=1`, `zoom` URL params | Taskbar dropped; zoom becomes a Tools → Options setting; params for dev builds only. |
-| `fonts/` Wine Tahoma-metric clone (LGPL); Russo One (SIL OFL 1.1); Fraglink mark, wordmark, favicon | Bundled with licence notices; brand assets for app, installer, tray icon and site. |
+| `fonts/` Russo One (SIL OFL 1.1); Fraglink mark, wordmark, favicon | Bundled with licence notices; brand assets for app, installer, tray icon and site. |
 
 ### Appendix B: Sources (checked 25–26 Sep 2026)
 - Blizzard Developer API Terms of Use (36,000 calls/hour; no premium for-pay features using the APIs; no donation interstitials; no selling data; no marketing use): https://www.blizzard.com/en-us/legal/a2989b50-5f16-43b1-abec-2ae17cc09dd6/blizzard-developer-api-terms-of-use
