@@ -1,0 +1,155 @@
+# PROPOSED, NOT APPLIED, and not yet run through `caddy validate`. Written for Caddy 2.6.2.
+#
+# One gate in front of all of HQ: Caddy asks the server (forward_auth) before it serves
+# any HQ file. This replaces HQ's basicauth; delete every `basicauth` block for HQ.
+#
+# <HQ> is the secret path segment. Never commit the real one (this repository is public).
+# The folder paths under /var/www/ are examples: use the real HQ folders, keeping the
+# dashboard, Admin and sign-in folders separate.
+#
+# Server environment (in the server's private env file):
+#   FRAGLINK_HQ_COOKIE_PATH=/office/<HQ>/
+#   FRAGLINK_HQ_SIGNIN_DIR=/var/www/fraglink-hq-signin
+#
+# The server shows the sign-in folder's index.html at whatever HQ address was asked for,
+# so that page must use absolute links (/office/<HQ>/signin/..., and
+# /office/<HQ>/admin/api/v1/hq/... for its requests).
+
+# ---------------------------------------------------------------------------------------
+# 1. Inside the playfraglink.com site block, ABOVE every other `handle` block (the site's
+#    catch-all `handle` would otherwise win; a bare `route` sorts after `handle`).
+#    Needs `import cf_real_ip` in the site block, which is already there.
+
+	@hq path /office/<HQ> /office/<HQ>/*
+	handle @hq {
+		route {
+			header {
+				Cache-Control "no-store"
+				X-Robots-Tag "noindex, nofollow, noarchive"
+				Referrer-Policy "no-referrer"
+				defer
+			}
+
+			# Slash redirects. They say nothing about what is behind them.
+			redir /office/<HQ> /office/<HQ>/ 308
+			redir /office/<HQ>/admin /office/<HQ>/admin/ 308
+			redir /office/<HQ>/signin /office/<HQ>/signin/ 308
+
+			# ---- the only things reachable without a session ----
+
+			@hq_presign {
+				method GET
+				path /office/<HQ>/admin/api/v1/hq/signin-csrf
+			}
+			@hq_signin {
+				method POST
+				path /office/<HQ>/admin/api/v1/hq/login /office/<HQ>/admin/api/v1/hq/mfa
+			}
+			# Exact files only, no wildcards. List the real font and logo file names.
+			@hq_signin_files {
+				method GET HEAD
+				path /office/<HQ>/signin/ /office/<HQ>/signin/signin.css /office/<HQ>/signin/signin.js /office/<HQ>/signin/theme-init.js /office/<HQ>/signin/font.woff2 /office/<HQ>/signin/logo.svg
+			}
+			handle @hq_presign {
+				uri strip_prefix /office/<HQ>/admin
+				reverse_proxy 127.0.0.1:8787 {
+					header_up X-Fraglink-HQ 1
+					header_up X-Real-IP {vars.fraglink_real_ip}
+					header_up -Authorization
+				}
+			}
+			handle @hq_signin {
+				uri strip_prefix /office/<HQ>/admin
+				reverse_proxy 127.0.0.1:8787 {
+					header_up X-Fraglink-HQ 1
+					header_up X-Real-IP {vars.fraglink_real_ip}
+					header_up -Authorization
+				}
+			}
+			handle @hq_signin_files {
+				uri strip_prefix /office/<HQ>/signin
+				root * /var/www/fraglink-hq-signin
+				file_server
+			}
+
+			# ---- everything else goes through the gate ----
+			handle {
+				route {
+					# Before any `uri` rewrite, so the gate sees the address that was asked for.
+					# forward_auth sets X-Forwarded-Method and X-Forwarded-Uri itself.
+					forward_auth 127.0.0.1:8787 {
+						uri /api/v1/hq/gate
+						header_up X-Fraglink-HQ 1
+						header_up X-Real-IP {vars.fraglink_real_ip}
+						header_up -Authorization
+					}
+
+					# Admin API proxy: the `admin` prefix is stripped before forwarding.
+					@hq_api path /office/<HQ>/admin/api/v1/hq/* /office/<HQ>/admin/api/v1/admin /office/<HQ>/admin/api/v1/admin/*
+					handle @hq_api {
+						uri strip_prefix /office/<HQ>/admin
+						reverse_proxy 127.0.0.1:8787 {
+							header_up X-Fraglink-HQ 1
+							header_up X-Real-IP {vars.fraglink_real_ip}
+							header_up -Authorization
+						}
+					}
+
+					# Static files: GET and HEAD only.
+					@hq_write not method GET HEAD
+					respond @hq_write 405
+
+					handle_path /office/<HQ>/admin/* {
+						root * /var/www/fraglink-hq-admin
+						file_server
+					}
+					handle_path /office/<HQ>/* {
+						root * /var/www/fraglink-hq
+						file_server
+					}
+				}
+			}
+		}
+	}
+
+# ---------------------------------------------------------------------------------------
+# 2. Keep the HQ API closed to the public. Put this in the playfraglink.com block (above
+#    `handle @server`), in the beta block (above `handle /api/*`) and in the `(fraglink)`
+#    snippet used by :80 (above its reverse_proxy). If the live Caddyfile already has
+#    these blocks, keep them as they are. The copy in this repository does not show them.
+
+	handle /api/v1/hq/* {
+		respond 404
+	}
+
+# ---------------------------------------------------------------------------------------
+# 3. Replace the playfraglink.com `handle_errors` block with this. If the gate can't be
+#    reached, HQ answers 503 and never falls through to HQ files or the website's pages.
+
+	handle_errors {
+		@hq_error vars_regexp {http.request.orig_uri.path} (?i)^/+office/+<HQ>(/|$)
+		handle @hq_error {
+			header {
+				Cache-Control "no-store"
+				X-Robots-Tag "noindex, nofollow, noarchive"
+				Referrer-Policy "no-referrer"
+			}
+			@hq_down expression {http.error.status_code} >= 500
+			respond @hq_down "HQ isn't available right now." 503
+			respond "Not found." {http.error.status_code}
+		}
+		handle {
+			root * /var/www/fraglink-beta
+			rewrite * /404.html
+			file_server
+		}
+	}
+
+# ---------------------------------------------------------------------------------------
+# Check after applying, before relying on it (none of this has been tried yet):
+#   caddy validate
+#   signed out: /office/<HQ>/ shows sign-in (401); a .json file there gives 401 JSON
+#   server stopped: every HQ address gives 503, no file content
+#   signed in: an Admin POST with a body (for example a markdown preview) still arrives
+#     complete after passing forward_auth
+#   /api/v1/hq/session on the public hostnames gives 404

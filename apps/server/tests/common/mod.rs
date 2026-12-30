@@ -20,6 +20,26 @@ pub fn state_with(pool: PgPool, f: impl FnOnce(&mut Config)) -> AppState {
     AppState::new(pool, c)
 }
 
+/// What the HQ sign-in page does first: `(fl_hq_pre cookie value, CSRF token)`.
+pub async fn hq_presign(app: &Router) -> (String, String) {
+    let req = Request::builder()
+        .uri("/api/v1/hq/signin-csrf")
+        .header("x-fraglink-hq", "1")
+        .body(Body::empty())
+        .unwrap();
+    let r = send(app, req).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let cookie = r.headers.get(header::SET_COOKIE).unwrap().to_str().unwrap();
+    let value = cookie
+        .split(';')
+        .next()
+        .unwrap()
+        .strip_prefix("fl_hq_pre=")
+        .unwrap()
+        .to_string();
+    (value, r.json()["csrf"].as_str().unwrap().to_string())
+}
+
 pub struct Resp {
     pub status: StatusCode,
     pub headers: axum::http::HeaderMap,

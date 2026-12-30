@@ -13,6 +13,12 @@ pub struct Config {
     pub public_url: String,
     /// `FRAGLINK_HQ_ORIGIN`: Origin of the HQ admin site when it is not `public_url`.
     pub hq_origin: Option<String>,
+    /// `FRAGLINK_HQ_COOKIE_PATH`: the path HQ is served under (`/office/<HQ>/`), so the
+    /// HQ cookies are sent nowhere else. Unset = `/`.
+    pub hq_cookie_path: Option<String>,
+    /// `FRAGLINK_HQ_SIGNIN_DIR`: folder whose `index.html` the HQ gate shows to someone
+    /// who isn't signed in.
+    pub hq_signin_dir: Option<std::path::PathBuf>,
     /// `STEAM_API_KEY`: Steam Web API key. Without it Steam import is disabled.
     pub steam_api_key: Option<String>,
     /// `STEAM_API_BASE` (default `https://api.steampowered.com`; tests point it at a mock).
@@ -111,6 +117,17 @@ pub struct Config {
     pub github_api_base: String,
 }
 
+/// `/office/<something>/`, safe to put in a `Set-Cookie` header.
+fn valid_hq_cookie_path(p: &str) -> bool {
+    p.len() > "/office//".len()
+        && p.starts_with("/office/")
+        && p.ends_with('/')
+        && !p.contains("//")
+        && !p.contains("..")
+        && p.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-._~/".contains(&b))
+}
+
 impl Config {
     pub fn from_env() -> anyhow::Result<Self> {
         let var = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
@@ -127,6 +144,14 @@ impl Config {
                 .trim_end_matches('/')
                 .to_string(),
             hq_origin: var("FRAGLINK_HQ_ORIGIN").map(|s| s.trim_end_matches('/').to_string()),
+            hq_cookie_path: match var("FRAGLINK_HQ_COOKIE_PATH") {
+                // the value is secret: don't put it in the error
+                Some(p) if !valid_hq_cookie_path(p.trim()) => anyhow::bail!(
+                    "FRAGLINK_HQ_COOKIE_PATH must look like /office/<HQ>/ (letters, digits, - . _ ~)"
+                ),
+                p => p.map(|p| p.trim().to_string()),
+            },
+            hq_signin_dir: var("FRAGLINK_HQ_SIGNIN_DIR").map(Into::into),
             steam_api_key: var("STEAM_API_KEY"),
             steam_api_base: var("STEAM_API_BASE")
                 .unwrap_or_else(|| "https://api.steampowered.com".into())
@@ -267,6 +292,8 @@ impl Config {
             trusted_proxies: Vec::new(),
             public_url: "http://localhost:8787".into(),
             hq_origin: None,
+            hq_cookie_path: None,
+            hq_signin_dir: None,
             steam_api_key: None,
             steam_api_base: "http://127.0.0.1:9".into(),
             steam_openid_url: "http://127.0.0.1:9/openid/login".into(),
@@ -315,6 +342,27 @@ impl Config {
         match url::Url::parse(&self.public_url) {
             Ok(u) => u.origin().ascii_serialization(),
             Err(_) => self.public_url.clone(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hq_cookie_path_must_be_under_office() {
+        use super::valid_hq_cookie_path as ok;
+        assert!(ok("/office/example/"));
+        for bad in [
+            "/",
+            "/office/",
+            "/office//",
+            "/office/example",
+            "/other/example/",
+            "/office/a;b/",
+            "/office/a b/",
+            "/office/../x/",
+        ] {
+            assert!(!ok(bad), "{bad}");
         }
     }
 }

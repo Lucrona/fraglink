@@ -3007,9 +3007,8 @@ async fn staff_set(
         .bind(new.map(Role::as_str))
         .execute(&st.db)
         .await?;
-    if !matches!(new, Some(Role::Owner | Role::Admin)) {
-        crate::hq::revoke_user(&st, id).await?;
-    }
+    // any role change ends their HQ sign-ins; they sign in again with the new role
+    crate::hq::revoke_user(&st, id).await?;
     audit(
         &st,
         &s,
@@ -3073,6 +3072,9 @@ async fn staff_transfer(
         .execute(&mut *tx)
         .await?;
     tx.commit().await?;
+    // both roles changed: both sign in to HQ again
+    crate::hq::revoke_user(&st, s.user.id).await?;
+    crate::hq::revoke_user(&st, id).await?;
     audit(
         &st,
         &s,
