@@ -893,6 +893,12 @@ async fn page_payload(
     };
     increment_views(&st.db, game_id).await;
     ensure_fresh(st, &game.id, game.steam_appid, &game.name).await;
+    // that fetch may have just found the game is 18+: check again before answering
+    if crate::game_flags::is_adult(st, game_id).await?
+        && !crate::game_flags::may_open_page(st, viewer, game_id).await?
+    {
+        return Err(AppError::not_found());
+    }
     let (this_w, _) = windows(st);
     let min = min_players(st);
     let all = all_time(&st.db, game_id).await?;

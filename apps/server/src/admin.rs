@@ -1315,7 +1315,7 @@ async fn game_retire(
     .bind(names::UNLISTED_TITLE)
     .execute(&mut *tx)
     .await?;
-    crate::game_flags::carry_adult(&mut tx, &id, &successor).await?;
+    let adult_carried = crate::game_flags::carry_adult(&mut tx, &id, &successor).await?;
     // shows up in Game approvals, suggested under the old name
     let sugg: String = name.chars().take(80).collect();
     sqlx::query(
@@ -1337,6 +1337,9 @@ async fn game_retire(
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     crate::game_history::invalidate_catalogue(&st);
+    if adult_carried {
+        crate::game_flags::published(&st).await;
+    }
     audit(
         &st,
         &s,
@@ -1394,13 +1397,14 @@ async fn retire_partly(
     .bind(&exes)
     .execute(&mut *tx)
     .await?;
+    let mut adult_carried = false;
     for (exe, sid) in exes.iter().zip(&ids) {
         sqlx::query("INSERT INTO games(id, name, verified) VALUES($1, $2, false) ON CONFLICT (id) DO NOTHING")
             .bind(sid)
             .bind(names::UNLISTED_TITLE)
             .execute(&mut *tx)
             .await?;
-        crate::game_flags::carry_adult(&mut tx, &id, sid).await?;
+        adult_carried |= crate::game_flags::carry_adult(&mut tx, &id, sid).await?;
         sqlx::query(
             "INSERT INTO game_suggestions(exe, name, reports) VALUES($1, $2, 1)
              ON CONFLICT ((lower(exe)), (lower(name))) DO UPDATE SET status = 'new', last_at = now()",
@@ -1425,6 +1429,9 @@ async fn retire_partly(
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     crate::game_history::invalidate_catalogue(&st);
+    if adult_carried {
+        crate::game_flags::published(&st).await;
+    }
     audit(
         &st,
         &s,
@@ -3374,8 +3381,8 @@ pub(crate) async fn move_rows_and_retire(
     id: &str,
     into: &str,
     by: Option<uuid::Uuid>,
-) -> ApiResult<()> {
-    crate::game_flags::carry_adult(tx, id, into).await?;
+) -> ApiResult<bool> {
+    let carried = crate::game_flags::carry_adult(tx, id, into).await?;
     for q in [
         "UPDATE sessions SET game_id = $2 WHERE game_id = $1",
         "UPDATE hours_entries SET game_id = $2 WHERE game_id = $1",
@@ -3397,7 +3404,7 @@ pub(crate) async fn move_rows_and_retire(
     .bind(by)
     .execute(&mut **tx)
     .await?;
-    Ok(())
+    Ok(carried)
 }
 
 #[derive(Deserialize)]
@@ -3436,7 +3443,7 @@ async fn merge_into(
     names::ensure_game_row(&st, &into).await?;
     names::ensure_game_row(&st, &id).await?;
     let mut tx = st.db.begin().await?;
-    move_rows_and_retire(&mut tx, &id, &into, Some(s.user.id)).await?;
+    let adult_carried = move_rows_and_retire(&mut tx, &id, &into, Some(s.user.id)).await?;
     let from_name = from["public_name"]
         .as_str()
         .or(from["name"].as_str())
@@ -3462,6 +3469,9 @@ async fn merge_into(
     tx.commit().await?;
     crate::retire::reload(&st).await?;
     crate::game_history::invalidate_catalogue(&st);
+    if adult_carried {
+        crate::game_flags::published(&st).await;
+    }
     crate::achievements::clear_all();
     audit(
         &st,
@@ -3722,7 +3732,7 @@ async fn unknown_map(
     }
     names::ensure_game_row(&st, &to).await?;
     let mut tx = st.db.begin().await?;
-    crate::game_flags::carry_adult(&mut tx, &id, &to).await?;
+    let adult_carried = crate::game_flags::carry_adult(&mut tx, &id, &to).await?;
     let moved = sqlx::query("UPDATE sessions SET game_id = $2 WHERE game_id = $1")
         .bind(&id)
         .bind(&to)
@@ -3757,6 +3767,9 @@ async fn unknown_map(
     .await?;
     tx.commit().await?;
     crate::game_history::invalidate_catalogue(&st);
+    if adult_carried {
+        crate::game_flags::published(&st).await;
+    }
     crate::achievements::clear_all();
     audit(
         &st,

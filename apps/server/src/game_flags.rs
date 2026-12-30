@@ -234,7 +234,18 @@ pub async fn admin_view(st: &AppState, game_id: &str) -> ApiResult<Value> {
 
 /// `to` now holds what was recorded under `from` (merge, mapping, retirement): if `from`
 /// is 18+, so is `to`, unless staff already decided `to` themselves.
-pub async fn carry_adult(conn: &mut sqlx::PgConnection, from: &str, to: &str) -> sqlx::Result<()> {
+/// Returns whether `to` became 18+ by this.
+pub async fn carry_adult(
+    conn: &mut sqlx::PgConnection,
+    from: &str,
+    to: &str,
+) -> sqlx::Result<bool> {
+    let before: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT 1 FROM game_flags WHERE game_id = $1 AND is_adult)",
+    )
+    .bind(to)
+    .fetch_one(&mut *conn)
+    .await?;
     sqlx::query(
         "INSERT INTO game_flags (game_id, adult_override)
          SELECT $2, 'yes' FROM game_flags WHERE game_id = $1 AND is_adult
@@ -243,9 +254,15 @@ pub async fn carry_adult(conn: &mut sqlx::PgConnection, from: &str, to: &str) ->
     )
     .bind(from)
     .bind(to)
-    .execute(conn)
+    .execute(&mut *conn)
     .await?;
-    Ok(())
+    if before {
+        return Ok(false);
+    }
+    sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM game_flags WHERE game_id = $1 AND is_adult)")
+        .bind(to)
+        .fetch_one(conn)
+        .await
 }
 
 // ------------------------------------------------------------------ keeping adult_auto current
