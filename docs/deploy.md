@@ -26,3 +26,15 @@ scripts/publish-update.sh <ci-run-id>
 
 Host-specific paths, SSH, secrets, backup restore and mail provider setup are
 kept out of this public repo (operator runbook).
+
+## Changelog
+
+The public changelog only holds what players notice, under Features, Improvements and Fixes.
+
+- **Website:** write the entry in Admin > Changelog and publish it. Don't edit
+  `apps/site-web/pages/changelog.html`; it has no entries of its own. Server, infrastructure,
+  security, deploy and admin/HQ work goes in **Private notes**, which only admins can read.
+  An entry with nothing public is never published.
+- **App releases:** in `CHANGELOG.md`, keep player-facing bullets under New, Changes and Fixes,
+  and everything else under `### Internal`.
+- **Discord:** post with [`scripts/discord/post_changelog.py`](../scripts/discord/README.md).

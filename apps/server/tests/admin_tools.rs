@@ -30,6 +30,141 @@ async fn audits(pool: &PgPool, action: &str) -> i64 {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn changelog_keeps_private_items_private(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let boss = signup(&app, "clp@example.com", "clpboss").await;
+    let modr = signup(&app, "clq@example.com", "clpmod").await;
+    role(&pool, "clpboss", "admin").await;
+    role(&pool, "clpmod", "moderator").await;
+    let admin_post = |path: String, body: serde_json::Value| {
+        let (app, boss) = (app.clone(), boss.clone());
+        async move {
+            let path = format!("/api/v1/admin/changelog{path}");
+            api(&app, "POST", &path, Some(&boss), Some(body)).await
+        }
+    };
+
+    // Public categories go in the entry; private, unknown and missing ones never do.
+    let r = admin_post(
+        String::new(),
+        json!({ "area": "Website", "date": "2026-12-30",
+            "items": [
+                { "category": "feature", "text": "Shiny thing" },
+                { "category": "improvement", "text": "Quicker thing" },
+                { "category": "security", "text": "SECRET-security" },
+                { "category": "featrue", "text": "SECRET-typo" },
+                { "text": "SECRET-missing" }
+            ],
+            "private": [{ "category": "feature", "text": "SECRET-boxed" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let e = r.json()["entry"].clone();
+    let id = e["id"].as_i64().unwrap();
+    assert_eq!(e["new"], json!(["Shiny thing"]));
+    assert_eq!(e["changes"], json!(["Quicker thing"]));
+    let cats: Vec<&str> = e["private"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["category"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        cats,
+        [
+            "security",
+            "uncategorised",
+            "uncategorised",
+            "uncategorised"
+        ]
+    );
+    let r = admin_post(format!("/{id}/publish"), json!({ "publish": true })).await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let p = api(&app, "GET", "/api/v1/changelog", None, None).await;
+    assert!(p.text.contains("Shiny thing"));
+    assert!(!p.text.contains("SECRET"), "{}", p.text);
+
+    // An edit that doesn't mention private notes keeps them.
+    let r = admin_post(
+        String::new(),
+        json!({ "id": id, "area": "App", "date": "2026-12-30", "new": ["Shiny thing"] }),
+    )
+    .await;
+    assert_eq!(r.json()["entry"]["private"].as_array().unwrap().len(), 4);
+
+    // Only private notes: saved, but never published or shown.
+    let r = admin_post(
+        String::new(),
+        json!({ "area": "Website", "date": "2026-12-30",
+            "private": [{ "category": "deploy", "text": "SECRET-deploy" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let only = r.json()["entry"]["id"].as_i64().unwrap();
+    let r = admin_post(format!("/{only}/publish"), json!({ "publish": true })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    assert_eq!(r.json()["error"], "nothing_public");
+
+    // An id that doesn't exist is not found, whether publishing or unpublishing.
+    for publish in [true, false] {
+        let r = admin_post("/999999/publish".into(), json!({ "publish": publish })).await;
+        assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.text);
+        assert_eq!(r.json()["error"], "not_found");
+    }
+
+    // Markdown that renders to nothing is not a public entry either.
+    let r = admin_post(
+        String::new(),
+        json!({ "area": "Website", "date": "2026-12-30", "format": "markdown", "new": ["---"] }),
+    )
+    .await;
+    let blank = r.json()["entry"]["id"].as_i64().unwrap();
+    let r = admin_post(format!("/{blank}/publish"), json!({ "publish": true })).await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST);
+    // Hidden even if something marked them published.
+    sqlx::query("UPDATE changelog_entries SET published_at = now() WHERE id = ANY($1)")
+        .bind(vec![only, blank])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let p = api(&app, "GET", "/api/v1/changelog", None, None).await;
+    assert_eq!(p.json()["entries"].as_array().unwrap().len(), 1);
+
+    // Removing everything public takes the entry back to draft.
+    let r = admin_post(
+        String::new(),
+        json!({ "id": id, "area": "App", "date": "2026-12-30", "new": [] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    assert!(r.json()["entry"]["published_at"].is_null());
+
+    // The private log and the admin list are for admins only.
+    for path in [
+        "/api/v1/admin/changelog",
+        "/api/v1/admin/changelog/private",
+        "/api/v1/admin/changelog/private?format=markdown",
+    ] {
+        for who in [None, Some(modr.as_str())] {
+            let r = api(&app, "GET", path, who, None).await;
+            assert_ne!(r.status, StatusCode::OK, "{path}");
+            assert!(!r.text.contains("SECRET"), "{path}");
+        }
+        let r = api(&app, "GET", path, Some(&boss), None).await;
+        assert_eq!(r.status, StatusCode::OK, "{path}");
+        assert!(r.text.contains("SECRET"), "{path}");
+        assert_eq!(r.headers["cache-control"], "private, no-store");
+    }
+
+    // Deleting an entry keeps its notes in the log.
+    let r = admin_post(format!("/{only}/delete"), json!({ "confirm": "delete" })).await;
+    assert_eq!(r.status, StatusCode::OK);
+    let path = "/api/v1/admin/changelog/private";
+    let log = api(&app, "GET", path, Some(&boss), None).await;
+    assert!(log.text.contains("SECRET-deploy"));
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn changelog_drafts_publish_and_public(pool: PgPool) {
     let app = fraglink_server::router(state(pool.clone()));
     let boss = signup(&app, "clb@example.com", "clboss").await;

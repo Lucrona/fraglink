@@ -575,7 +575,7 @@ function showOk(el, msg) { el.className = "alert ok"; el.textContent = msg; el.h
 
 /* ---------- latest release ---------- */
 const once = load => { let p; return () => p || (p = load()); };
-const changelog = once(() => fetch(API + "/changelog").then(r => r.ok ? r.json() : { entries: [] }));
+const changelog = once(() => fetch(API + "/changelog").then(r => { if (!r.ok) throw new Error("changelog " + r.status); return r.json(); }));
 const latest = once(async () => {
   const r = await fetch("/updates/latest.json", { cache: "no-store" });
   if (!r.ok) throw new Error("manifest " + r.status);
@@ -710,32 +710,28 @@ const BRAND = { steam: ["Steam", "#66c0f4", "M11.979 0C5.678 0 .511 4.86.022 11.
 const pages = {};
 
 /* ---------- /changelog: All / App / Website tabs, 8 entries a page ---------- */
-/* Published entries from the API replace the shipped HTML. The static file is
-   only the no-JS / API-down fallback, so it has to carry the same history. */
-const clDate = s => {
-  const m = String(s).match(/(\d{1,2}\s+\w+\s+\d{4})/);
-  const t = Date.parse(m ? m[1] : s);
-  return isNaN(t) ? 0 : t;
-};
+/* Entries come from the API only, and only hold what players notice. A heading with
+   nothing under it is left out. */
+const CL_PARTS = [["Features", "new"], ["Improvements", "changes"], ["Fixes", "fixes"]];
 function clSection(e) {
-  const list = (h, items, html) => items && items.length ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
+  const list = (h, items, html) => items && items.length && html !== "" ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
   const sec = document.createElement("section");
   sec.className = "panel"; sec.dataset.k = e.area; sec.dataset.date = e.date;
-  sec.innerHTML = `<h2>${htab(`<span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(e.label)}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("New", e.new, e.new_html)}${list("Changes", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
+  sec.innerHTML = `<h2>${htab(`<span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(e.label)}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
   return sec;
 }
 pages.changelog = async () => {
-  const pager = $(".cl-pager");
-  if (!pager) return;
+  const pager = $(".cl-pager"), empty = $(".cl-empty");
+  if (!pager || !empty) return;
+  const note = $(".body", empty);
+  let none = "No changelog entries yet.";
+  note.textContent = "Loading the changelog…";
   try {
     const d = await changelog();
-    if (d.entries && d.entries.length) {
-      // Don't keep the fallback sections: concatenating them hid mid-November
-      // history behind stale 24 Nov / 4 Nov rows and duplicated 29–30 Nov.
-      $$(".changelog section[data-k]").forEach(el => el.remove());
-      d.entries.forEach(e => pager.before(clSection(e)));
-    }
-  } catch (e) { /* the shipped entries still show */ }
+    $$(".changelog section[data-k]").forEach(el => el.remove());
+    (d.entries || []).forEach(e => pager.before(clSection(e)));
+  } catch (e) { none = "The changelog couldn't be loaded. Please try again in a few minutes."; }
+  note.textContent = none;
   const PER = 8, tabs = $$(".cl-tabs button");
   let f = "All", p = 1;
   const render = () => {
@@ -743,6 +739,7 @@ pages.changelog = async () => {
     const shown = secs.filter(s => { s.hidden = true; return f === "All" || s.dataset.k === f; });
     const n = Math.ceil(shown.length / PER); if (p > n) p = n || 1;
     shown.slice((p - 1) * PER, p * PER).forEach(s => { s.hidden = false; });
+    empty.hidden = shown.length > 0;
     pager.innerHTML = "";
     if (n > 1) for (let i = 1; i <= n; i++) {
       const a = document.createElement("a"); a.href = "#"; a.textContent = i;
@@ -1782,16 +1779,22 @@ pages.download = async () => {
     const notes = apps.concat(apps.length < 2 ? sites : []).slice(0, 2);
     if (!notes.length) { box.innerHTML = `<article class="card note"><div class="nh"><b>Release notes</b></div><p class="empty">Release notes will show here when they are available. <a href="/changelog">View changelog</a>.</p></article>`; return; }
     const shortNote = s => {
-      let t = String(s || "").replace(/^- /, "").trim();
+      let t = String(s || "").replace(/^\s*[-*+]\s+/, "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\*\*|`/g, "").trim();
       t = t.replace(/^Listening to:\s*/i, "").replace(/^Milestone unlock alerts[:\s]*/i, "");
       if (t.length > 88) t = t.slice(0, 85).replace(/\s+\S*$/, "") + "…";
       return t;
     };
     box.innerHTML = notes.map(e => {
-      const items = [].concat(e.new || [], e.changes || [], e.fixes || []).slice(0, 4).map(shortNote);
+      /* up to four lines in all, each under its heading; a Markdown section is one string of lines */
+      let left = 4;
+      const groups = CL_PARTS.map(([h, k]) => {
+        const lines = (e[k] || []).join("\n").split("\n").map(shortNote).filter(Boolean).slice(0, left);
+        left -= lines.length;
+        return lines.length ? `<h4>${h}</h4><ul>${lines.map(i => `<li>${esc(i)}</li>`).join("")}</ul>` : "";
+      }).join("");
       const ver = e.version ? (String(e.version).startsWith("v") ? e.version : "v" + e.version) : (e.label || "App");
       const when = e.date ? shortDay(e.date) : (e.label || "");
-      return `<article class="card note"><div class="nh"><b>${esc(ver)}</b><span>${esc(when)}</span></div><ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul><a class="rm" href="/changelog">Full release notes →</a></article>`;
+      return `<article class="card note"><div class="nh"><b>${esc(ver)}</b><span>${esc(when)}</span></div>${groups}<a class="rm" href="/changelog">Full release notes →</a></article>`;
     }).join("");
   } catch (e) {
     box.innerHTML = `<article class="card note"><div class="nh"><b>Release notes</b></div><p class="empty">Couldn't load release notes. <a href="/changelog">View changelog</a>.</p></article>`;

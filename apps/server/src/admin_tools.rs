@@ -2,8 +2,11 @@
 //! Hours checker and Health. Same rules as `admin`: staff only (bearer token), the role is
 //! checked here, and every change goes into `admin_audit`.
 //!
-//! - `GET /api/v1/changelog` (public): published changelog entries for `/changelog`.
+//! - `GET /api/v1/changelog` (public): published changelog entries for `/changelog`. Only
+//!   what players notice: `new` (Features), `changes` (Improvements) and `fixes` (Fixes).
 //! - `GET|POST /api/v1/admin/changelog`, `POST .../{id}/publish|delete` (admin).
+//! - `GET /api/v1/admin/changelog/private?offset&after&format=markdown` (admin): the private
+//!   log (server, infrastructure, security, deploy, admin). Never served publicly.
 //! - `POST /api/v1/admin/users/{id}/delete {confirm}` (admin; never staff or yourself).
 //! - `GET /api/v1/admin/users/{id}/hours_check` (staff): the week's headline, daily bars
 //!   and per-game totals side by side, with the sessions behind them and any problems.
@@ -30,6 +33,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/admin/changelog",
             get(changelog_list).post(changelog_save),
+        )
+        .route(
+            "/api/v1/admin/changelog/private",
+            get(changelog_private_log),
         )
         .route(
             "/api/v1/admin/changelog/{id}/publish",
@@ -59,6 +66,76 @@ pub fn routes() -> Router<AppState> {
 const PAGE: i64 = 50;
 const MAX_ITEMS: usize = 30;
 const MAX_ITEM_LEN: usize = 240;
+const MAX_PRIVATE: usize = 100;
+const MAX_PRIVATE_LEN: usize = 1000;
+const EXPORT_PAGE: i64 = 1000;
+
+/// Where a changelog bullet goes. Public ones land in the entry itself; everything else,
+/// including a missing or unknown category, goes to the private log.
+enum Category {
+    Feature,
+    Improvement,
+    Fix,
+    Private(&'static str),
+}
+
+fn category(c: Option<&str>) -> Category {
+    match c.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "feature" => Category::Feature,
+        "improvement" => Category::Improvement,
+        "fix" => Category::Fix,
+        "server" => Category::Private("server"),
+        "infrastructure" => Category::Private("infrastructure"),
+        "security" => Category::Private("security"),
+        "deploy" => Category::Private("deploy"),
+        "admin" => Category::Private("admin"),
+        _ => Category::Private("uncategorised"),
+    }
+}
+
+/// Whether a section shows any words. Markdown such as `---` or a bare link definition
+/// renders to nothing, and must not leave an empty heading or entry.
+fn visible(items: &[String], format: Option<&str>) -> bool {
+    has_words(&crate::content::section(items, format))
+}
+
+fn has_words(html: &str) -> bool {
+    let mut in_tag = false;
+    html.chars().any(|c| match c {
+        '<' => {
+            in_tag = true;
+            false
+        }
+        '>' => {
+            in_tag = false;
+            false
+        }
+        _ => !in_tag && !c.is_whitespace(),
+    })
+}
+
+/// The public view of one published row, or None when it has nothing for players.
+fn public_json(r: &EntryRow) -> Option<Value> {
+    let format = r.10.as_deref();
+    let section = |v: &[String]| -> (Vec<String>, String) {
+        let html = crate::content::section(v, format);
+        if has_words(&html) {
+            (v.to_vec(), html)
+        } else {
+            (Vec::new(), String::new())
+        }
+    };
+    let ((new, new_html), (changes, changes_html), (fixes, fixes_html)) =
+        (section(&r.4), section(&r.5), section(&r.6));
+    if new.is_empty() && changes.is_empty() && fixes.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "area": r.1, "date": r.2.to_string(), "label": r.2.format("%-d %B %Y").to_string(),
+        "version": r.3, "new": new, "changes": changes, "fixes": fixes, "format": r.10,
+        "new_html": new_html, "changes_html": changes_html, "fixes_html": fixes_html,
+    }))
+}
 
 type EntryRow = (
     i64,
@@ -91,26 +168,44 @@ fn entry_json(r: &EntryRow) -> Value {
 }
 
 /// `GET /api/v1/changelog`: published entries, newest first (the page pages them itself).
+/// Reads `changelog_entries` only; the private log is a separate table.
 async fn changelog_public(State(st): State<AppState>) -> ApiResult<impl IntoResponse> {
     let rows: Vec<EntryRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{ENTRY_SQL} WHERE c.published_at IS NOT NULL ORDER BY c.entry_date DESC, c.id DESC LIMIT 1000"
+        "{ENTRY_SQL} WHERE c.published_at IS NOT NULL
+           AND cardinality(c.new_items) + cardinality(c.changes) + cardinality(c.fixes) > 0
+         ORDER BY c.entry_date DESC, c.id DESC LIMIT 1000"
     )))
     .fetch_all(&st.db)
     .await?;
-    let entries: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({ "area": r.1, "date": r.2.to_string(), "label": r.2.format("%-d %B %Y").to_string(),
-                    "version": r.3, "new": r.4, "changes": r.5, "fixes": r.6, "format": r.10,
-                    "new_html": crate::content::section(&r.4, r.10.as_deref()),
-                    "changes_html": crate::content::section(&r.5, r.10.as_deref()),
-                    "fixes_html": crate::content::section(&r.6, r.10.as_deref()) })
-        })
-        .collect();
+    let entries: Vec<Value> = rows.iter().filter_map(public_json).collect();
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=60")],
         Json(json!({ "entries": entries })),
     ))
+}
+
+/// Admin entry JSON plus that entry's private notes.
+async fn with_private(st: &AppState, rows: &[EntryRow]) -> ApiResult<Vec<Value>> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    let notes: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT entry_id, category, body FROM changelog_private_items
+         WHERE entry_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let mut v = entry_json(r);
+            v["private"] = notes
+                .iter()
+                .filter(|n| n.0 == r.0)
+                .map(|n| json!({ "category": n.1, "text": n.2 }))
+                .collect();
+            v
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -126,7 +221,7 @@ async fn changelog_list(
     State(st): State<AppState>,
     s: Staff,
     Query(q): Query<ListQ>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<impl IntoResponse> {
     s.need(Role::Admin)?;
     let off = q.offset.unwrap_or(0).max(0);
     let term = q.q.as_deref().map(|t| clean(t, 80)).unwrap_or_default();
@@ -151,10 +246,97 @@ async fn changelog_list(
         sqlx::query_scalar("SELECT count(*) FROM changelog_entries WHERE published_at IS NULL")
             .fetch_one(&st.db)
             .await?;
-    Ok(Json(json!({
-        "total": total, "drafts": drafts, "offset": off, "page_size": PAGE,
-        "rows": rows.iter().map(entry_json).collect::<Vec<_>>(),
-    })))
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(json!({
+            "total": total, "drafts": drafts, "offset": off, "page_size": PAGE,
+            "rows": with_private(&st, &rows).await?,
+        })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct LogQ {
+    #[serde(default)]
+    offset: Option<i64>,
+    /// Markdown export only: notes with a larger id than this.
+    #[serde(default)]
+    after: Option<i64>,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+type LogRow = (
+    i64,
+    Option<i64>,
+    String,
+    NaiveDate,
+    Option<String>,
+    String,
+    String,
+);
+
+const LOG_SQL: &str = "SELECT id, entry_id, area, entry_date, version, category, body
+     FROM changelog_private_items";
+
+/// `GET /api/v1/admin/changelog/private`: the private log, newest first, in pages. With
+/// `format=markdown`, `{markdown, last_id, more}` to append to the operator's own log.
+async fn changelog_private_log(
+    State(st): State<AppState>,
+    s: Staff,
+    Query(q): Query<LogQ>,
+) -> ApiResult<impl IntoResponse> {
+    s.need(Role::Admin)?;
+    let no_store = (header::CACHE_CONTROL, "private, no-store");
+    if q.format.as_deref() == Some("markdown") {
+        // Oldest first and capped, so `after=<x-last-id>` can walk the whole log.
+        let rows: Vec<LogRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{LOG_SQL} WHERE id > $1 ORDER BY id LIMIT {EXPORT_PAGE}"
+        )))
+        .bind(q.after.unwrap_or(0))
+        .fetch_all(&st.db)
+        .await?;
+        let mut out = String::new();
+        let mut head = String::new();
+        for r in &rows {
+            let mut h = format!("## {} · {}", r.3, r.2);
+            if let Some(v) = &r.4 {
+                h.push_str(&format!(" · {v}"));
+            }
+            if h != head {
+                out.push_str(&format!("\n{h}\n\n"));
+                head = h;
+            }
+            out.push_str(&format!("- [{}] {}\n", r.5, r.6));
+        }
+        let last = rows.last().map(|r| r.0).or(q.after).unwrap_or(0);
+        let more = rows.len() as i64 == EXPORT_PAGE;
+        return Ok((
+            [no_store],
+            Json(json!({ "markdown": out, "last_id": last, "more": more })),
+        ));
+    }
+    let off = q.offset.unwrap_or(0).max(0);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM changelog_private_items")
+        .fetch_one(&st.db)
+        .await?;
+    let rows: Vec<LogRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LOG_SQL} ORDER BY entry_date DESC, id DESC LIMIT {PAGE} OFFSET $1"
+    )))
+    .bind(off)
+    .fetch_all(&st.db)
+    .await?;
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({ "id": r.0, "entry_id": r.1, "area": r.2, "date": r.3.to_string(),
+                    "version": r.4, "category": r.5, "text": r.6 })
+        })
+        .collect();
+    Ok((
+        [no_store],
+        Json(json!({ "total": total, "offset": off, "page_size": PAGE, "rows": rows })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -171,6 +353,19 @@ struct EntryReq {
     changes: Vec<String>,
     #[serde(default)]
     fixes: Vec<String>,
+    /// Categorised bullets: public categories join the lists above, the rest are private.
+    #[serde(default)]
+    items: Option<Vec<ItemReq>>,
+    /// Private notes. Everything here stays private, whatever its category says.
+    #[serde(default)]
+    private: Option<Vec<ItemReq>>,
+}
+
+#[derive(Deserialize)]
+struct ItemReq {
+    #[serde(default)]
+    category: Option<String>,
+    text: String,
 }
 
 /// Words that must never reach a public page.
@@ -234,20 +429,71 @@ async fn changelog_save(
     }
     crate::content::format_ok(r.format.as_deref())?;
     let md = r.format.as_deref() == Some("markdown");
+    let (mut new, mut changes, mut fixes) = (r.new, r.changes, r.fixes);
+    // None = the request says nothing about private notes, so an edit leaves them alone.
+    let mut private: Option<Vec<(&'static str, String)>> =
+        (r.items.is_some() || r.private.is_some()).then(Vec::new);
+    for i in r.items.unwrap_or_default() {
+        let list = match category(i.category.as_deref()) {
+            Category::Feature => &mut new,
+            Category::Improvement => &mut changes,
+            Category::Fix => &mut fixes,
+            Category::Private(c) => {
+                private.get_or_insert_default().push((c, i.text));
+                continue;
+            }
+        };
+        let text = i.text.trim().trim_start_matches(['-', '*', '•', ' ']);
+        if !text.is_empty() {
+            list.push(if md { format!("- {text}") } else { text.into() });
+        }
+    }
+    for i in r.private.unwrap_or_default() {
+        let c = match category(i.category.as_deref()) {
+            Category::Private(c) => c,
+            _ => "uncategorised",
+        };
+        private.get_or_insert_default().push((c, i.text));
+    }
+    if let Some(p) = private.as_mut() {
+        for (_, text) in p.iter_mut() {
+            *text = clean(text, MAX_PRIVATE_LEN);
+        }
+        p.retain(|(_, text)| !text.is_empty());
+        if p.len() > MAX_PRIVATE {
+            return Err(bad(
+                "too_many",
+                &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+            ));
+        }
+    }
     let (n, c, f) = (
-        items(&r.new, "New", md)?,
-        items(&r.changes, "Changes", md)?,
-        items(&r.fixes, "Fixes", md)?,
+        items(&new, "Features", md)?,
+        items(&changes, "Improvements", md)?,
+        items(&fixes, "Fixes", md)?,
     );
-    if n.is_empty() && c.is_empty() && f.is_empty() {
+    let format = r.format.as_deref();
+    let has_public = visible(&n, format) || visible(&c, format) || visible(&f, format);
+    let before = match r.id {
+        Some(id) => Some(one(&st, id).await?),
+        None => None,
+    };
+    let has_private = match (&private, &before) {
+        (Some(p), _) => !p.is_empty(),
+        (None, Some(b)) => b["private"].as_array().is_some_and(|p| !p.is_empty()),
+        (None, None) => false,
+    };
+    if n.is_empty() && c.is_empty() && f.is_empty() && !has_private {
         return Err(bad("empty", "Add at least one bullet."));
     }
-    let after = json!({ "area": r.area, "date": date.to_string(), "version": version, "new": n, "changes": c, "fixes": f, "format": r.format });
-    let id = if let Some(id) = r.id {
-        let before = one(&st, id).await?;
-        sqlx::query(
+    let mut tx = st.db.begin().await?;
+    let id: i64 = if let Some(id) = r.id {
+        // The row lock taken here also serialises two saves replacing the private notes.
+        // An entry left with nothing public goes back to draft.
+        sqlx::query_scalar(
             "UPDATE changelog_entries SET area = $2, entry_date = $3, version = $4, new_items = $5,
-               changes = $6, fixes = $7, updated_at = now(), updated_by = $8, content_format = $9 WHERE id = $1",
+               changes = $6, fixes = $7, updated_at = now(), updated_by = $8, content_format = $9,
+               published_at = CASE WHEN $10 THEN published_at END WHERE id = $1 RETURNING id",
         )
         .bind(id)
         .bind(&r.area)
@@ -258,20 +504,12 @@ async fn changelog_save(
         .bind(&f)
         .bind(s.user.id)
         .bind(&r.format)
-        .execute(&st.db)
-        .await?;
-        audit(
-            &st,
-            &s,
-            "changelog.edit",
-            &format!("changelog:{id}"),
-            before,
-            after,
-        )
-        .await?;
-        id
+        .bind(has_public)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(AppError::not_found)?
     } else {
-        let id: i64 = sqlx::query_scalar(
+        sqlx::query_scalar(
             "INSERT INTO changelog_entries(area, entry_date, version, new_items, changes, fixes, created_by, updated_by, content_format)
              VALUES($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id",
         )
@@ -283,20 +521,60 @@ async fn changelog_save(
         .bind(&f)
         .bind(s.user.id)
         .bind(&r.format)
-        .fetch_one(&st.db)
-        .await?;
-        audit(
-            &st,
-            &s,
-            "changelog.create",
-            &format!("changelog:{id}"),
-            Value::Null,
-            after,
-        )
-        .await?;
-        id
+        .fetch_one(&mut *tx)
+        .await?
     };
-    Ok(Json(json!({ "ok": true, "entry": one(&st, id).await? })))
+    if let Some(p) = &private {
+        sqlx::query("DELETE FROM changelog_private_items WHERE entry_id = $1")
+            .bind(id)
+            .execute(&mut *tx)
+            .await?;
+        for (cat, body) in p {
+            sqlx::query(
+                "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)
+                 VALUES($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(id)
+            .bind(&r.area)
+            .bind(date)
+            .bind(&version)
+            .bind(*cat)
+            .bind(body)
+            .bind(s.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    } else {
+        sqlx::query(
+            "UPDATE changelog_private_items SET area = $2, entry_date = $3, version = $4 WHERE entry_id = $1",
+        )
+        .bind(id)
+        .bind(&r.area)
+        .bind(date)
+        .bind(&version)
+        .execute(&mut *tx)
+        .await?;
+    }
+    tx.commit().await?;
+    let entry = one(&st, id).await?;
+    let action = if before.is_some() {
+        "changelog.edit"
+    } else {
+        "changelog.create"
+    };
+    // The audit log is admin-only, like the private notes it records here.
+    audit(
+        &st,
+        &s,
+        action,
+        &format!("changelog:{id}"),
+        before.unwrap_or(Value::Null),
+        json!({ "area": r.area, "date": date.to_string(), "version": version, "new": n,
+                "changes": c, "fixes": f, "format": r.format, "private": entry["private"],
+                "published_at": entry["published_at"] }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "entry": entry })))
 }
 
 async fn one(st: &AppState, id: i64) -> ApiResult<Value> {
@@ -305,7 +583,11 @@ async fn one(st: &AppState, id: i64) -> ApiResult<Value> {
             .bind(id)
             .fetch_optional(&st.db)
             .await?;
-    r.as_ref().map(entry_json).ok_or_else(AppError::not_found)
+    let r = r.ok_or_else(AppError::not_found)?;
+    with_private(st, std::slice::from_ref(&r))
+        .await?
+        .pop()
+        .ok_or_else(AppError::not_found)
 }
 
 #[derive(Deserialize)]
@@ -321,15 +603,40 @@ async fn changelog_publish(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
     let before = one(&st, id).await?;
-    sqlx::query(
+    let nothing_public = || {
+        bad(
+            "nothing_public",
+            "This entry has only private notes, so there's nothing to publish.",
+        )
+    };
+    let format = before["format"].as_str();
+    let shows = |k: &str| {
+        let list: Vec<String> = before[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        visible(&list, format)
+    };
+    if r.publish && !(shows("new") || shows("changes") || shows("fixes")) {
+        return Err(nothing_public());
+    }
+    // The count is checked again in the write, in case the entry was emptied meanwhile.
+    let done = sqlx::query(
         "UPDATE changelog_entries SET published_at = CASE WHEN $2 THEN COALESCE(published_at, now()) END,
-           updated_at = now(), updated_by = $3 WHERE id = $1",
+           updated_at = now(), updated_by = $3 WHERE id = $1
+           AND (NOT $2 OR cardinality(new_items) + cardinality(changes) + cardinality(fixes) > 0)",
     )
     .bind(id)
     .bind(r.publish)
     .bind(s.user.id)
     .execute(&st.db)
     .await?;
+    if done.rows_affected() == 0 {
+        one(&st, id).await?; // deleted meanwhile: not found
+        return Err(nothing_public());
+    }
     let after = one(&st, id).await?;
     let action = if r.publish {
         "changelog.publish"
