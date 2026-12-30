@@ -156,9 +156,13 @@ function durShort(sec) {
   return Math.max(1, m) + " min";
 }
 function since(iso) { return dur((Date.now() - new Date(iso).getTime()) / 1000); }
+/* en-AU short September is "Sept" in current CLDR; server-rendered dates (chrono %b) say "Sep".
+   Only that whole word changes, so "September" is left alone. */
+const sepMonth = s => s.replace(/\bSept\b/g, "Sep");
+const shortMonthFmt = opts => { const f = new Intl.DateTimeFormat("en-AU", opts); return { format: d => sepMonth(f.format(d)) }; };
 const dayFmt = new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: ZONE });
-const dateFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: ZONE });
-const fullDate = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: ZONE });
+const dateFmt = shortMonthFmt({ day: "numeric", month: "short", timeZone: ZONE });
+const fullDate = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: ZONE });
 /* Calendar day ("2026-11-04") of an instant in ZONE; a plain day string from the server is
    already a day (in the same zone) and is kept as is. */
 const keyFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: ZONE });
@@ -166,13 +170,13 @@ const isDay = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
 const dayKey = d => isDay(d) ? d : keyFmt.format(new Date(d));
 const dayNo = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
 /* A plain day as a Date at noon UTC, formatted in UTC so it never shifts a day. */
-const utcDay = { w: new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: "UTC" }), d: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" }), f: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) };
+const utcDay = { w: new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: "UTC" }), d: shortMonthFmt({ day: "numeric", month: "short", timeZone: "UTC" }), f: shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) };
 const fullDay = d => isDay(d) ? utcDay.f.format(new Date(d + "T12:00:00Z")) : fullDate.format(new Date(d));
-const shortDayFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+const shortDayFmt = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 /* A release timestamp (latest.json pub_date) is dated in ZONE. A browser that reports no zone,
    or bare UTC without the account choosing it, gets the Sydney date the release was made on. */
 const releaseZone = ZONE && (SAVED0 || !/^(Etc\/)?(UTC|GMT)$/.test(ZONE)) ? ZONE : "Australia/Sydney";
-const releaseFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: releaseZone });
+const releaseFmt = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: releaseZone });
 const shortDay = d => {
   try {
     if (isDay(d)) return shortDayFmt.format(new Date(d + "T12:00:00Z")).replace(/ /g, " ");
@@ -251,7 +255,7 @@ function presenceLine(p, withDur) {
     const href = p.game_id && !isUnlisted(p.game_id) ? gameHref(p.game_id, name) : "";
     const label = `${ico}<span class="st-txt">${esc(name)}</span>`;
     const game = href ? `<a class="pres-game" href="${esc(href)}">${label}</a>` : label;
-    return { html: `Playing ${game}${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
+    return { html: `<span class="st-verb">Playing </span>${game}${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
   }
   const listen = listenText(p);
   if (listen) return { html: listenStatusHtml(listen), title: `Listening to ${listen}`, kind: "listen" };
@@ -1328,7 +1332,7 @@ function connIconsHtml(linked) {
     const who = String(l.display || "").trim();
     const label = `${nm} account${who ? ", " + who : ""}, ${verified ? "verified" : "linked"}`;
     const popId = `conn-pop-${esc(l.provider)}-${i}`;
-    return `<div class="conn-ico-wrap"><button type="button" class="conn-ico" data-conn="${esc(l.provider)}" aria-expanded="false" aria-controls="${popId}" aria-label="${esc(label)}" style="--pc:${CONN_TINT[l.provider] || "#C7D5E0"}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="${path}"/></svg>${verified ? `<i class="conn-vt" aria-hidden="true">✓</i>` : ""}</button>
+    return `<div class="conn-ico-wrap"><button type="button" class="conn-ico" data-conn="${esc(l.provider)}" aria-expanded="false" aria-controls="${popId}" aria-label="${esc(label)}" style="--pc:${CONN_TINT[l.provider] || "#C7D5E0"}"><svg viewBox="0 0 24 24" width="20" height="20" aria-hidden="true"><path fill="currentColor" d="${path}"/></svg></button>
       <div class="conn-pop" id="${popId}" role="dialog" aria-label="${esc(nm)}" hidden>
         <div class="conn-pop-h"><b>${esc(nm)}</b>${verified ? `<span class="conn-ok">✓ Verified</span>` : `<span class="conn-linked">Linked</span>`}</div>
         ${who && !(l.provider === "spotify" && /^\d+$/.test(who)) ? `<div class="conn-pop-name">${esc(who)}</div>` : ""}
@@ -2183,7 +2187,7 @@ pages.contact = () => {
 pages.status = () => {
   const set = (k, ok, text) => { const li = $(`#st-list [data-k="${k}"]`); li.className = ok ? "up" : "down"; $(".st-v", li).textContent = text; };
   const SEV = { minor: "Minor", major: "Major", maintenance: "Maintenance" };
-  const when = t => new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: ZONE });
+  const when = t => sepMonth(new Date(t).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: ZONE }));
   const run = async () => {
     let site = false, api_ = false, live = false;
     try { const r = await fetch("/", { cache: "no-store", method: "HEAD" }); site = r.ok; } catch (e) { /* down */ }
@@ -3464,7 +3468,7 @@ pages.admin = async () => {
   let who;
   try { who = await api("/admin/me", { keepSession: true }); } catch (e) { return; }
   document.title = "Admin · Fraglink";
-  window.FL = { api, esc, $, $$, hours, dur, since, fullDate, token, me, showErr, showOk, icon, loadIcons, initial, API };
+  window.FL = { api, esc, $, $$, hours, dur, since, fullDate, shortMonthFmt, token, me, showErr, showOk, icon, loadIcons, initial, API };
   const s = document.createElement("script");
   s.src = "/assets/admin.js?v=" + (document.querySelector('script[src*="app.js"]').src.split("v=")[1] || "");
   s.onload = () => window.FLAdmin(who);

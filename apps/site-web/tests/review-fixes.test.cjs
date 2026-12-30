@@ -69,7 +69,7 @@ test('1: tracked-only games say so and show minutes under an hour', async () => 
 test('2: every homepage game count updates, and release dates do not slip a day', () => {
   assert.match(home, /class="lead">Track your playtime across <span data-game-count>10,000\+<\/span> PC games/);
   assert.equal(home.replace(/<[^>]*data-game-count[^>]*>10,000\+<\//g, '').includes('10,000+'), false);
-  const src = between('const isDay', '/* Friends\' activity rows');
+  const src = between('const sepMonth', '/* Friends\' activity rows');
   const day = (zone, saved, value) => {
     const ctx = { ZONE: zone, SAVED0: saved, Intl, Date };
     vm.createContext(ctx);
@@ -156,7 +156,7 @@ test('8: the Playing line links icon and name together, escaped, without nesting
   ].join('\n'), ctx);
   const line = p => ctx.presenceLine({ status: 'online', session_started_at: 'x', ...p }, true).html;
   const html = line({ game_id: 'wow_forever', game_name: 'A <b> "Game"' });
-  assert.match(html, /^Playing <a class="pres-game" href="\/games\/wow-forever"><img[^>]*><span class="st-txt">A &lt;b&gt; &quot;Game&quot;<\/span><\/a><span class="tm"> · 47 min<\/span>$/);
+  assert.match(html, /^<span class="st-verb">Playing <\/span><a class="pres-game" href="\/games\/wow-forever"><img[^>]*><span class="st-txt">A &lt;b&gt; &quot;Game&quot;<\/span><\/a><span class="tm"> · 47 min<\/span>$/);
   for (const p of [{ game_id: 'unlisted', game_name: 'x' }, { game_name: 'x' }]) assert.doesNotMatch(line(p), /<a /);
 
   // Only the home card and the profile header use it, and neither wraps it in a link.

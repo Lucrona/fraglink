@@ -38,7 +38,9 @@ test('round 2 profile, home, games and news listing rules are in the site', () =
   assert.match(app, /pane === "media" \? miniprofile/);
   assert.doesNotMatch(app, /\$\{details\}\$\{gprefCard\}\$\{mini\}\$\{linkedCard\}/);
   assert.match(app, /Member since " \+ fullDate.format\(new Date\(p.member_since\)\) : "", p.friend_count/);
-  assert.match(app, /class="conn-vt"/);
+  assert.doesNotMatch(app, /conn-vt/);
+  assert.match(app, /<span class="conn-ok">✓ Verified<\/span>/);
+  assert.match(app, /<span class="conn-linked">Linked<\/span>/);
   assert.match(app, /stabs-wrap/);
   assert.match(css, /\.news\.news-one/);
   assert.match(css, /grid-template-columns:68px 1fr/);
