@@ -94,8 +94,42 @@ fn token(app: &AppHandle) -> Option<String> {
     })
 }
 
+/// Shown on the sign-in form when a saved sign-in can't be read on this PC.
+const SIGN_IN_AGAIN: &str = "Please sign in again.";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Session {
+    SignedOut,
+    SignedIn,
+    /// A token is stored but can't be decrypted: signed out, and say why.
+    Unreadable,
+}
+
+/// Decided from the stored setting alone and never written back, so it can't race with (or
+/// undo) a sign-in that is saving a new token. No network: being offline changes nothing.
+fn session_of(stored: Option<&str>) -> Session {
+    match stored {
+        None | Some("") => Session::SignedOut,
+        Some(s) if secret::unprotect(s).is_some() => Session::SignedIn,
+        Some(_) => Session::Unreadable,
+    }
+}
+
+/// The message under the sign-in form (and in Options).
+fn shown_error(session: Session, saved: Option<String>) -> Option<String> {
+    match session {
+        Session::Unreadable => Some(SIGN_IN_AGAIN.to_string()),
+        _ => saved,
+    }
+}
+
+fn session(app: &AppHandle) -> Session {
+    session_of(setting(app, keys::TOKEN).as_deref())
+}
+
+/// True only with a token that can actually be used.
 pub fn signed_in(app: &AppHandle) -> bool {
-    setting(app, keys::TOKEN).is_some()
+    session(app) == Session::SignedIn
 }
 
 /// An authenticated client, or None when signed out.
@@ -156,13 +190,15 @@ pub fn view(app: &AppHandle) -> SyncView {
     let pending = 0;
     let pairing = st.sync.pairing.lock_ok().clone();
     let pairing_error = st.sync.pairing_error.lock_ok().clone();
+    // one read, so the flag and the message always agree
+    let session = session(app);
     SyncView {
-        signed_in: token(app).is_some(),
+        signed_in: session == Session::SignedIn,
         server: server(app),
         user: setting(app, keys::USER),
         pending,
         last_ok: setting(app, keys::LAST_OK).and_then(|v| v.parse().ok()),
-        last_error: setting(app, keys::LAST_ERROR),
+        last_error: shown_error(session, setting(app, keys::LAST_ERROR)),
         pairing,
         pairing_error,
     }
@@ -557,6 +593,29 @@ mod server_default_tests {
         assert_eq!(announcement_toast(&v, Some("7")).unwrap().game_id, "");
         assert!(announcement_toast(&serde_json::json!({"announcement": null}), None).is_none());
     }
+    #[test]
+    fn only_a_readable_token_counts_as_signed_in() {
+        assert_eq!(session_of(None), Session::SignedOut);
+        assert_eq!(session_of(Some("")), Session::SignedOut);
+        let good = secret::protect("token-123");
+        assert_eq!(session_of(Some(&good)), Session::SignedIn);
+        for bad in ["nonsense", "plain:!!!", "dpapi:AAAA"] {
+            assert_eq!(session_of(Some(bad)), Session::Unreadable, "{bad}");
+        }
+    }
+
+    #[test]
+    fn unreadable_token_asks_to_sign_in_again() {
+        let saved = Some("network is down".to_string());
+        assert_eq!(
+            shown_error(Session::Unreadable, saved.clone()).as_deref(),
+            Some("Please sign in again.")
+        );
+        // otherwise the saved message is passed through untouched
+        assert_eq!(shown_error(Session::SignedIn, saved.clone()), saved);
+        assert_eq!(shown_error(Session::SignedOut, None), None);
+    }
+
     #[test]
     fn legacy_localhost_migrates_unless_signed_in() {
         assert_eq!(pick_server(None, false), DEFAULT_SERVER);
