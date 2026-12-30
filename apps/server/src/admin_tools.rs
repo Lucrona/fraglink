@@ -97,6 +97,52 @@ fn category(c: Option<&str>) -> Category {
     }
 }
 
+/// The private category an item's text marks itself with, if any. Only ever private.
+/// Mirrors the Discord poster's rule: any "[tag]" that isn't a public category, isn't a
+/// Markdown link and isn't a task-list box marks the item, and so does a leading
+/// "Security:"-style label naming a private area.
+fn marked_private(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut from = 0;
+    while let Some(open) = lower[from..].find('[') {
+        let start = from + open + 1;
+        let Some(len) = lower[start..].find(']') else {
+            break;
+        };
+        let end = start + len;
+        from = end + 1;
+        let tag = lower[start..end].trim();
+        let link = bytes.get(end + 1) == Some(&b'(');
+        if link || matches!(tag, "" | "x" | "feature" | "improvement" | "fix") {
+            continue;
+        }
+        return Some(private_name(tag));
+    }
+    let label = lower.trim_start_matches(['*', '_', ' ']);
+    if let Some(colon) = label.find(':') {
+        let word = label[..colon].trim_end_matches(['*', '_', ' ']);
+        if matches!(
+            word,
+            "server" | "infrastructure" | "security" | "deploy" | "admin" | "hq" | "internal"
+        ) {
+            return Some(private_name(word));
+        }
+    }
+    None
+}
+
+fn private_name(tag: &str) -> &'static str {
+    match tag {
+        "server" => "server",
+        "infrastructure" => "infrastructure",
+        "security" => "security",
+        "deploy" => "deploy",
+        "admin" | "hq" => "admin",
+        _ => "uncategorised",
+    }
+}
+
 /// Whether a section shows any words. Markdown such as `---` or a bare link definition
 /// renders to nothing, and must not leave an empty heading or entry.
 fn visible(items: &[String], format: Option<&str>) -> bool {
@@ -457,9 +503,16 @@ async fn changelog_save(
             }
         };
         let text = i.text.trim().trim_start_matches(['-', '*', '•', ' ']);
-        if !text.is_empty() {
-            list.push(if md { format!("- {text}") } else { text.into() });
+        if text.is_empty() {
+            continue;
         }
+        // A tag can only make an item more private: "[security]" or "[secrurity]" in a
+        // "fix" item keeps it out of the public entry.
+        if let Some(c) = marked_private(text) {
+            private.get_or_insert_default().push((c, text.into()));
+            continue;
+        }
+        list.push(if md { format!("- {text}") } else { text.into() });
     }
     for i in r.private.unwrap_or_default() {
         let c = match category(i.category.as_deref()) {
@@ -1293,5 +1346,22 @@ mod tests {
         assert!(super::banned_words("Now like XFire"));
         assert!(super::banned_words("xf1re"));
         assert!(!super::banned_words("Friends list loads faster"));
+    }
+
+    #[test]
+    fn tags_in_public_items_only_make_them_private() {
+        let m = super::marked_private;
+        assert_eq!(m("[security] Rotate signing credentials"), Some("security"));
+        assert_eq!(
+            m("[fix] [secrurity] Rotate signing credentials"),
+            Some("uncategorised")
+        );
+        assert_eq!(m("Rotate signing credentials [HQ]"), Some("admin"));
+        assert_eq!(m("**Server:** rotate signing credentials"), Some("server"));
+        assert_eq!(m("[Internal] notes"), Some("uncategorised"));
+        assert_eq!(m("[fix] Shown to players"), None);
+        assert_eq!(m("See [the guide](https://playfraglink.com/help)"), None);
+        assert_eq!(m("Friends list loads faster"), None);
+        assert_eq!(m("Playtime: shown in minutes"), None);
     }
 }

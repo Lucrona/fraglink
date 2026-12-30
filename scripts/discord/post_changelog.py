@@ -9,8 +9,8 @@ category) is appended to the operator's private log and never sent anywhere.
 
 JSON: {"key": "optional", "title": "Fraglink website · 30 December 2026",
        "items": [{"category": "feature", "text": "..."}]}
-Markdown (GitHub release notes): headings decide the category, "- [security] text" overrides,
-but a tag never makes anything under a private or unknown heading public.
+Markdown (GitHub release notes): headings decide the category. A bullet is public only under a
+public heading, or tagged public before any heading. Tags and odd Markdown only make things private.
 
 This repository copy is the source; /workspace/srv/discord/post_changelog.py must be identical.
 
@@ -24,12 +24,14 @@ import argparse
 import contextlib
 import fcntl
 import hashlib
+import html
 import http.client
 import json
 import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.request
 
@@ -50,11 +52,22 @@ HEADINGS = {
     "security": "security", "infrastructure": "infrastructure", "server": "server",
     "internal": "uncategorised", "deploy": "deploy", "admin": "admin", "hq": "admin",
 }
-# A heading naming any of these keeps everything beneath it private, subheadings included.
+# A heading or label naming any of these marks what it covers as private.
 PRIVATE_HEADING = re.compile(r"\b(security|infrastructure|server|internal|deploy\w*|admin|hq)\b")
+# Headings that only wrap the sections: the file's title and version lines. Any other heading
+# that isn't a public one keeps its subheadings private too.
+WRAPPER = re.compile(
+    r"^(?:changelog|release notes|\[?unreleased\]?|(?:release )?\[?v?\d+(?:\.\d+)+"
+    r"(?:-[0-9a-z.]+)?\]?(?: ?(?:[-\u2013\u2014] ?|\()\d{4}-\d{2}-\d{2}\)?)?)$")
 
-# A leading "[tag]", known or not, possibly in bold or code. A Markdown link isn't one.
-TAG = re.compile(r"^[*_`~]*\[([^\]]*)\](?!\((?:https?://|/|#))[*_`~]*:?\s*(.*)$")
+# A leading "[tag]", known or not, possibly in bold, code or after punctuation or an emoji.
+# A Markdown link isn't one.
+TAG = re.compile(r"^(?:[^\w\[\]]|_)*\[+([^\[\]]*)\]+(?!\((?:https?://|/|#))[*_`~]*:?\s*")
+ANY_TAG = re.compile(r"\[([^\[\]]*)\](?!\((?:https?://|/|#))")
+# "Security: ..." or a bullet that is only the word
+LABEL = re.compile(
+    r"^(?:[^\w]|_)*(security|infrastructure|server|internal|deploy|deployment|admin|hq)"
+    r"(?:[^\w:]|_)*(?::|$)", re.I)
 
 # The old service is never named in public.
 # At least every spelling fl_discord's cleaner catches, and repeated separators.
@@ -73,8 +86,26 @@ TECHNICAL = re.compile(
     r"|\bbackups?\b|\bpostgres\w*|\bsqlx\b|\bcaddy\b|\bnginx\b|\bcloudflare\b|\bsystemd\b",
     re.I,
 )
+
+# Markdown, line by line.
 # A code fence, possibly opened on a list item's own line.
 FENCE = re.compile(r"^(\s*)((?:(?:[-*+]|\d+[.)])\s+)*)(`{3,}|~{3,})(.*)$")
+HEADING = re.compile(r"^ {0,3}(#{1,6})[ \t]+(.*)$")
+BOLD_HEADING = re.compile(r"^()\*\*([^*]+)\*\*:?\s*$")
+# Not headings in Markdown, but read as one: "###Security", 7 #s, indented, quoted.
+# "#12" is a reference, not a heading.
+LOOSE_HEADING = re.compile(r"^[ \t>]*(?:(?:[-*+]|\d+[.)])[ \t]+(?=#+[ \t]))?(#+)(?![#\d])(.*)$")
+UNDERLINE = re.compile(r"^[ \t]*(=+|-+)[ \t]*$")
+THEMATIC = re.compile(r"^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$")
+LIST_ITEM = re.compile(r"^[ \t]*(?:[-*+]|\d{1,9}[.)])[ \t]+")
+# a dash bullet, or an indented one that may also be numbered
+BULLET = re.compile(r"^((?=[-*+])|[ \t]+)(?:[-*+]|(?<=[ \t])\d+[.)])[ \t]+(.*)$")
+CONTAINER = re.compile(r"^(?:[ \t>]|(?:[-*+]|\d+[.)])[ \t]+)*")
+HTML_LINE = re.compile(r"<(?:/?[A-Za-z][A-Za-z0-9-]*(?=[ \t/>]|$)|[!?](?!--))")
+HTML_SECTION = re.compile(r"<(?:h[1-6]|pre|script|style|textarea|details|summary|table)\b", re.I)
+HTML_HEADING = re.compile(r"<h([1-6])\b[^>]*>(.*?)(?=</h\1|<h[1-6]\b|$)", re.I)
+RAW_TAG = re.compile(r"<(pre|script|style|textarea)\b", re.I)
+COMMENT = re.compile(r"<!--(?:-?>|.*?-->)")
 
 
 class Unsure(Exception):
@@ -100,6 +131,8 @@ def split(items, strict=False, warn=lambda m: None):
         if not text:
             continue
         if category in PUBLIC:
+            category = _marked_private(text) or category  # "[security]" in a "fix" item
+        if category in PUBLIC:
             why = None
             if BANNED.search(text):
                 why = "names another service"
@@ -117,117 +150,343 @@ def split(items, strict=False, warn=lambda m: None):
 
 
 def _heading_name(title):
-    return " ".join(re.sub(r"[^a-z ]", " ", title.lower()).split())
+    """A heading's words, lower case. Only emphasis, closing #s and a colon are ignored, so
+    "Fixes (staff)" is not "Fixes"."""
+    title = re.sub(r"\]\(https?://[^)\s]*\)", "]", title.strip())
+    title = re.sub(r"[ \t]+#+$", "", title)
+    return " ".join(title.strip("*_ \t").rstrip(":").strip("*_ \t").lower().split())
+
+
+def _plain(text):
+    """Text as a reader sees it, for spotting tags and headings: entities and escapes resolved,
+    look-alike widths folded, invisible characters dropped."""
+    text = unicodedata.normalize("NFKC", html.unescape(text))
+    text = "".join(c if c == "\t" or not c.isspace() else " "
+                   for c in text if unicodedata.category(c) != "Cf")
+    return re.sub(r"\\(?=[\[\]#<>*_`~-])", "", text)
+
+
+def _leading_tags(text):
+    """(categories of the "[tag]"s the text starts with, the text after them)."""
+    found = []
+    while True:
+        m = TAG.match(text)
+        if not m:
+            return found, text
+        found.append(_category(m[1]))
+        text = text[m.end():]
+
+
+def _marked_private(text):
+    """The private category that text marks itself with, or None. Never a public one."""
+    plain = re.sub(r"</?[A-Za-z][^<>]*>", "", _plain(text))
+    tags, words = _leading_tags(plain)
+    if "uncategorised" in tags:
+        return "uncategorised"
+    for c in tags:
+        if c in PRIVATE:
+            return c
+    # a private tag further along, or a "Security:" label in front
+    named = [m for m in ANY_TAG.findall(plain) if PRIVATE_HEADING.search(m.lower())]
+    label = LABEL.match(words)
+    if named or label:
+        word = (named[0] if named else label[1]).strip().lower()
+        return word if word in PRIVATE else "uncategorised"
+    return None
+
+
+def _label_like(line, continuing):
+    """Whether a line that is no Markdown heading would still be read as one."""
+    s = line.strip()
+    core = s.strip("*_`~[]()=-<> \t")
+    if not core.strip(":") or HEADINGS.get(_heading_name(core)) in PUBLIC:
+        return False
+    named = PRIVATE_HEADING.search(core.lower()) and len(core.split()) <= 5
+    marked = core.endswith(":") or s.endswith(":") or bool(
+        re.match(r"^(\*\*|__|\*|_|\[).*(\*\*|__|\*|_|\]):?$", s))
+    # a wrapped line of a bullet needs both, or "join a\n  game server" would count
+    return bool(named and marked) if continuing else bool(named or marked)
 
 
 def parse_release_notes(body):
-    """Release notes in Markdown -> [(category, text)]."""
-    items = []
-    # current is None before the first heading; sticky = (heading level, category)
-    current, sticky = None, None
-    para = None  # where the paragraph being read starts in items
+    """Release notes in Markdown -> [(category, text)], failing closed.
+
+    A bullet is public only under a recognised public heading, or with a public tag before any
+    heading. Tags, odd Markdown and anything not understood can only make things private."""
+    items = []  # [category, text]
+    current = None  # None until the first heading or anything doubtful
+    sticky = None  # (level, category): a private section; level 0 lasts to the end
     bullet = None
-    parents = []  # (column, category) of the list items the current line can be under
+    # list items the current line can be under: [column, content column, item, still open]
+    parents = []
     fence = None  # (marker, deepest column that can close it, column of its list item)
+    comment = None  # lines of an HTML comment still open
+    raw_tag = None  # <pre> and friends, until closed
+    in_html = False  # an HTML block runs to the next blank line
+    para = []  # lines of the paragraph being read
+    blank = False
 
     def flush():
         nonlocal bullet
         if bullet:
-            items.append(tuple(bullet))
+            marked = _marked_private(bullet[1])
+            if marked and bullet[0] in PUBLIC:
+                bullet[0] = marked  # in place: the items under it see this too
         bullet = None
 
-    # a comment keeps any fence lines it spans, or a block could close early
-    body = re.sub(r"<!--.*?-->", lambda m: "".join(
-        "\n" + x for x in m[0].splitlines()[1:] if FENCE.match(x)), body or "", flags=re.S)
-    for line in body.splitlines():
-        start_of_para, para = para, None
+    def hide(category="uncategorised", level=None):
+        """Make what follows private; with a level, until a heading at that level or above."""
+        nonlocal current, sticky
+        if level is not None and (not sticky or level < sticky[0]):
+            sticky = (level, category)
+        current = sticky[1] if sticky else category
+
+    def heading(level, title, strict):
+        """A heading. Only a strict one can open a public section or end a private one."""
+        nonlocal current, sticky
+        name = _heading_name(title)
+        category = HEADINGS.get(name, "uncategorised")
+        if PRIVATE_HEADING.search(name) and category not in PRIVATE:
+            category = "uncategorised"
+        wrapper = bool(WRAPPER.match(name)) and not PRIVATE_HEADING.search(name)
+        if not strict:
+            if category not in PUBLIC:
+                # a title or version line only ends "no heading yet"
+                hide(category, None if wrapper else level)
+            return
+        if sticky and level <= sticky[0]:
+            sticky = None
+        if sticky:
+            current = sticky[1]
+        else:
+            current = category
+            if category not in PUBLIC and not wrapper:
+                sticky = (level, category)
+
+    def loose_heading(seen):
+        """Apply a heading Markdown doesn't see. Returns whether the line looks like one."""
+        found = LOOSE_HEADING.match(seen)
+        if found:
+            heading(min(len(found[1]), 7), found[2], False)
+        return bool(found)
+
+    def keep(text):
+        """A line that is not a public bullet."""
+        flush()
+        if text.strip():
+            items.append(["uncategorised", text.strip()])
+
+    def close(column):
+        """A line that is not a list item ends the lists it is not indented into."""
+        for p in parents:
+            if column == 0 or (blank and p[1] > column):
+                p[3] = False
+
+    text = (body or "").lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    for line in text.split("\n"):
+        seen = _plain(line)
+        indent = line[:len(line) - len(line.lstrip(" \t"))]
+        column = len(indent.expandtabs(4))
         found = FENCE.match(line)
         if fence:
             marker, deepest, inside = fence
-            column = len(line[:len(line) - len(line.lstrip())].expandtabs(4))
             if line.strip() and column < inside:
                 # the list item ended without closing its block: nothing after it is public
                 fence = (marker, -1, inside)
+            # only spaces and tabs may surround a closing fence
             elif (found and not found[2] and found[3].startswith(marker)
-                    and not found[4].strip() and column <= deepest):
+                    and not (found[1] + found[4]).strip(" \t") and column <= deepest):
                 fence = None
                 continue
-            items.append(("uncategorised", line))
+            keep(line)
             continue
+        if comment is not None:
+            loose_heading(seen)
+            if FENCE.match(line):
+                hide(level=0)  # it is unclear where such a block starts or ends
+            comment.append(line)
+            if "-->" in line:
+                rest = line.split("-->", 1)[1]
+                if "<!--" in COMMENT.sub("", rest):
+                    hide(level=0)  # opened again on the closing line
+                keep(rest)
+                comment = None
+            para = []
+            continue
+        if raw_tag:
+            loose_heading(seen)
+            if f"</{raw_tag}" in seen.lower():
+                raw_tag = None
+            keep(line)
+            para = []
+            continue
+
+        opens_line = line.lstrip().startswith("<!--")
+        if "<!--" in line:
+            line = COMMENT.sub("", line)
+            if "<!--" in line:
+                if opens_line and column < 4:
+                    keep(line.split("<!--", 1)[0])
+                    comment = [line]
+                    para = []
+                    continue
+                hide(level=0)  # a comment opened mid-line: it is unclear what it covers
+            elif opens_line and line.strip():
+                in_html = True  # the rest of a comment's own line is raw HTML
+            seen = _plain(line)
+            indent = line[:len(line) - len(line.lstrip(" \t"))]
+            column = len(indent.expandtabs(4))
+            found = FENCE.match(line)
+
+        if not seen.strip():
+            flush()
+            para, in_html, blank = [], False, True
+            continue
+        item = LIST_ITEM.match(line)
+        # odd spaces or invisible characters where Markdown expects plain indentation or a marker
+        rest = line[len(indent):]
+        if (rest[0].isspace() or unicodedata.category(rest[0]) == "Cf"
+                or (not item and LIST_ITEM.match(seen))):
+            if FENCE.match(seen):
+                hide(level=0)
+            if not loose_heading(seen) and not LIST_ITEM.match(seen) and _label_like(seen, False):
+                hide(level=7)
+            keep(line)
+            # it may be meant as a parent: what is indented under it stays private
+            parents[:] = [[0, 2, items[-1], True]]
+            para, blank = [], False
+            continue
+
+        if in_html and found:
+            hide(level=0)  # raw HTML to Markdown, so the next fence would be misread as closing it
         # backticks later on the line make it inline code, not a fence
         if found and not (found[3][0] == "`" and "`" in found[4]):
-            column = len((found[1] + found[2]).expandtabs(4))
-            listed = found[2] or (column >= 2 and parents)
+            at = len((found[1] + found[2]).expandtabs(4))
+            listed = found[2] or (at >= 2 and parents)
             # 4+ spaces outside a list is an indented code block, not a fence
-            if listed or column < 4:
+            if listed or at < 4:
                 flush()
-                fence = (found[3], column + 3 if listed else 3, column if listed else 0)
+                if not found[2]:
+                    close(at)
+                fence = (found[3], at + 3 if listed else 3, at if listed else 0)
+                para, blank = [], False
                 continue
-        head = re.match(r"^\s{0,3}(#{1,6})\s+(.*)$", line) or re.match(r"^()\*\*([^*]+)\*\*:?\s*$", line)
-        # A paragraph underlined with === or --- is a heading too. This is only used to make
-        # things more private: it never names a public category or ends a private section.
-        under = None
-        if start_of_para is not None and not sticky:
-            under = re.match(r"^ {0,3}(=+|-+)\s*$", line)
-            title = " ".join(text for _, text in items[start_of_para:])
-            if HEADINGS.get(_heading_name(title)) in PUBLIC:
-                under = None
-        if head or under:
+
+        if HTML_LINE.match(CONTAINER.sub("", seen)) or HTML_SECTION.search(seen):
             flush()
-            column = len(line) - len(line.lstrip())
-            parents = [p for p in parents if p[0] < column]
-            if under:
-                level = 1 if under[1][0] == "=" else 2
-                del items[start_of_para:]
-            else:
-                level, title = len(head[1]) or 7, head[2]
-            name = _heading_name(title)
-            if sticky and level <= sticky[0]:
-                sticky = None
-            if sticky:
-                current = sticky[1]
-            else:
-                current = HEADINGS.get(name, "uncategorised")
-                if PRIVATE_HEADING.search(name):
-                    current = current if current in PRIVATE else "uncategorised"
-                    sticky = (level, current)
+            close(column)
+            hide()
+            for level, title in HTML_HEADING.findall(seen):
+                heading(int(level), re.sub(r"<[^>]*>", "", title), False)
+            opened = RAW_TAG.search(seen)
+            if opened and f"</{opened[1].lower()}" not in seen.lower():
+                raw_tag = opened[1].lower()
+            in_html = True
+        if in_html:
+            loose_heading(seen)
+            keep(line)
+            para, blank = [], False
             continue
-        # numbers only mark a list item when indented under a bullet
-        start = re.match(r"^()[-*+]\s+(.*)$", line) or re.match(r"^(\s+)(?:[-*+]|\d+[.)])\s+(.*)$", line)
-        nested = bool(start and start.group(1))
-        item = re.match(r"^(\s*)(?:[-*+]|\d+[.)])\s", line)
+
+        head = HEADING.match(line) or BOLD_HEADING.match(line)
+        # a heading indented into a list item can only make things private
+        if head and not any(p[3] and column >= p[1] for p in parents):
+            flush()
+            parents[:] = [p for p in parents if p[0] < column]
+            heading(len(head[1]) or 7, head[2], True)
+            para, blank = [], False
+            continue
+        if loose_heading(seen):
+            close(column)
+            keep(line)
+            para, blank = [], False
+            continue
+        # A line underlined with === or --- is a heading too, but only ever a private one.
+        under = UNDERLINE.match(seen)
+        if under and (para or (bullet and column >= 2)):
+            if para:
+                title = " ".join(para)
+                del items[-len(para):]  # it is the heading, not a note
+            else:
+                title = bullet[1]
+                bullet[0] = _marked_private(title) or "uncategorised"
+            flush()
+            heading(1 if under[1][0] == "=" else 2, title, False)
+            para, blank = [], False
+            continue
+        if THEMATIC.match(line):
+            flush()
+            close(column)
+            para, blank = [], False
+            continue
+
+        content = 0
         if item:
-            column = len(item[1].expandtabs(4))
+            content = len(item[0].expandtabs(4))
+            marker_end = len(item[0].rstrip().expandtabs(4))
+            if content - marker_end > 4:  # Markdown then counts only one of the spaces
+                content = marker_end + 1
             while parents and parents[-1][0] >= column:
                 parents.pop()
-            if not start:  # an unindented numbered item: kept private, so its children are too
-                parents.append((column, "uncategorised"))
-        tag = TAG.match(start.group(2)) if start else None
-        # an indented bullet joins the one above, unless it has a tag of its own
-        if start and (tag or not nested):
+            base = max((p[1] for p in parents if p[3]), default=0)
+            if column >= base + 4:  # an indented code block, however much it looks like a list
+                keep(line)
+                parents.append([column, content, items[-1], True])
+                para, blank = [], False
+                continue
+        # numbers only mark a list item when indented under a bullet
+        start = BULLET.match(line)
+        nested = bool(start and start[1])
+        tags, words = _leading_tags(start[2]) if start else ([], "")
+        marked = _marked_private(start[2]) if start else None
+        # an indented bullet joins the one above, unless it has a tag or a mark of its own
+        if start and (tags or marked or not nested):
             flush()
-            category, text = current or "uncategorised", start.group(2)
-            if tag:
-                category, text = _category(tag.group(1)), tag.group(2)
-                if sticky:
-                    category = sticky[1]
-                elif parents and parents[-1][1] not in PUBLIC:
-                    category = parents[-1][1]  # nothing under a private bullet goes public
-                elif current and current not in PUBLIC and category in PUBLIC:
-                    # nor does a tag under a private or unknown heading; with no heading
-                    # at all, the tag is the only category there is, so it counts
-                    category = current
-            bullet = [category, text]
-            parents.append((column, category))
-        elif bullet and line[:1] in (" ", "\t") and line.strip():
-            bullet[1] += " " + line.strip().lstrip("-*+ ")
+            if sticky:
+                category = sticky[1]
+                # a tag can name the kind of private note, never publish it
+                if marked and category == "uncategorised":
+                    category = marked
+            elif parents and parents[-1][2][0] not in PUBLIC:
+                category = parents[-1][2][0]  # nothing under a private bullet goes public
+            elif marked:
+                category = marked
+            elif current is not None and current not in PUBLIC:
+                category = current
+            elif tags:
+                category = tags[0]
+            else:
+                category = current or "uncategorised"
+            bullet = [category, words]
+            items.append(bullet)
+            parents.append([column, content, bullet, True])
+            para = []
+        elif bullet and line[:1] in (" ", "\t"):
+            if _label_like(seen, True):
+                hide(level=7)
+                keep(line)
+            else:
+                joined = line.strip().lstrip("-*+ ")
+                marked = _marked_private(joined)
+                if marked and bullet[0] in PUBLIC:
+                    bullet[0] = marked
+                bullet[1] += " " + joined
+        elif item and not start:  # an unindented numbered item: private, and so are its children
+            keep(line)
+            parents.append([column, content, items[-1], True])
+            para = []
         else:
-            flush()
-            if line.strip():
-                para = len(items) if start_of_para is None else start_of_para
-                items.append(("uncategorised", line.strip()))
+            if not item:
+                close(column)
+                if _label_like(seen, False):
+                    hide(level=7)
+            keep(line)
+            para.append(line.strip())
+        blank = False
     flush()
-    return items
+    if comment is not None:  # never closed: all of it stays private
+        items += [["uncategorised", x.strip()] for x in comment if x.strip()]
+    return [tuple(i) for i in items]
 
 
 def messages(title, public, limit=LIMIT):
@@ -306,6 +565,8 @@ def append_private(path, key, title, private):
     with open(path, "a", encoding="utf-8") as f:
         f.write(f"\n## {title or 'Changelog'} ({key}, logged {time.strftime('%Y-%m-%d')})\n\n")
         f.writelines(f"- [{c}] {t}\n" for c, t in private)
+        f.flush()
+        os.fsync(f.fileno())  # the state file records it as logged, so it must be on disk
 
 
 def webhook_sender(url, agent="changelog-poster/1.0"):

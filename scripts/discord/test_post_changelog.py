@@ -69,7 +69,6 @@ class Split(unittest.TestCase):
             "~~~\n    ~~~\n- SECRET\n~~~",
             "- ~~~\n  - SECRET\n  ~~~",
             "1. ```\n   - SECRET\n   ```",
-            "<!--\n~~~\n-->\n- SECRET\n~~~",
             "~~~\n<!--\n~~~\n-->",
             "    ```\n```\n- SECRET\n```",
             "  ~~~\n     ~~~\n- SECRET\n~~~",
@@ -78,9 +77,10 @@ class Split(unittest.TestCase):
             public, private = pc.split(
                 pc.parse_release_notes(f"### Features\n{block}\n- Shown"), strict=True)
             self.assertEqual(public, {"Features": ["Shown"]}, block)
-        # never closed, or closed only after its list item ended
+        # never closed, closed only after its list item ended, or unclear where it is. The
+        # comment case used to expect "Shown" to be public, but Markdown puts it in a code block.
         for block in ["~~~\n- SECRET", "```\n- SECRET\n~~~", "- ~~~\n- a\n~~~\n- SECRET",
-                      "- a\n  ~~~\n- b\n~~~\n- SECRET"]:
+                      "- a\n  ~~~\n- b\n~~~\n- SECRET", "<!--\n~~~\n-->\n- SECRET\n~~~"]:
             public, _ = pc.split(pc.parse_release_notes(f"### Features\n{block}"), strict=True)
             self.assertNotIn("SECRET", str(public), block)
 
@@ -122,11 +122,17 @@ class Split(unittest.TestCase):
 
     def test_public_subheadings_work_under_wrapper_headings(self):
         for wrapper in ["# Changelog", "## [Unreleased]", "## [0.3.0-beta.11.4] - 2026-12-25",
-                        "Release 1.2\n===========", "## Secrurity"]:
+                        "Release 1.2\n==========="]:
             notes = f"{wrapper}\n### New\n- A\n### Changes\n- B\n### Fixes\n- [fix] C"
             public, private = pc.split(pc.parse_release_notes(notes), strict=True)
             self.assertEqual(public, {"Features": ["A"], "Improvements": ["B"], "Fixes": ["C"]}, wrapper)
             self.assertEqual(private, [], wrapper)
+
+    def test_unknown_headings_keep_their_subheadings_private(self):
+        # "## Secrurity" above "### Fixes" used to publish, which wasn't fail-closed
+        for heading in ["## Secrurity", "## Staff only", "## Fixes (staff)", "## 1.2 security",
+                        "Secrurity\n===", "<h2>Secrurity</h2>", "<h2>\nSecrurity\n</h2>"]:
+            self.assertNoLeak(f"{heading}\n\n### Fixes\n- [fix] Rotate signing credentials")
 
     def test_tag_counts_before_any_heading(self):
         public, private = pc.split(pc.parse_release_notes("- [fix] Shown\n- Untagged"))
@@ -181,6 +187,113 @@ class Split(unittest.TestCase):
             "Improvements": ["Grandchild"],
             "Fixes": ["Sibling", "Tabbed"],
         })
+
+    def assertNoLeak(self, notes):
+        public, _ = pc.split(pc.parse_release_notes(notes), strict=True)
+        self.assertNotIn("Rotate", str(public), repr(notes))
+
+    def assertNoLeakUnderFeatures(self, *bodies):
+        for body in bodies:
+            self.assertNoLeak(f"### Features\n{body}")
+
+    def test_second_tags_and_labels_make_private(self):
+        secret = "Rotate signing credentials"
+        for start in ["[fix] [security]", "[fix] [secrurity]", "[fix][server]", "**[fix]** **[admin]**",
+                      "[fix] - [security]", "[[security]]", "\\[security\\]", "&#91;security&#93;",
+                      "［security］", "[secu\u200brity]", "\u200b[security]", "<b>[security]</b>",
+                      "Security:", "**Server:**", "[fix] HQ:"]:
+            self.assertNoLeakUnderFeatures(f"- {start} {secret}")
+        for notes in [f"- {secret} [security]", f"- {secret}\n  [secrurity] too",
+                      f"- {secret}\n  and more [server]", f"- Internal\n  - [fix] {secret}",
+                      f"- **Security**\n  - {secret}", f"- [fix] [security] P\n  - [fix] {secret}"]:
+            self.assertNoLeakUnderFeatures(notes)
+        public, _ = pc.split([("fix", f"[security] {secret}"), ("fix", f"[secrurity] {secret}")])
+        self.assertEqual(public, {})
+
+    def test_tabs_and_mixed_indentation(self):
+        child = "- [fix] Rotate signing credentials"
+        for indent in ["\t", " \t", "  \t", "\t  ", "\t\t", "    "]:
+            self.assertNoLeakUnderFeatures(f"- [security] P\n{indent}{child}",
+                                           f"- P\n  - [security] Q\n{indent}\t{child}")
+
+    def test_fences_of_every_shape(self):
+        secret = "- [fix] Rotate signing credentials"
+        for mark in ["```", "~~~", "`````", "~~~~~~~"]:
+            self.assertNoLeakUnderFeatures(
+                f"{mark}\n{secret}\n{mark}", f"{mark} sh title\n{secret}\n{mark}",
+                f"   {mark}\n{secret}\n   {mark}", f"- a\n\n  {mark}md\n  {secret}\n  {mark}",
+                f"{mark}\n{secret}", f"{mark}\n{mark}\u00a0\n{secret}", f"{mark}\n\u00a0{mark}\n{secret}",
+                f"\u00a0{mark}\n{mark}\n{secret}\n{mark}",
+                f"<div>\n{mark}\n\n{mark}\n### Fixes\n{secret}\n{mark}")
+
+    def test_indented_code_is_private(self):
+        secret = "[fix] Rotate signing credentials"
+        for body in [f"\n    - {secret}", f"\t- {secret}", f"\n\t- {secret}",
+                     f"- A\n\nText\n\n    - {secret}", f"- A\n\n          - {secret}",
+                     f"-      x\n\n        - {secret}"]:
+            self.assertNoLeakUnderFeatures(body)
+        self.assertNoLeak(f"    - {secret}")
+
+    def test_setext_headings_only_make_private(self):
+        secret = "- [fix] Rotate signing credentials"
+        for heading in ["Secrurity\n===", "Secrurity\n---", "**Secrurity** notes\n---",
+                        "- Secrurity\n  ---"]:
+            self.assertNoLeakUnderFeatures(f"\n{heading}\n{secret}")
+        for heading in ["### Security\nFeatures\n===", "### Secrurity\n\nFixes\n---",
+                        "## [Unreleased]\nFixes\n==="]:
+            self.assertNoLeak(f"{heading}\n{secret}")
+
+    def test_comments(self):
+        secret = "- [fix] Rotate signing credentials"
+        for body in [f"<!--\n{secret}", f"<!--\n{secret}\n-->", f"<!--\n\n{secret}",
+                     f"  <!-- note\n{secret}", f"- A <!--\n{secret}", f"text <!--\n\n{secret}",
+                     f"<!-- x -->{secret}", f"<!--\n--> <!--\n{secret}",
+                     f"<!--\n### Security\n-->\n{secret}"]:
+            self.assertNoLeakUnderFeatures(body)
+        self.assertNoLeak(f"<!--\n{secret}")
+        self.assertNoLeak(f"### Security\n<!--\n### Fixes\n-->\n{secret}")
+        public, _ = pc.split(pc.parse_release_notes(
+            "<!-- generated -->\n\n### Fixes\n<!-- a\nb -->\n- Shown <!-- c -->"), strict=True)
+        self.assertEqual(public, {"Fixes": ["Shown"]})
+
+    def test_html(self):
+        secret = "- [fix] Rotate signing credentials"
+        for body in [f"<pre>\n{secret}\n</pre>", f"<pre>\n\n{secret}", f"- A\n<div>\n{secret}\n</div>",
+                     f"<h3>Security</h3>\n\n{secret}", f"- <h3>Security</h3>\n{secret}",
+                     f"<h2>Secrurity</h2>\n\n### Fixes\n{secret}", f"<b>Security</b>\n{secret}",
+                     f"<details><summary>Security</summary>\n\n{secret}\n</details>"]:
+            self.assertNoLeakUnderFeatures(body)
+        self.assertNoLeak(f"<div>\n{secret}")
+        self.assertNoLeak(f"### <span>Security</span>\n{secret}")
+
+    def test_lines_read_as_headings_only_make_private(self):
+        secret = "- [fix] Rotate signing credentials"
+        for heading in ["###Security", "####### Security", "    ### Security", "\t### Security",
+                        "> ### Security", "- ### Security", "###\u00a0Security", "\u00a0\u00a0### Security",
+                        "\u200b### Security", "### Secu\u200brity", "\ufeff\u200b### Security",
+                        "＃＃＃ Security", "Security:", "__Security__", "**Security:**", "[Internal]",
+                        "Server notes"]:
+            self.assertNoLeakUnderFeatures(f"{heading}\n{secret}")
+            self.assertNoLeak(f"### Security\n{heading.replace('Security', 'Fixes')}\n{secret}")
+        self.assertNoLeak(f"    ## [Unreleased]\n{secret}")
+
+    def test_odd_spaces_in_a_parent_keep_children_private(self):
+        child = "\n  - [fix] Rotate signing credentials"
+        for parent in ["\u00a0- [security] P", "-\u00a0[security] P", "\u200b- [security] P"]:
+            self.assertNoLeakUnderFeatures(parent + child)
+
+    def test_line_endings(self):
+        notes = "### Features\n- Shown\n### Security\n- [fix] Rotate signing credentials"
+        for end in ["\r\n", "\r"]:
+            public, _ = pc.split(pc.parse_release_notes(notes.replace("\n", end)), strict=True)
+            self.assertEqual(public, {"Features": ["Shown"]}, repr(end))
+
+    def test_the_real_changelog_still_has_public_notes(self):
+        with open(os.path.join(os.path.dirname(__file__), "..", "..", "CHANGELOG.md"),
+                  encoding="utf-8") as f:
+            section = f.read().split("## [0.3.0-beta.11.4]")[1].split("\n## [")[0]
+        public, _ = pc.split(pc.parse_release_notes(section), strict=True)
+        self.assertEqual(sorted(public), ["Features", "Fixes", "Improvements"])
 
     def test_oversized_lines_are_split_not_cut(self):
         words = " ".join(f"word{i}" for i in range(700))

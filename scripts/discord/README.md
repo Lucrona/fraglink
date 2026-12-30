@@ -22,18 +22,38 @@ python3 -m unittest discover -s scripts/discord                  # offline tests
 Categories are `feature`, `improvement` and `fix` (public), and `server`, `infrastructure`,
 `security`, `deploy` and `admin` (private). A missing or misspelt one is private.
 
-Markdown input (release notes) takes its categories from the headings: New / Added / Features,
-Changed / Changes / Improved / Improvements, and Fixed / Fixes / Bug are public. Security,
-Infrastructure, Server, Internal, Deploy, Admin, HQ and any other heading are private. A bullet
-under a public heading that reads as technical or staff-only is also kept private, with a
-warning, so check `--dry-run` first. `- [security] text` sets one bullet's category; an unknown tag
-such as `[secrurity]` makes the bullet private. A tag never makes a bullet public under a private or
-unknown heading (`### Secrurity`, or a tagged bullet directly under `## [Unreleased]`). A recognised
-public subheading such as `### Fixes` under an unknown heading works as usual, and before the first
-heading a bullet's tag is its category.
+Markdown input (release notes) **fails closed**: a bullet is public only if it is under a public
+heading, or has a public tag (`[feature]`, `[improvement]`, `[fix]`) and comes before any heading.
+Everything else is private. Check `--dry-run` before posting.
 
-Public text that names another service or has development wording (PR numbers, mockups,
-commit hashes and so on) is kept private with a warning.
+**Headings.** New / Added / Features, Changed / Changes / Improved / Improvements and
+Fixed / Fixes / Bug / Bugs / Bug fixes are public. They must be the whole heading
+(`### Fixes (staff)` is not `### Fixes`). Security, Infrastructure, Server, Internal, Deploy, Admin,
+HQ and any unknown heading are private, **including their subheadings**: `### Fixes` under
+`## Secrurity` stays private. Only the title and version lines (`# Changelog`, `## [Unreleased]`,
+`## [1.2.0] - 2026-12-30`, `Release 1.2`) may wrap public subheadings; a bullet directly under one
+of them is private.
+
+**Tags and labels** can only make a bullet more private. Any unknown or private tag in front
+(`[fix] [security]`, `[secrurity]`), a private tag later in the text, or a `Security:` / `Server:`
+label makes it private.
+
+**Nesting.** Nothing indented under a private bullet is public.
+
+**Markdown that only ever makes things private:**
+
+- Fenced and indented code blocks.
+- Underlined (`===`, `---`) headings, and lines a reader would take for a heading (`###Security`,
+  seven `#`s, indented or quoted headings, `Security:`, `Server notes`).
+- Odd spaces or invisible characters in indentation or markers.
+- HTML: what follows is private until the next Markdown heading, or for good after an unclosed
+  `<pre>`, `<script>`, `<style>` or `<textarea>`. This includes a tag named in inline code if it is
+  `<pre>`, `<table>`, `<details>` and the like.
+- HTML comments: closed ones are dropped. An unclosed one, one opened mid-line and left open, or
+  one containing a code fence makes the rest private.
+
+Public text that reads as technical or staff-only, names another service or has development
+wording (PR numbers, mockups, commit hashes and so on) is also kept private with a warning.
 
 ## Sending
 
