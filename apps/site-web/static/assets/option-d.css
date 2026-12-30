@@ -835,7 +835,7 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   table.gt tr.mp-row td.bar,table.gt tr.mp-row td.mp-week,table.gt tr.mp-row td.mp-last{display:none !important}
   .mp-table[data-mp-mode="week"] .mp-tot{display:none !important}
   .mp-table:not([data-mp-mode="week"]) .mp-week{display:none !important}
-  .mp-table[data-mp-mode="week"] .mp-week{display:block !important;grid-column:3;grid-row:1;text-align:right}
+  table.gt.mp-table[data-mp-mode="week"] tr.mp-row td.mp-week{display:block !important;grid-column:3;grid-row:1;text-align:right}
   .mp-row .mp-tot{grid-column:3;grid-row:1;text-align:right;font-variant-numeric:tabular-nums;min-width:64px}
   table.gt tr.mp-row td.g a.glink,table.gt tr.mp-row td.g .glink{white-space:normal !important;display:inline !important;text-align:left}
   .mp-sub{display:block;margin:0;padding:0 0 2px;font-size:13px;font-weight:400;line-height:1.35;color:#9A9CA0}

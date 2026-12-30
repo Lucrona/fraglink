@@ -22,7 +22,7 @@ def seg(*labels):
 
 GAME = '<span class="gi ic sk"></span><a class="sk">Game name here</a>'
 
-MP_ROW = (f'<tr class="mp-row"><td class="rk">{sk("00")}</td><td class="g">{GAME}<span class="mp-sub">{sk("00 h · past 7 days · 00 Dec")}</span></td>'
+MP_ROW = (f'<tr class="mp-row"><td class="rk">{sk("00")}</td><td class="g">{GAME}<span class="mp-sub">{sk("00 Dec")}</span></td>'
           f'<td class="bar"><div class="hb"></div></td><td class="n mp-week">{sk("0.0 h")}</td><td class="n mp-tot">{sk("000 h")}</td><td class="n mp-last">{sk("00 Dec")}</td></tr>')
 
 MOST_PLAYED = card("Most played",
