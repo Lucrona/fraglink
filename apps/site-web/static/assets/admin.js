@@ -1395,27 +1395,44 @@ const CL = { offset: 0, q: "" };
 const clLines = v => v.split("\n").map(l => l.replace(/^\s*[-*•]\s*/, "").trim()).filter(Boolean);
 const clLabel = d => { const t = new Date(d + "T00:00:00"); return isNaN(t) ? d : t.toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }); };
 function clPreview(e) {
-  const list = (h, items, html) => items.length ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
-  return `<section class="panel"><h2><span class="tab"><span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(clLabel(e.date))}</span></h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("New", e.new, e.new_html)}${list("Changes", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}${e.new.length + e.changes.length + e.fixes.length ? "" : `<p class="dimt">Add at least one line.</p>`}</div></section>`;
+  const list = (h, items, html) => items.length && html !== "" ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
+  return `<section class="panel"><h2><span class="tab"><span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(clLabel(e.date))}</span></h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}${e.new.length + e.changes.length + e.fixes.length ? "" : `<p class="dimt">Nothing public yet. An entry with only private notes isn't shown to anyone outside staff.</p>`}</div></section>`;
 }
+/* Public text only: private notes are never part of it. Empty when there's nothing public. */
 function clText(e) {
+  if (!(e.new.length + e.changes.length + e.fixes.length)) return "";
   const part = (h, items) => items.length ? `**${h}**\n${e.format === "markdown" ? items.join("\n\n") : items.map(i => "- " + i).join("\n")}\n` : "";
-  return `**Fraglink ${e.area === "App" ? "app" : "website"} · ${clLabel(e.date)}${e.version ? " · " + e.version : ""}**\n${part("New", e.new)}${part("Changes", e.changes)}${part("Fixes", e.fixes)}`.trim();
+  return `**Fraglink ${e.area === "App" ? "app" : "website"} · ${clLabel(e.date)}${e.version ? " · " + e.version : ""}**\n${part("Features", e.new)}${part("Improvements", e.changes)}${part("Fixes", e.fixes)}`.trim();
 }
+/* Private notes, one per line as "category: text". Anything else is kept private as
+   uncategorised, with the whole line as its text. */
+const CL_PRIVATE = ["server", "infrastructure", "security", "deploy", "admin", "uncategorised"];
+function clPrivate(v) {
+  return v.split("\n").map(l => l.replace(/^\s*[-*•]\s+/, "").trim()).filter(Boolean).map(l => {
+    const m = l.match(/^(\w+)\s*:\s*(.+)$/), c = m && m[1].toLowerCase();
+    return CL_PRIVATE.includes(c) ? { category: c, text: m[2] } : { category: "uncategorised", text: l };
+  });
+}
+const clPrivateText = notes => (notes || []).map(n => `${n.category}: ${n.text}`).join("\n");
 async function changelog(arg) {
   const today = new Date().toLocaleDateString("en-CA");
   view.innerHTML = `<div class="split cl-ed"><section class="panel"><h2 id="clh"><span class="tab">New entry</span></h2><form method="post" action="/api/v1/form-fallback" class="f body" id="clf">
       <input type="hidden" name="eid" value="">
       <div class="row"><label style="margin:0">Area<select class="in" name="area" style="min-width:110px"><option>Website</option><option>App</option></select></label><label style="margin:0">Date<input class="in" type="date" name="date" value="${today}" required></label><label style="margin:0;flex:1">Version (app only)<input class="in" type="text" name="version" maxlength="40" placeholder="0.3.0-beta.11"></label></div>
-      <label for="cl-new">New</label>${MD.toolbar("new")}<textarea id="cl-new" name="new" rows="4" maxlength="20000" placeholder="- One change\n- Another change"></textarea>
-      <label for="cl-changes">Changes</label>${MD.toolbar("changes")}<textarea id="cl-changes" name="changes" rows="4" maxlength="20000"></textarea>
+      <div class="dimt">Public: only what players notice. Server, infrastructure, security, deploy and admin work goes in Private notes.</div>
+      <label for="cl-new">Features</label>${MD.toolbar("new")}<textarea id="cl-new" name="new" rows="4" maxlength="20000" placeholder="- One change\n- Another change"></textarea>
+      <label for="cl-changes">Improvements</label>${MD.toolbar("changes")}<textarea id="cl-changes" name="changes" rows="4" maxlength="20000"></textarea>
       <label for="cl-fixes">Fixes</label>${MD.toolbar("fixes")}<textarea id="cl-fixes" name="fixes" rows="4" maxlength="20000"></textarea>
       <div class="dimt">Markdown: **bold**, *italic*, links, lists and code. A blank line starts a paragraph. Saved as a draft until you publish it.</div>
+      <label for="cl-private">Private notes (never public)</label><textarea id="cl-private" name="private" rows="3" maxlength="20000" placeholder="security: One note\nserver: Another note"></textarea>
+      <div class="dimt">One note per line, starting with server:, infrastructure:, security:, deploy: or admin:. Lines without one are still kept private.</div>
       <div class="row"><button class="btn">Save draft</button><button type="button" class="btn dl" id="clpub">Save and publish</button><button type="button" class="btn" id="clcopy">Copy for Discord</button><button type="button" class="btn" id="clnew" hidden>New entry</button></div>
       <div class="alert" id="clmsg" hidden></div></form></section>
     <section class="panel"><h2><span class="tab">Preview</span><span class="more">as it shows on /changelog</span></h2><div class="body changelog" id="clprev"></div></section></div>
     <section class="panel" style="margin-top:12px"><h2><span class="tab">Entries <span class="dimt" id="clcount" style="text-transform:none;letter-spacing:0;font-weight:400"></span></span></h2>
-      <div class="ag-tb"><input class="in" type="search" id="clq" placeholder="Search the entries" value="${esc(CL.q)}"><span class="dimt" style="margin-left:auto">Only entries written here. The shipped ones stay in the site files.</span></div><div id="cllist"><div class="body empty">Loading…</div></div></section>`;
+      <div class="ag-tb"><input class="in" type="search" id="clq" placeholder="Search the entries" value="${esc(CL.q)}"></div><div id="cllist"><div class="body empty">Loading…</div></div></section>
+    <section class="panel" style="margin-top:12px"><h2><span class="tab">Private log <span class="dimt" id="clpcount" style="text-transform:none;letter-spacing:0;font-weight:400"></span></span></h2>
+      <div class="ag-tb"><button type="button" class="btn sm" id="clexport">Copy as Markdown</button><span class="dimt" style="margin-left:auto">Staff with the admin role only. Never shown on the website.</span></div><div id="clplog"><div class="body empty">Loading…</div></div></section>`;
   const f = $("#clf");
   let clFormat = "markdown", legacyEntry = null;
   const cur = () => ({ area: f.area.value, date: f.date.value, version: f.version.value.trim(), format:clFormat, new: clFormat ? MD.blocks(f.new.value) : legacyEntry.new, changes: clFormat ? MD.blocks(f.changes.value) : legacyEntry.changes, fixes: clFormat ? MD.blocks(f.fixes.value) : legacyEntry.fixes });
@@ -1426,28 +1443,72 @@ async function changelog(arg) {
     f.eid.value = e ? e.id : ""; f.area.value = e ? e.area : "Website"; f.date.value = e ? e.date : today; f.version.value = e ? e.version || "" : "";
     const text = items => e.format === "markdown" ? items.join("\n\n") : MD.legacy(items);
     f.new.value = e ? text(e.new) : ""; f.changes.value = e ? text(e.changes) : ""; f.fixes.value = e ? text(e.fixes) : "";
+    f.private.value = e ? clPrivateText(e.private) : "";
     $("#clh").textContent = e ? `Edit entry · ${e.published_at ? "published" : "draft"}` : "New entry"; $("#clnew").hidden = !e; prev();
   };
   const save = async publish => {
-    const b = { ...cur() }; if (f.eid.value) b.id = +f.eid.value; if (!b.version) b.version = null;
+    const b = { ...cur(), private: clPrivate(f.private.value) }; if (f.eid.value) b.id = +f.eid.value; if (!b.version) b.version = null;
     try {
       const r = await api("/admin/changelog", { method: "POST", body: b });
-      if (publish) await api(`/admin/changelog/${r.entry.id}/publish`, { method: "POST", body: { publish: true } });
-      fill({ ...r.entry, published_at: publish || r.entry.published_at });
-      msg($("#clmsg"), publish ? "Published. It's on /changelog within a minute." : "Draft saved.", true); listCl();
+      /* remember the id straight away, so trying again edits this entry instead of adding one */
+      f.eid.value = r.entry.id;
+      const pub = publish && r.entry.new.length + r.entry.changes.length + r.entry.fixes.length > 0;
+      if (pub) await api(`/admin/changelog/${r.entry.id}/publish`, { method: "POST", body: { publish: true } });
+      fill({ ...r.entry, published_at: pub || r.entry.published_at });
+      msg($("#clmsg"), pub ? "Published. It's on /changelog within a minute." : publish ? "Saved to the private log. Nothing here is public, so nothing was published." : r.entry.published_at ? "Saved." : "Draft saved.", true); listCl(); listLog();
     } catch (x) { msg($("#clmsg"), x.message); }
   };
   f.addEventListener("submit", e => { e.preventDefault(); save(false); });
   $("#clpub").onclick = () => { if (confirm("Publish this entry on /changelog?")) save(true); };
   $("#clnew").onclick = () => fill(null);
-  $("#clcopy").onclick = async () => { try { await navigator.clipboard.writeText(clText(cur())); msg($("#clmsg"), "Copied. Paste it into Discord yourself.", true); } catch (x) { msg($("#clmsg"), "Couldn't copy: " + x.message); } };
+  $("#clcopy").onclick = async () => {
+    const e = cur(), initial = clText(e);
+    if (!initial) { msg($("#clmsg"), "Nothing public to copy."); return; }
+    try {
+      /* The server applies the same private-marker check as saving; never copy the raw boxes. */
+      const filtered = (async () => {
+        const d = await api("/admin/markdown/preview", { method: "POST", body: { kind: "changelog", ...e } });
+        if (![d.new, d.changes, d.fixes].every(Array.isArray)) throw new Error("Couldn't check this text. Save the entry and try again.");
+        const t = clText({ ...e, new: d.new, changes: d.changes, fixes: d.fixes });
+        if (!t) throw new Error("Nothing public to copy.");
+        return t;
+      })();
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        const blob = filtered.then(t => new Blob([t], { type: "text/plain" }));
+        blob.catch(() => {});
+        try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]); }
+        catch (_) { await navigator.clipboard.writeText(await filtered); }
+      } else await navigator.clipboard.writeText(await filtered);
+      await filtered;
+      msg($("#clmsg"), "Copied. Paste it into Discord yourself.", true);
+    } catch (x) { msg($("#clmsg"), x.message); }
+  };
+  let logOffset = 0;
+  async function listLog() {
+    const d = await api("/admin/changelog/private?" + new URLSearchParams({ offset: logOffset }));
+    $("#clpcount").textContent = `· ${num(d.total)}`;
+    $("#clplog").innerHTML = d.rows.length ? `<table class="gl"><thead><tr><th>Date</th><th>Area</th><th>Version</th><th>Category</th><th>Note</th></tr></thead><tbody>${d.rows.map(r => `<tr><td>${esc(clLabel(r.date))}</td><td><span class="cl-tag ${esc(r.area)}">${esc(r.area)}</span></td><td class="mono">${esc(r.version || "-")}</td><td>${esc(r.category)}</td><td style="white-space:normal;overflow-wrap:anywhere">${esc(r.text)}</td></tr>`).join("")}</tbody></table>
+      ${d.total > d.page_size ? `<div class="pg"><button data-logoff="${Math.max(0, d.offset - d.page_size)}"${d.offset ? "" : " disabled"}>‹ Prev</button><span class="sp">${num(d.offset + 1)}–${num(Math.min(d.total, d.offset + d.page_size))} of ${num(d.total)}</span><button data-logoff="${d.offset + d.page_size}"${d.offset + d.page_size < d.total ? "" : " disabled"}>Next ›</button></div>` : ""}`
+      : `<div class="body empty">No private notes yet.</div>`;
+  }
+  $("#clplog").onclick = e => { const b = e.target.closest("[data-logoff]"); if (b) { logOffset = +b.dataset.logoff; listLog(); } };
+  $("#clexport").onclick = async () => {
+    try {
+      let out = "", after = 0, more = true;
+      while (more) {
+        const d = await api("/admin/changelog/private?" + new URLSearchParams({ format: "markdown", after }));
+        out += d.markdown; after = d.last_id; more = d.more;
+      }
+      await navigator.clipboard.writeText(out); alert("Copied the whole private log.");
+    } catch (x) { alert("Couldn't copy: " + x.message); }
+  };
   let t; $("#clq").oninput = e => { clearTimeout(t); t = setTimeout(() => { CL.q = e.target.value.trim(); CL.offset = 0; listCl(); }, 300); };
   let rows = [];
   async function listCl() {
     const d = await api("/admin/changelog?" + new URLSearchParams({ offset: CL.offset, q: CL.q }));
     rows = d.rows; $("#clcount").textContent = `· ${num(d.total)}${d.drafts ? ` · ${num(d.drafts)} draft${d.drafts === 1 ? "" : "s"}` : ""}`;
     const n = r => r.format === "markdown" ? [...r.new,...r.changes,...r.fixes].join("\n").split("\n").filter(s=>s.trim()).length : r.new.length + r.changes.length + r.fixes.length;
-    $("#cllist").innerHTML = rows.length ? `<table class="gl"><thead><tr><th>Date</th><th>Area</th><th>Version</th><th>First line</th><th class="nr">Lines</th><th>Status</th><th>Last edit</th><th></th></tr></thead><tbody>${rows.map(r => `<tr data-id="${r.id}"><td>${esc(r.label)}</td><td><span class="cl-tag ${esc(r.area)}">${esc(r.area)}</span></td><td class="mono">${esc(r.version || "-")}</td><td><div class="exes">${esc((r.new[0] || r.changes[0] || r.fixes[0] || ""))}</div></td><td class="nr">${n(r)}</td>
+    $("#cllist").innerHTML = rows.length ? `<table class="gl"><thead><tr><th>Date</th><th>Area</th><th>Version</th><th>First line</th><th class="nr">Lines</th><th>Status</th><th>Last edit</th><th></th></tr></thead><tbody>${rows.map(r => `<tr data-id="${r.id}"><td>${esc(r.label)}</td><td><span class="cl-tag ${esc(r.area)}">${esc(r.area)}</span></td><td class="mono">${esc(r.version || "-")}</td><td><div class="exes">${esc((r.new[0] || r.changes[0] || r.fixes[0] || "(private notes only)"))}</div></td><td class="nr">${n(r)}</td>
       <td>${r.published_at ? `<span class="st ok">Published</span><div class="sm">${when(r.published_at)}</div>` : `<span class="st hid">Draft</span>`}</td><td><div class="sm">${when(r.updated_at)}</div>${r.updated_by ? `<div class="who">${esc(r.updated_by)}</div>` : ""}</td>
       <td class="rt" style="white-space:nowrap"><button class="btn sm" data-cl="edit">Edit</button> <button class="btn sm${r.published_at ? "" : " dl"}" data-cl="${r.published_at ? "unpublish" : "publish"}">${r.published_at ? "Unpublish" : "Publish"}</button> <button class="btn sm danger" data-cl="delete">Delete</button></td></tr>`).join("")}</tbody></table>
       ${d.total > d.page_size ? `<div class="pg"><button data-cloff="${Math.max(0, d.offset - d.page_size)}"${d.offset ? "" : " disabled"}>‹ Prev</button><span class="sp">${num(d.offset + 1)}–${num(Math.min(d.total, d.offset + d.page_size))} of ${num(d.total)}</span><button data-cloff="${d.offset + d.page_size}"${d.offset + d.page_size < d.total ? "" : " disabled"}>Next ›</button></div>` : ""}`
@@ -1469,10 +1530,10 @@ async function changelog(arg) {
     await act(b, async () => {
       await api(`/admin/changelog/${r.id}/${a === "delete" ? "delete" : "publish"}`, { method: "POST", body: a === "delete" ? { confirm: confirmWord } : { publish: a === "publish" } });
       if (String(f.eid.value) === String(r.id)) fill(a === "delete" ? null : { ...r, published_at: a === "publish" ? new Date().toISOString() : null });
-      listCl();
+      listCl(); listLog();
     }).catch(x => alert(x.message));
   };
-  await listCl();
+  await Promise.all([listCl(), listLog()]);
   if (arg) { const r = rows.find(x => String(x.id) === arg); if (r) fill(r); }
 }
 

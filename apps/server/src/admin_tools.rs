@@ -2,8 +2,11 @@
 //! Hours checker and Health. Same rules as `admin`: staff only (bearer token), the role is
 //! checked here, and every change goes into `admin_audit`.
 //!
-//! - `GET /api/v1/changelog` (public): published changelog entries for `/changelog`.
+//! - `GET /api/v1/changelog` (public): published changelog entries for `/changelog`. Only
+//!   what players notice: `new` (Features), `changes` (Improvements) and `fixes` (Fixes).
 //! - `GET|POST /api/v1/admin/changelog`, `POST .../{id}/publish|delete` (admin).
+//! - `GET /api/v1/admin/changelog/private?offset&after&format=markdown` (admin): the private
+//!   log (server, infrastructure, security, deploy, admin). Never served publicly.
 //! - `POST /api/v1/admin/users/{id}/delete {confirm}` (admin; never staff or yourself).
 //! - `GET /api/v1/admin/users/{id}/hours_check` (staff): the week's headline, daily bars
 //!   and per-game totals side by side, with the sessions behind them and any problems.
@@ -30,6 +33,10 @@ pub fn routes() -> Router<AppState> {
         .route(
             "/api/v1/admin/changelog",
             get(changelog_list).post(changelog_save),
+        )
+        .route(
+            "/api/v1/admin/changelog/private",
+            get(changelog_private_log),
         )
         .route(
             "/api/v1/admin/changelog/{id}/publish",
@@ -59,6 +66,465 @@ pub fn routes() -> Router<AppState> {
 const PAGE: i64 = 50;
 const MAX_ITEMS: usize = 30;
 const MAX_ITEM_LEN: usize = 240;
+const MAX_PRIVATE: usize = 100;
+const MAX_PRIVATE_LEN: usize = 1000;
+const EXPORT_PAGE: i64 = 1000;
+/// Advisory lock that makes the export's id cursor commit-safe. Ids are handed out before
+/// commit, so saves adding private notes hold it shared until they commit, and the export
+/// takes it exclusively: every id below one it returns is then committed or rolled back.
+const PRIVATE_LOCK: &str = "hashtext('fraglink.changelog_private')";
+
+/// Where a changelog bullet goes. Public ones land in the entry itself; everything else,
+/// including a missing or unknown category, goes to the private log.
+enum Category {
+    Feature,
+    Improvement,
+    Fix,
+    Private(&'static str),
+}
+
+fn category(c: Option<&str>) -> Category {
+    match c.unwrap_or_default().trim().to_ascii_lowercase().as_str() {
+        "feature" => Category::Feature,
+        "improvement" => Category::Improvement,
+        "fix" => Category::Fix,
+        "server" => Category::Private("server"),
+        "infrastructure" => Category::Private("infrastructure"),
+        "security" => Category::Private("security"),
+        "deploy" => Category::Private("deploy"),
+        "admin" => Category::Private("admin"),
+        _ => Category::Private("uncategorised"),
+    }
+}
+
+/// The private category an item's text marks itself with, if any. Only ever private.
+/// Mirrors the Discord poster's rule: any "[tag]" that isn't a public category, isn't a
+/// Markdown link and isn't a task-list box marks the item, and so does a leading
+/// "Security:"-style label naming a private area.
+fn marked_private(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    let bytes = lower.as_bytes();
+    let mut from = 0;
+    while let Some(open) = lower[from..].find('[') {
+        let start = from + open + 1;
+        let Some(len) = lower[start..].find(']') else {
+            break;
+        };
+        let end = start + len;
+        from = end + 1;
+        let tag = lower[start..end].trim();
+        let link = bytes.get(end + 1) == Some(&b'(');
+        if link || matches!(tag, "" | "x" | "feature" | "improvement" | "fix") {
+            continue;
+        }
+        return Some(private_name(tag));
+    }
+    let label = lower.trim_start_matches(['*', '_', ' ']);
+    if let Some(colon) = label.find(':') {
+        let word = label[..colon].trim_end_matches(['*', '_', ' ']);
+        if matches!(
+            word,
+            "server" | "infrastructure" | "security" | "deploy" | "admin" | "hq" | "internal"
+        ) {
+            return Some(private_name(word));
+        }
+    }
+    None
+}
+
+fn private_name(tag: &str) -> &'static str {
+    match tag {
+        "server" => "server",
+        "infrastructure" => "infrastructure",
+        "security" => "security",
+        "deploy" => "deploy",
+        "admin" | "hq" => "admin",
+        _ => "uncategorised",
+    }
+}
+
+/// Text as the reader sees it, for spotting private markers hidden by markup.
+fn marker_text(text: &str) -> String {
+    let mut t = text.to_string();
+    for (from, to) in [
+        ("&#91;", "["),
+        ("&#x5b;", "["),
+        ("&#X5B;", "["),
+        ("&lbrack;", "["),
+        ("&#93;", "]"),
+        ("&#x5d;", "]"),
+        ("&rbrack;", "]"),
+        ("\\[", "["),
+        ("\\]", "]"),
+        ("\u{ff3b}", "["),
+        ("\u{ff3d}", "]"),
+        ("\u{ff1a}", ":"),
+        ("\u{200b}", ""),
+        ("\u{200c}", ""),
+        ("\u{200d}", ""),
+        ("\u{2060}", ""),
+        ("\u{feff}", ""),
+    ] {
+        t = t.replace(from, to);
+    }
+    t
+}
+
+/// A line without its list, quote or heading markers.
+fn line_text(line: &str) -> String {
+    let t = marker_text(line);
+    let mut rest = t.trim();
+    loop {
+        if let Some(r) = rest.strip_prefix('>') {
+            rest = r.trim_start();
+            continue;
+        }
+        let mut stripped = false;
+        for m in ["- ", "* ", "+ ", "\u{2022} ", "-\t", "*\t", "+\t"] {
+            if let Some(r) = rest.strip_prefix(m) {
+                rest = r.trim_start();
+                stripped = true;
+            }
+        }
+        if stripped {
+            continue;
+        }
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && digits <= 9 {
+            let after = &rest[digits..];
+            if after.starts_with(". ")
+                || after.starts_with(") ")
+                || after.starts_with(".\t")
+                || after.starts_with(")\t")
+            {
+                rest = after[2..].trim_start();
+                continue;
+            }
+        }
+        if rest.starts_with('#') {
+            let n = rest.chars().take_while(|c| *c == '#').count();
+            rest = rest[n..].trim_start();
+            continue;
+        }
+        break;
+    }
+    rest.to_string()
+}
+
+fn atx(line: &str) -> bool {
+    let t = line.trim().trim_start_matches('>').trim();
+    t.starts_with('#')
+}
+
+fn underline(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && (t.chars().all(|c| c == '=') || (t.len() >= 2 && t.chars().all(|c| c == '-')))
+}
+
+/// The private category opened by a heading such as "### Security" or "**Server**".
+fn private_section(line: &str, heading: bool) -> Option<&'static str> {
+    let t = line_text(line);
+    let whole_bold = t.len() >= 4
+        && ((t.starts_with("**") && t[2..].find("**") == Some(t.len() - 4))
+            || (t.starts_with("__") && t[2..].find("__") == Some(t.len() - 4)));
+    if !(heading || atx(line) || whole_bold || t.ends_with(':')) {
+        return None;
+    }
+    let core = t
+        .trim_matches(['*', '_', ' ', ':', '#'])
+        .trim()
+        .to_lowercase();
+    // A label with text after it ("Something: else") is a bullet, not a heading.
+    if core.contains(':') {
+        return None;
+    }
+    for w in core.split(|c: char| !c.is_alphanumeric()) {
+        match w {
+            "server" => return Some("server"),
+            "infrastructure" => return Some("infrastructure"),
+            "security" => return Some("security"),
+            "admin" | "admins" | "hq" => return Some("admin"),
+            "internal" => return Some("uncategorised"),
+            _ if w.starts_with("deploy") => return Some("deploy"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn public_heading(line: &str) -> bool {
+    let t = line_text(line);
+    let core = t
+        .trim_matches(['*', '_', ' ', ':', '#'])
+        .trim()
+        .to_lowercase();
+    matches!(
+        core.as_str(),
+        "features"
+            | "improvements"
+            | "fixes"
+            | "new"
+            | "added"
+            | "changed"
+            | "changes"
+            | "improved"
+            | "fixed"
+            | "bug fixes"
+    )
+}
+
+fn starts_bullet(line: &str) -> bool {
+    line_text(line) != marker_text(line).trim()
+}
+
+type Moved = Vec<(&'static str, String)>;
+
+/// Splits a private note into pieces the private log can hold; nothing is dropped.
+fn private_pieces(category: &'static str, text: &str, out: &mut Moved) {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = clean(&joined, usize::MAX);
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = (start + MAX_PRIVATE_LEN).min(chars.len());
+        if end < chars.len() {
+            if let Some(space) = chars[start..=end].iter().rposition(|c| *c == ' ') {
+                if space > 0 {
+                    end = start + space;
+                }
+            }
+        }
+        let piece: String = chars[start..end]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if !piece.is_empty() {
+            out.push((category, piece));
+        }
+        start = end;
+    }
+}
+
+/// Splits private-marked lines out of one public section block: (what stays public, moved
+/// notes). A moved bullet takes its continuation lines and nested bullets with it. A private
+/// heading takes everything up to the next public heading. Only ever removes public text.
+fn split_marked_private(block: &str) -> (String, Moved) {
+    split_carrying(block, &mut None)
+}
+
+fn split_carrying(block: &str, carried: &mut Option<&'static str>) -> (String, Moved) {
+    let normalized = block.replace("\r\n", "\n").replace(
+        ['\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{b}', '\u{c}'],
+        "\n",
+    );
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut public: Vec<&str> = Vec::new();
+    let mut groups: Moved = Vec::new();
+    let mut section: Option<&'static str> = *carried;
+    let mut dropping: Option<&'static str> = None;
+    let mut blank_seen = false;
+
+    fn add(groups: &mut Moved, c: &'static str, text: &str, join: bool) {
+        let text = line_text(text);
+        if text.is_empty() {
+            return;
+        }
+        match groups.last_mut() {
+            Some(last) if join && last.0 == c => {
+                last.1.push(' ');
+                last.1.push_str(&text);
+            }
+            _ => groups.push((c, text)),
+        }
+    }
+
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let t = line.trim();
+        i += 1;
+        if t.is_empty() {
+            blank_seen = true;
+            if dropping.is_none() && section.is_none() {
+                public.push(line);
+            }
+            continue;
+        }
+        let setext = !starts_bullet(line) && i < lines.len() && underline(lines[i]);
+        if let Some(c) = private_section(line, setext) {
+            section = Some(c);
+            dropping = None;
+            blank_seen = false;
+            add(&mut groups, c, line, false);
+            if setext {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(c) = section {
+            if (atx(line) || setext || t.ends_with(':') || t.starts_with("**"))
+                && public_heading(line)
+            {
+                section = None;
+                public.push(line);
+                if setext {
+                    public.push(lines[i]);
+                    i += 1;
+                }
+            } else {
+                add(&mut groups, c, line, !starts_bullet(line));
+            }
+            blank_seen = false;
+            continue;
+        }
+        if let Some(c) = dropping {
+            let indented = line.starts_with([' ', '\t']);
+            if indented || (!blank_seen && !starts_bullet(line) && !atx(line)) {
+                add(&mut groups, c, line, true);
+                blank_seen = false;
+                continue;
+            }
+            dropping = None;
+        }
+        let text = line_text(line);
+        let checked = text.trim_start_matches(['*', '_', '~', '`', ' ']);
+        if let Some(c) = marked_private(&text).or_else(|| marked_private(checked)) {
+            add(&mut groups, c, line, false);
+            dropping = Some(c);
+        } else {
+            public.push(line);
+        }
+        blank_seen = false;
+    }
+    *carried = section;
+    if groups.is_empty() {
+        return (block.to_string(), Vec::new());
+    }
+    let mut moved = Vec::new();
+    for (c, text) in groups {
+        private_pieces(c, &text, &mut moved);
+    }
+    (public.join("\n").trim().to_string(), moved)
+}
+
+/// Splits all blocks of a section. Markdown blocks are rendered together, so a private
+/// heading in one block also covers the blocks after it.
+fn split_list(v: &[String], format: Option<&str>) -> (Vec<String>, Moved) {
+    let mut out = Vec::new();
+    let mut all = Vec::new();
+    let mut carried = None;
+    for b in v {
+        let (p, moved) = if format == Some("markdown") {
+            split_carrying(b, &mut carried)
+        } else {
+            split_marked_private(b)
+        };
+        if moved.is_empty() || !p.is_empty() {
+            out.push(p);
+        }
+        all.extend(moved);
+    }
+    (out, all)
+}
+
+/// The public part of a stored section list: also hides anything written before this check
+/// or directly into the database.
+pub(crate) fn public_only(v: &[String], format: Option<&str>) -> Vec<String> {
+    split_list(v, format).0
+}
+
+/// Plain-text items, split before their line breaks are removed or their text is shortened.
+fn split_legacy(v: &[String]) -> (Vec<String>, Moved) {
+    let mut out = Vec::new();
+    let mut all = Vec::new();
+    for original in v {
+        let mut prepared = String::new();
+        for ch in original.chars() {
+            if matches!(
+                ch,
+                '\n' | '\r' | '\u{2028}' | '\u{2029}' | '\u{85}' | '\u{b}' | '\u{c}'
+            ) {
+                prepared.push('\n');
+            } else if ch == '\t' {
+                prepared.push(' ');
+            } else if !ch.is_control() {
+                prepared.push(ch);
+            }
+        }
+        let prepared = prepared.trim_start_matches(['-', '*', '•', ' ', '\n']);
+        let (p, moved) = split_marked_private(prepared);
+        if moved.is_empty() {
+            let c = clean(
+                original.trim_start_matches(['-', '*', '•', ' ']),
+                MAX_ITEM_LEN,
+            );
+            if c.is_empty() {
+                continue;
+            }
+            // Removing control characters can also join a marker together.
+            let (public, m) = split_marked_private(&c);
+            if m.is_empty() || !public.is_empty() {
+                out.push(public);
+            }
+            all.extend(m);
+        } else {
+            let public = clean(&p, MAX_ITEM_LEN);
+            let (public, m) = split_marked_private(&public);
+            if !public.is_empty() {
+                out.push(public);
+            }
+            all.extend(moved);
+            all.extend(m);
+        }
+    }
+    (out, all)
+}
+
+/// Whether a section shows any words. Markdown such as `---` or a bare link definition
+/// renders to nothing, and must not leave an empty heading or entry.
+fn visible(items: &[String], format: Option<&str>) -> bool {
+    has_words(&crate::content::section(items, format))
+}
+
+fn has_words(html: &str) -> bool {
+    let mut in_tag = false;
+    html.chars().any(|c| match c {
+        '<' => {
+            in_tag = true;
+            false
+        }
+        '>' => {
+            in_tag = false;
+            false
+        }
+        _ => !in_tag && !c.is_whitespace(),
+    })
+}
+
+/// The public view of one published row, or None when it has nothing for players.
+fn public_json(r: &EntryRow) -> Option<Value> {
+    let format = r.10.as_deref();
+    let section = |v: &[String]| -> (Vec<String>, String) {
+        let v = &public_only(v, format);
+        let html = crate::content::section(v, format);
+        if has_words(&html) {
+            (v.to_vec(), html)
+        } else {
+            (Vec::new(), String::new())
+        }
+    };
+    let ((new, new_html), (changes, changes_html), (fixes, fixes_html)) =
+        (section(&r.4), section(&r.5), section(&r.6));
+    if new.is_empty() && changes.is_empty() && fixes.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "area": r.1, "date": r.2.to_string(), "label": r.2.format("%-d %B %Y").to_string(),
+        "version": r.3.as_deref().filter(|v| marked_private(&line_text(v)).is_none()), "new": new, "changes": changes, "fixes": fixes, "format": r.10,
+        "new_html": new_html, "changes_html": changes_html, "fixes_html": fixes_html,
+    }))
+}
 
 type EntryRow = (
     i64,
@@ -91,26 +557,44 @@ fn entry_json(r: &EntryRow) -> Value {
 }
 
 /// `GET /api/v1/changelog`: published entries, newest first (the page pages them itself).
+/// Reads `changelog_entries` only; the private log is a separate table.
 async fn changelog_public(State(st): State<AppState>) -> ApiResult<impl IntoResponse> {
     let rows: Vec<EntryRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
-        "{ENTRY_SQL} WHERE c.published_at IS NOT NULL ORDER BY c.entry_date DESC, c.id DESC LIMIT 1000"
+        "{ENTRY_SQL} WHERE c.published_at IS NOT NULL
+           AND cardinality(c.new_items) + cardinality(c.changes) + cardinality(c.fixes) > 0
+         ORDER BY c.entry_date DESC, c.id DESC LIMIT 1000"
     )))
     .fetch_all(&st.db)
     .await?;
-    let entries: Vec<Value> = rows
-        .iter()
-        .map(|r| {
-            json!({ "area": r.1, "date": r.2.to_string(), "label": r.2.format("%-d %B %Y").to_string(),
-                    "version": r.3, "new": r.4, "changes": r.5, "fixes": r.6, "format": r.10,
-                    "new_html": crate::content::section(&r.4, r.10.as_deref()),
-                    "changes_html": crate::content::section(&r.5, r.10.as_deref()),
-                    "fixes_html": crate::content::section(&r.6, r.10.as_deref()) })
-        })
-        .collect();
+    let entries: Vec<Value> = rows.iter().filter_map(public_json).collect();
     Ok((
         [(header::CACHE_CONTROL, "public, max-age=60")],
         Json(json!({ "entries": entries })),
     ))
+}
+
+/// Admin entry JSON plus that entry's private notes.
+async fn with_private(st: &AppState, rows: &[EntryRow]) -> ApiResult<Vec<Value>> {
+    let ids: Vec<i64> = rows.iter().map(|r| r.0).collect();
+    let notes: Vec<(i64, String, String)> = sqlx::query_as(
+        "SELECT entry_id, category, body FROM changelog_private_items
+         WHERE entry_id = ANY($1) ORDER BY id",
+    )
+    .bind(&ids)
+    .fetch_all(&st.db)
+    .await?;
+    Ok(rows
+        .iter()
+        .map(|r| {
+            let mut v = entry_json(r);
+            v["private"] = notes
+                .iter()
+                .filter(|n| n.0 == r.0)
+                .map(|n| json!({ "category": n.1, "text": n.2 }))
+                .collect();
+            v
+        })
+        .collect())
 }
 
 #[derive(Deserialize)]
@@ -126,7 +610,7 @@ async fn changelog_list(
     State(st): State<AppState>,
     s: Staff,
     Query(q): Query<ListQ>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<impl IntoResponse> {
     s.need(Role::Admin)?;
     let off = q.offset.unwrap_or(0).max(0);
     let term = q.q.as_deref().map(|t| clean(t, 80)).unwrap_or_default();
@@ -151,10 +635,106 @@ async fn changelog_list(
         sqlx::query_scalar("SELECT count(*) FROM changelog_entries WHERE published_at IS NULL")
             .fetch_one(&st.db)
             .await?;
-    Ok(Json(json!({
-        "total": total, "drafts": drafts, "offset": off, "page_size": PAGE,
-        "rows": rows.iter().map(entry_json).collect::<Vec<_>>(),
-    })))
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(json!({
+            "total": total, "drafts": drafts, "offset": off, "page_size": PAGE,
+            "rows": with_private(&st, &rows).await?,
+        })),
+    ))
+}
+
+#[derive(Deserialize)]
+struct LogQ {
+    #[serde(default)]
+    offset: Option<i64>,
+    /// Markdown export only: notes with a larger id than this.
+    #[serde(default)]
+    after: Option<i64>,
+    #[serde(default)]
+    format: Option<String>,
+}
+
+type LogRow = (
+    i64,
+    Option<i64>,
+    String,
+    NaiveDate,
+    Option<String>,
+    String,
+    String,
+);
+
+const LOG_SQL: &str = "SELECT id, entry_id, area, entry_date, version, category, body
+     FROM changelog_private_items";
+
+/// `GET /api/v1/admin/changelog/private`: the private log, newest first, in pages. With
+/// `format=markdown`, `{markdown, last_id, more}` to append to the operator's own log.
+async fn changelog_private_log(
+    State(st): State<AppState>,
+    s: Staff,
+    Query(q): Query<LogQ>,
+) -> ApiResult<impl IntoResponse> {
+    s.need(Role::Admin)?;
+    let no_store = (header::CACHE_CONTROL, "private, no-store");
+    if q.format.as_deref() == Some("markdown") {
+        // Oldest first and capped, so `after=<x-last-id>` can walk the whole log.
+        // Waits for outstanding inserts (see PRIVATE_LOCK). The read is a separate statement,
+        // so under read committed it sees what they committed.
+        let mut tx = st.db.begin().await?;
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT pg_advisory_xact_lock({PRIVATE_LOCK})"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        let rows: Vec<LogRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+            "{LOG_SQL} WHERE id > $1 ORDER BY id LIMIT {EXPORT_PAGE}"
+        )))
+        .bind(q.after.unwrap_or(0))
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        let mut out = String::new();
+        let mut head = String::new();
+        for r in &rows {
+            let mut h = format!("## {} · {}", r.3, r.2);
+            if let Some(v) = &r.4 {
+                h.push_str(&format!(" · {v}"));
+            }
+            if h != head {
+                out.push_str(&format!("\n{h}\n\n"));
+                head = h;
+            }
+            out.push_str(&format!("- [{}] {}\n", r.5, r.6));
+        }
+        let last = rows.last().map(|r| r.0).or(q.after).unwrap_or(0);
+        let more = rows.len() as i64 == EXPORT_PAGE;
+        return Ok((
+            [no_store],
+            Json(json!({ "markdown": out, "last_id": last, "more": more })),
+        ));
+    }
+    let off = q.offset.unwrap_or(0).max(0);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM changelog_private_items")
+        .fetch_one(&st.db)
+        .await?;
+    let rows: Vec<LogRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+        "{LOG_SQL} ORDER BY entry_date DESC, id DESC LIMIT {PAGE} OFFSET $1"
+    )))
+    .bind(off)
+    .fetch_all(&st.db)
+    .await?;
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            json!({ "id": r.0, "entry_id": r.1, "area": r.2, "date": r.3.to_string(),
+                    "version": r.4, "category": r.5, "text": r.6 })
+        })
+        .collect();
+    Ok((
+        [no_store],
+        Json(json!({ "total": total, "offset": off, "page_size": PAGE, "rows": rows })),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -171,6 +751,19 @@ struct EntryReq {
     changes: Vec<String>,
     #[serde(default)]
     fixes: Vec<String>,
+    /// Categorised bullets: public categories join the lists above, the rest are private.
+    #[serde(default)]
+    items: Option<Vec<ItemReq>>,
+    /// Private notes. Everything here stays private, whatever its category says.
+    #[serde(default)]
+    private: Option<Vec<ItemReq>>,
+}
+
+#[derive(Deserialize)]
+struct ItemReq {
+    #[serde(default)]
+    category: Option<String>,
+    text: String,
 }
 
 /// Words that must never reach a public page.
@@ -234,20 +827,115 @@ async fn changelog_save(
     }
     crate::content::format_ok(r.format.as_deref())?;
     let md = r.format.as_deref() == Some("markdown");
-    let (n, c, f) = (
-        items(&r.new, "New", md)?,
-        items(&r.changes, "Changes", md)?,
-        items(&r.fixes, "Fixes", md)?,
+    let (mut new, mut changes, mut fixes) = (r.new, r.changes, r.fixes);
+    // None = the request says nothing about private notes, so an edit leaves them alone.
+    let mut private: Option<Vec<(&'static str, String)>> =
+        (r.items.is_some() || r.private.is_some()).then(Vec::new);
+    for i in r.items.unwrap_or_default() {
+        let list = match category(i.category.as_deref()) {
+            Category::Feature => &mut new,
+            Category::Improvement => &mut changes,
+            Category::Fix => &mut fixes,
+            Category::Private(c) => {
+                private.get_or_insert_default().push((c, i.text));
+                continue;
+            }
+        };
+        let text = i.text.trim().trim_start_matches(['-', '*', '•', ' ']);
+        if text.is_empty() {
+            continue;
+        }
+        // A tag can only make an item more private: "[security]" or "[secrurity]" in a
+        // "fix" item keeps it out of the public entry.
+        if let Some(c) = marked_private(text) {
+            private.get_or_insert_default().push((c, text.into()));
+            continue;
+        }
+        list.push(if md { format!("- {text}") } else { text.into() });
+    }
+    for i in r.private.unwrap_or_default() {
+        let c = match category(i.category.as_deref()) {
+            Category::Private(c) => c,
+            _ => "uncategorised",
+        };
+        private.get_or_insert_default().push((c, i.text));
+    }
+    if let Some(p) = private.as_mut() {
+        for (_, text) in p.iter_mut() {
+            *text = clean(text, MAX_PRIVATE_LEN);
+        }
+        p.retain(|(_, text)| !text.is_empty());
+        if p.len() > MAX_PRIVATE {
+            return Err(bad(
+                "too_many",
+                &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+            ));
+        }
+    }
+    let (mut n, mut c, mut f) = (
+        items(&new, "Features", md)?,
+        items(&changes, "Improvements", md)?,
+        items(&fixes, "Fixes", md)?,
     );
-    if n.is_empty() && c.is_empty() && f.is_empty() {
+    // Every public field gets the same check as "items": the editor's own Features /
+    // Improvements / Fixes boxes, and anything else sent through the API.
+    let mut moved: Moved = Vec::new();
+    for (list, original) in [(&mut n, &new), (&mut c, &changes), (&mut f, &fixes)] {
+        let (public, m) = if md {
+            split_list(list, Some("markdown"))
+        } else {
+            split_legacy(original)
+        };
+        moved.extend(m);
+        *list = public;
+    }
+    // A request that sent no private notes keeps the entry's existing ones; these are added.
+    let appended: Moved = match private.as_mut() {
+        Some(p) => {
+            p.extend(moved);
+            if p.len() > MAX_PRIVATE {
+                return Err(bad(
+                    "too_many",
+                    &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+                ));
+            }
+            Vec::new()
+        }
+        None => moved,
+    };
+    if version
+        .as_deref()
+        .and_then(|v| marked_private(v).or_else(|| marked_private(&line_text(v))))
+        .is_some()
+    {
+        return Err(bad(
+            "private_version",
+            "That wording can't go on the public changelog.",
+        ));
+    }
+    let format = r.format.as_deref();
+    let has_public = visible(&n, format) || visible(&c, format) || visible(&f, format);
+    let before = match r.id {
+        Some(id) => Some(one(&st, id).await?),
+        None => None,
+    };
+    let has_private = !appended.is_empty()
+        || match (&private, &before) {
+            (Some(p), _) => !p.is_empty(),
+            (None, Some(b)) => b["private"].as_array().is_some_and(|p| !p.is_empty()),
+            (None, None) => false,
+        };
+    if n.is_empty() && c.is_empty() && f.is_empty() && !has_private {
         return Err(bad("empty", "Add at least one bullet."));
     }
-    let after = json!({ "area": r.area, "date": date.to_string(), "version": version, "new": n, "changes": c, "fixes": f, "format": r.format });
-    let id = if let Some(id) = r.id {
-        let before = one(&st, id).await?;
-        sqlx::query(
+    let mut tx = st.db.begin().await?;
+    let id: i64 = if let Some(id) = r.id {
+        // The row lock taken here also serialises two saves changing the private notes.
+        // An entry left with nothing public goes back to draft.
+        sqlx::query_scalar(
             "UPDATE changelog_entries SET area = $2, entry_date = $3, version = $4, new_items = $5,
-               changes = $6, fixes = $7, updated_at = now(), updated_by = $8, content_format = $9 WHERE id = $1",
+               changes = $6, fixes = $7, updated_at = now(), updated_by = $8, content_format = $9,
+               published_at = CASE WHEN $10 THEN published_at END WHERE id = $1 RETURNING id",
         )
         .bind(id)
         .bind(&r.area)
@@ -258,20 +946,12 @@ async fn changelog_save(
         .bind(&f)
         .bind(s.user.id)
         .bind(&r.format)
-        .execute(&st.db)
-        .await?;
-        audit(
-            &st,
-            &s,
-            "changelog.edit",
-            &format!("changelog:{id}"),
-            before,
-            after,
-        )
-        .await?;
-        id
+        .bind(has_public)
+        .fetch_optional(&mut *tx)
+        .await?
+        .ok_or_else(AppError::not_found)?
     } else {
-        let id: i64 = sqlx::query_scalar(
+        sqlx::query_scalar(
             "INSERT INTO changelog_entries(area, entry_date, version, new_items, changes, fixes, created_by, updated_by, content_format)
              VALUES($1, $2, $3, $4, $5, $6, $7, $7, $8) RETURNING id",
         )
@@ -283,20 +963,119 @@ async fn changelog_save(
         .bind(&f)
         .bind(s.user.id)
         .bind(&r.format)
-        .fetch_one(&st.db)
-        .await?;
-        audit(
-            &st,
-            &s,
-            "changelog.create",
-            &format!("changelog:{id}"),
-            Value::Null,
-            after,
-        )
-        .await?;
-        id
+        .fetch_one(&mut *tx)
+        .await?
     };
-    Ok(Json(json!({ "ok": true, "entry": one(&st, id).await? })))
+    // Every note of the entry follows its area, date and version.
+    sqlx::query(
+        "UPDATE changelog_private_items SET area = $2, entry_date = $3, version = $4 WHERE entry_id = $1",
+    )
+    .bind(id)
+    .bind(&r.area)
+    .bind(date)
+    .bind(&version)
+    .execute(&mut *tx)
+    .await?;
+    if let Some(p) = &private {
+        // Unchanged notes keep their rows: the export walks by id, so a new id is a repeat.
+        let mut old: Vec<(i64, String, String)> = sqlx::query_as(
+            "SELECT id, category, body FROM changelog_private_items WHERE entry_id = $1 ORDER BY id",
+        )
+        .bind(id)
+        .fetch_all(&mut *tx)
+        .await?;
+        let mut added = Vec::new();
+        for (cat, body) in p {
+            match old.iter().position(|o| o.1 == *cat && o.2 == *body) {
+                Some(i) => {
+                    old.remove(i);
+                }
+                None => added.push((*cat, body)),
+            }
+        }
+        let removed: Vec<i64> = old.iter().map(|o| o.0).collect();
+        sqlx::query("DELETE FROM changelog_private_items WHERE id = ANY($1)")
+            .bind(&removed)
+            .execute(&mut *tx)
+            .await?;
+        // Taken before any id is allocated. It is the last lock a save waits for, and the
+        // export holds no row locks, so the two can't deadlock.
+        if !added.is_empty() {
+            sqlx::query(sqlx::AssertSqlSafe(format!(
+                "SELECT pg_advisory_xact_lock_shared({PRIVATE_LOCK})"
+            )))
+            .execute(&mut *tx)
+            .await?;
+        }
+        for (cat, body) in added {
+            sqlx::query(
+                "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)
+                 VALUES($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(id)
+            .bind(&r.area)
+            .bind(date)
+            .bind(&version)
+            .bind(cat)
+            .bind(body)
+            .bind(s.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    if !appended.is_empty() {
+        let existing: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM changelog_private_items WHERE entry_id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if existing as usize + appended.len() > MAX_PRIVATE {
+            return Err(bad(
+                "too_many",
+                &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+            ));
+        }
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT pg_advisory_xact_lock_shared({PRIVATE_LOCK})"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        for (cat, body) in &appended {
+            sqlx::query(
+                "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)
+                 VALUES($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(id)
+            .bind(&r.area)
+            .bind(date)
+            .bind(&version)
+            .bind(cat)
+            .bind(body)
+            .bind(s.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await?;
+    let entry = one(&st, id).await?;
+    let action = if before.is_some() {
+        "changelog.edit"
+    } else {
+        "changelog.create"
+    };
+    // The audit log is admin-only, like the private notes it records here.
+    audit(
+        &st,
+        &s,
+        action,
+        &format!("changelog:{id}"),
+        before.unwrap_or(Value::Null),
+        json!({ "area": r.area, "date": date.to_string(), "version": version, "new": n,
+                "changes": c, "fixes": f, "format": r.format, "private": entry["private"],
+                "published_at": entry["published_at"] }),
+    )
+    .await?;
+    Ok(Json(json!({ "ok": true, "entry": entry })))
 }
 
 async fn one(st: &AppState, id: i64) -> ApiResult<Value> {
@@ -305,7 +1084,11 @@ async fn one(st: &AppState, id: i64) -> ApiResult<Value> {
             .bind(id)
             .fetch_optional(&st.db)
             .await?;
-    r.as_ref().map(entry_json).ok_or_else(AppError::not_found)
+    let r = r.ok_or_else(AppError::not_found)?;
+    with_private(st, std::slice::from_ref(&r))
+        .await?
+        .pop()
+        .ok_or_else(AppError::not_found)
 }
 
 #[derive(Deserialize)]
@@ -321,15 +1104,40 @@ async fn changelog_publish(
 ) -> ApiResult<Json<Value>> {
     s.need(Role::Admin)?;
     let before = one(&st, id).await?;
-    sqlx::query(
+    let nothing_public = || {
+        bad(
+            "nothing_public",
+            "This entry has only private notes, so there's nothing to publish.",
+        )
+    };
+    let format = before["format"].as_str();
+    let shows = |k: &str| {
+        let list: Vec<String> = before[k]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(str::to_owned))
+            .collect();
+        visible(&public_only(&list, format), format)
+    };
+    if r.publish && !(shows("new") || shows("changes") || shows("fixes")) {
+        return Err(nothing_public());
+    }
+    // The count is checked again in the write, in case the entry was emptied meanwhile.
+    let done = sqlx::query(
         "UPDATE changelog_entries SET published_at = CASE WHEN $2 THEN COALESCE(published_at, now()) END,
-           updated_at = now(), updated_by = $3 WHERE id = $1",
+           updated_at = now(), updated_by = $3 WHERE id = $1
+           AND (NOT $2 OR cardinality(new_items) + cardinality(changes) + cardinality(fixes) > 0)",
     )
     .bind(id)
     .bind(r.publish)
     .bind(s.user.id)
     .execute(&st.db)
     .await?;
+    if done.rows_affected() == 0 {
+        one(&st, id).await?; // deleted meanwhile: not found
+        return Err(nothing_public());
+    }
     let after = one(&st, id).await?;
     let action = if r.publish {
         "changelog.publish"
@@ -947,5 +1755,107 @@ mod tests {
         assert!(super::banned_words("Now like XFire"));
         assert!(super::banned_words("xf1re"));
         assert!(!super::banned_words("Friends list loads faster"));
+    }
+
+    #[test]
+    fn section_blocks_split_private_lines() {
+        let split = super::split_marked_private;
+        let (p, m) = split(
+            "- A
+- [security] S1
+  continued
+  - nested
+- B",
+        );
+        assert_eq!(
+            p,
+            "- A
+- B"
+        );
+        assert_eq!(
+            m,
+            vec![("security", "[security] S1 continued nested".to_string())]
+        );
+
+        for block in [
+            "Server: SECRET",
+            "- **Server:** SECRET",
+            "1. [security] SECRET",
+            "* [secrurity] SECRET",
+            "> - [admin] SECRET",
+            "- &#91;security&#93; SECRET",
+            r"- \[security\] SECRET",
+            "- \u{200B}[security] SECRET",
+            "- Public
+- [security] SECRET",
+            "### Security
+- SECRET
+#### Fixes later
+- SECRET2",
+            "Security
+---
+- SECRET",
+            "- [security] P
+SECRET lazy",
+        ] {
+            let (p, m) = split(block);
+            assert!(!p.contains("SECRET"), "{block:?} -> {p:?}");
+            assert!(
+                m.iter().any(|x| x.1.contains("SECRET")),
+                "{block:?} -> {m:?}"
+            );
+        }
+        let (p, _) = split(
+            "### Security
+- SECRET
+### Fixes
+- Shown",
+        );
+        assert_eq!(
+            p,
+            "### Fixes
+- Shown"
+        );
+
+        for block in [
+            "- Friends list loads faster",
+            "- See [the guide](https://playfraglink.com/help)
+- Reconnecting after a server restart",
+            "- Playtime: shown in minutes
+- [fix] Shown",
+            "- [ ] Task
+- [x] Done",
+        ] {
+            assert_eq!(split(block), (block.to_string(), vec![]), "{block}");
+        }
+
+        let long = format!("- [server] {}", "word ".repeat(450));
+        let (p, m) = split(&long);
+        assert!(p.is_empty());
+        assert!(m.len() >= 3);
+        assert!(m
+            .iter()
+            .all(|x| x.1.chars().count() <= super::MAX_PRIVATE_LEN));
+        assert_eq!(
+            m.iter().map(|x| x.1.matches("word").count()).sum::<usize>(),
+            450
+        );
+    }
+
+    #[test]
+    fn tags_in_public_items_only_make_them_private() {
+        let m = super::marked_private;
+        assert_eq!(m("[security] Rotate signing credentials"), Some("security"));
+        assert_eq!(
+            m("[fix] [secrurity] Rotate signing credentials"),
+            Some("uncategorised")
+        );
+        assert_eq!(m("Rotate signing credentials [HQ]"), Some("admin"));
+        assert_eq!(m("**Server:** rotate signing credentials"), Some("server"));
+        assert_eq!(m("[Internal] notes"), Some("uncategorised"));
+        assert_eq!(m("[fix] Shown to players"), None);
+        assert_eq!(m("See [the guide](https://playfraglink.com/help)"), None);
+        assert_eq!(m("Friends list loads faster"), None);
+        assert_eq!(m("Playtime: shown in minutes"), None);
     }
 }

@@ -613,6 +613,8 @@ table.gt th.bar{font-weight:500}
 .nh span{font-size:13px;color:#9A9CA0}
 .note ul{margin:10px 0 0 18px;color:#D5D6D4;font-size:14px;line-height:1.55}
 .note li{margin:4px 0}
+.note h4{margin:12px 0 0;font-size:13px;font-weight:500;color:#9A9CA0}
+.note h4+ul{margin-top:4px}
 .download-troubleshooting{display:grid;grid-template-columns:1fr 1fr;margin-bottom:48px}
 .download-troubleshooting div{padding:16px 18px;border-bottom:1px solid var(--line)}
 .download-troubleshooting div:nth-child(odd){border-right:1px solid var(--line)}

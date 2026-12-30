@@ -76,6 +76,7 @@ when running it for development.
 - For game signatures, edit `packages/signatures/tools/build_games_json.py` and regenerate `games.json`, following `CONTRIBUTING.md`.
 - Privacy is a hard rule: no game-memory reads, injection, hooks, overlays or keyloggers. No network calls or telemetry without an explicit opt-in milestone.
 - Use small, descriptive commits. Update `CHANGELOG.md` under *Unreleased* for user-facing changes.
+- `CHANGELOG.md` and GitHub release notes hold only player-facing notes, under Features, Improvements and Fixes. Internal notes (server, security, deploy, admin) go to the private log and are never committed.
 
 ## Rules
 

@@ -222,7 +222,18 @@ async fn preview(
                 }
                 source(&items.join("\n\n"))?;
             }
-            json!({"new_html": section(&r.new.iter().map(|s| source(s)).collect::<ApiResult<Vec<_>>>()?, format), "changes_html": section(&r.changes.iter().map(|s| source(s)).collect::<ApiResult<Vec<_>>>()?, format), "fixes_html": section(&r.fixes.iter().map(|s| source(s)).collect::<ApiResult<Vec<_>>>()?, format)})
+            {
+                let filtered = |v: &Vec<String>| -> ApiResult<Vec<String>> {
+                    let v = v.iter().map(|s| source(s)).collect::<ApiResult<Vec<_>>>()?;
+                    Ok(crate::admin_tools::public_only(&v, format))
+                };
+                let (new, changes, fixes) = (
+                    filtered(&r.new)?,
+                    filtered(&r.changes)?,
+                    filtered(&r.fixes)?,
+                );
+                json!({"new_html": section(&new, format), "changes_html": section(&changes, format), "fixes_html": section(&fixes, format), "new": new, "changes": changes, "fixes": fixes})
+            }
         }
         _ => {
             return Err(AppError::bad_request(

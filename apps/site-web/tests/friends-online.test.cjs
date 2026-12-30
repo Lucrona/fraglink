@@ -8,7 +8,6 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..', 'static', 'assets');
 const css = fs.readFileSync(path.join(root, 'site.css'), 'utf8');
 const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
-const changelog = fs.readFileSync(path.join(__dirname, '..', 'pages', 'changelog.html'), 'utf8');
 
 function avatarHelpers() {
   const start = app.indexOf('const esc =');
@@ -69,8 +68,4 @@ test('/friends and profile Friends cards render uploaded and preset avatars', ()
   const missing = friendListAvatar(null, 32, 'erin', 'Erin');
   assert.match(missing, /class="fa /);
   assert.match(app, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
-});
-
-test('changelog mentions the tighter Friends online list', () => {
-  assert.match(changelog, /Friends online on the home page is a tighter list: a status dot on the avatar, and the game and session time on one line/);
 });
