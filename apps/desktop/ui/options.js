@@ -251,10 +251,12 @@
     // Under-18 may switch to public after confirm; do not lock the checkbox.
     if ('is_minor' in a) minor = !!a.is_minor;
     // under-18s and accounts with no date of birth don't get the 18+ switches
-    const adultOk = a.adult_settings === true;
+    // Save reply has no adult_settings either: keep what Account info said.
+    if ('adult_settings' in a) adultOk = a.adult_settings === true;
     $$('[data-adult]').forEach(c => { c.parentElement.hidden = !adultOk; if (!adultOk) { c.checked = false; c.disabled = true; } });
   }
   let minor = false;
+  let adultOk = false;
   async function renderPrivacy() {
     const m = $('#pv-msg'), boxes = $$('#pv-box input');
     const signed = await signedIn();
