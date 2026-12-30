@@ -424,19 +424,27 @@ async fn public_board_count(db: &PgPool, game_id: &str, w: &week::Window) -> Api
 
 const TAB_CACHE_TTL: Duration = Duration::from_secs(300);
 
-async fn tab(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    if let Some((t, v)) = st
-        .games_tab
+fn cached_tab(st: &AppState) -> Option<Value> {
+    st.games_tab
         .lock()
         .unwrap_or_else(|e| e.into_inner())
         .as_ref()
-    {
-        if t.elapsed() < TAB_CACHE_TTL {
-            return Ok(Json(v.clone()));
-        }
+        .filter(|(t, _)| t.elapsed() < TAB_CACHE_TTL)
+        .map(|(_, v)| v.clone())
+}
+
+async fn tab(State(st): State<AppState>) -> ApiResult<Json<Value>> {
+    if let Some(v) = cached_tab(&st) {
+        return Ok(Json(v));
     }
+    // one rebuild at a time: every catalogue edit now drops this cache
+    let _guard = st.tab_build.lock().await;
+    if let Some(v) = cached_tab(&st) {
+        return Ok(Json(v));
+    }
+    let started_gen = crate::game_history::catalogue_build_generation(&st);
     let v = build_tab(&st).await?;
-    *st.games_tab.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), v.clone()));
+    crate::game_history::store_public_if_current(&st, &st.games_tab, started_gen, &v);
     Ok(Json(v))
 }
 
@@ -1952,14 +1960,14 @@ pub(crate) async fn upsert_details(
     ok: bool,
     kind: Option<&str>,
 ) -> anyhow::Result<()> {
+    // The last good details stay in force through a failed refresh (see
+    // `catalogue_filter::load_store_signals`), so compare against those.
     let before: Option<Value> = if ok {
-        sqlx::query_scalar(
-            "SELECT details_json FROM game_feed_cache WHERE game_id = $1 AND details_ok IS TRUE",
-        )
-        .bind(game_id)
-        .fetch_optional(&st.db)
-        .await?
-        .flatten()
+        sqlx::query_scalar("SELECT details_json FROM game_feed_cache WHERE game_id = $1")
+            .bind(game_id)
+            .fetch_optional(&st.db)
+            .await?
+            .flatten()
     } else {
         None
     };

@@ -275,3 +275,38 @@ async fn an_account_paused_for_an_age_check_is_not_public(pool: PgPool) {
     let r = api(&app, "GET", path, Some(&viewer), None).await;
     assert_eq!(r.status, StatusCode::NOT_FOUND, "{}", r.text);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn an_age_check_pause_drops_pending_sign_ins(pool: PgPool) {
+    let st = state(pool.clone());
+    let app = fraglink_server::router(st.clone());
+    signup(&app, "q@example.com", "queued").await;
+    let id: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE handle = 'queued'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for sql in [
+        "INSERT INTO mfa_tickets (ticket_hash, user_id, kind, expires_at)
+         VALUES ('\\x01', $1, 'web', now() + interval '5 minutes')",
+        "INSERT INTO device_codes (device_code_hash, user_code, device_name, expires_at, approved_by, approved_at)
+         VALUES ('\\x02', 'AAAA-BBBB', 'pc', now() + interval '5 minutes', $1, now())",
+        "INSERT INTO email_tokens (token_hash, user_id, purpose, email, expires_at)
+         VALUES ('\\x03', $1, 'reset', 'q@example.com', now() + interval '5 minutes')",
+    ] {
+        sqlx::query(sql).bind(id).execute(&pool).await.unwrap();
+    }
+    fraglink_server::account::pause_for_age_review(&st, id)
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM mfa_tickets WHERE user_id = $1)
+              + (SELECT count(*) FROM device_codes WHERE approved_by = $1 AND consumed_at IS NULL)
+              + (SELECT count(*) FROM email_tokens WHERE user_id = $1 AND purpose = 'reset' AND used_at IS NULL)
+              + (SELECT count(*) FROM auth_tokens WHERE user_id = $1 AND revoked_at IS NULL)",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(left, 0);
+}

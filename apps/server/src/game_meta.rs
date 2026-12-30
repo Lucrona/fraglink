@@ -66,10 +66,9 @@ fn catalogue_genre(game_id: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-fn from_cache(details: Option<&Value>, ok: Option<bool>) -> InfoBits {
-    if ok != Some(true) {
-        return InfoBits::default();
-    }
+/// Cached details are only written by a successful fetch, so they stay usable
+/// after a failed refresh.
+fn from_cache(details: Option<&Value>) -> InfoBits {
     let Some(v) = details else {
         return InfoBits::default();
     };
@@ -93,7 +92,7 @@ fn merge_one(
     cache: Option<&(Option<Value>, Option<bool>)>,
 ) -> GameMeta {
     let parsed = cache
-        .map(|(j, ok)| from_cache(j.as_ref(), *ok))
+        .map(|(j, _)| from_cache(j.as_ref()))
         .unwrap_or_default();
     let cat_genre = catalogue_genre(game_id);
     GameMeta {
@@ -142,14 +141,8 @@ pub async fn resolve_catalogue_fields(
     .bind(ids)
     .fetch_all(db)
     .await?;
-    let cache_rows: Vec<(
-        String,
-        Option<bool>,
-        Option<String>,
-        Option<Value>,
-        Option<Value>,
-    )> = sqlx::query_as(
-        "SELECT game_id, details_ok, details_json->>'kind',
+    let cache_rows: Vec<(String, Option<String>, Option<Value>, Option<Value>)> = sqlx::query_as(
+        "SELECT game_id, details_json->>'kind',
                 COALESCE(details_json->'genres', details_json#>'{data,genres}'),
                 COALESCE(details_json->'platforms', details_json#>'{data,platforms}')
          FROM game_feed_cache WHERE game_id = ANY($1)",
@@ -162,15 +155,12 @@ pub async fn resolve_catalogue_fields(
         admin.insert(id, (genres, platforms));
     }
     let mut cache = HashMap::new();
-    for (id, ok, kind, genres, platforms) in cache_rows {
-        cache.insert(id, (ok, kind, genres, platforms));
+    for (id, kind, genres, platforms) in cache_rows {
+        cache.insert(id, (kind, genres, platforms));
     }
     for id in ids {
         let admin_row = admin.get(id);
-        let parsed = cache.get(id).and_then(|(ok, kind, genres, platforms)| {
-            if *ok != Some(true) {
-                return None;
-            }
+        let parsed = cache.get(id).map(|(kind, genres, platforms)| {
             let mut obj = serde_json::Map::new();
             if let Some(g) = genres {
                 obj.insert("genres".into(), g.clone());
@@ -182,11 +172,11 @@ pub async fn resolve_catalogue_fields(
                 obj.insert("kind".into(), Value::String("wiki".into()));
             }
             let info = crate::game_pages::info_from_details(&Value::Object(obj));
-            Some(if kind.as_deref() == Some("wiki") {
+            if kind.as_deref() == Some("wiki") {
                 crate::game_wiki::tidy_info(info)
             } else {
                 info
-            })
+            }
         });
         let cat_genre = catalogue_genre(id);
         let genres = pick(

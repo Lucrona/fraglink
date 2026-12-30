@@ -139,11 +139,12 @@ async fn home(
             }
         }
     }
+    // read before building: an edit made meanwhile must not be cached over
+    let started_gen = crate::game_history::catalogue_build_generation(&st);
     let tz = crate::week::zone(&st, viewer, viewer.and(q.tz.as_deref())).await;
     let v = build(&st, viewer, &tz).await?;
     if viewer.is_none() {
-        *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) =
-            Some((Instant::now(), v.clone()));
+        crate::game_history::store_public_if_current(&st, &st.home_public, started_gen, &v);
     }
     Ok(Json(v))
 }
