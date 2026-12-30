@@ -890,7 +890,6 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .faq-page summary{min-height:44px;display:flex;align-items:center;padding:14px 0 14px 16px}
   .cl-head{padding:22px 0 4px}
   .changelog .body,.changelog p,.changelog li{font-size:15px;line-height:1.55;max-width:none}
-  .cl-tabs{margin-top:20px}
   .wrap-read .prose,.wrap-read .prose p{font-size:16px;line-height:1.6}
   .wrap-read .prose h2{margin:24px 0 8px}
   .auth-card .cf-turnstile,.wrap-auth .cf-turnstile,.wrap-reg .cf-turnstile,.cf-turnstile{max-width:100%;overflow:hidden}
@@ -1039,3 +1038,18 @@ dialog.shotbox .shotbox-x{flex:none;width:36px;height:36px;display:flex;align-it
 dialog.shotbox .shotbox-x:hover{background:#2b2f35;color:#fff}
 dialog.shotbox .shotbox-x:focus-visible,a.appshot:focus-visible{outline:2px solid var(--or);outline-offset:2px}
 @media (max-width:480px){dialog.shotbox .shotbox-x{width:40px;height:40px}}
+
+/* Changelog section headings: brighter, larger, semi-bold, with a category accent. */
+.changelog .body h4.cl-h{display:flex;align-items:center;gap:9px;margin:22px 0 8px;font-size:17px;font-weight:600;line-height:1.3;color:#FAF9F7;letter-spacing:.005em}
+.changelog .body h4.cl-h:first-child{margin-top:2px}
+.changelog .body h4.cl-h::before{content:"";flex:none;width:3px;height:16px;border-radius:2px;background:var(--cl-accent,#FF9418)}
+.changelog .body h4.cl-features{--cl-accent:#FF9418}
+.changelog .body h4.cl-improvements{--cl-accent:#8BB4D8}
+.changelog .body h4.cl-fixes{--cl-accent:#80C9A8}
+@media (max-width:600px){.changelog .body h4.cl-h{margin-top:18px}}
+
+/* Changelog month cards: stronger month heading and quieter bullets. */
+.changelog section[data-k] > h2{background:#181A1E;min-height:52px;height:52px;padding:0 20px;margin:0;display:flex;align-items:center;font-size:19px;font-weight:600;box-sizing:border-box}
+.changelog section[data-k] > h2 .tab{font-size:19px;font-weight:600;color:#F1F0ED}
+.changelog .body li::marker{color:#92969E}
+.changelog .body li + li{margin-top:4px}

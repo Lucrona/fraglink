@@ -728,10 +728,10 @@ function clMonth(e) {
   return m && CL_MONTH_ENTRIES.has(e.date) ? CL_MONTHS[+m[2] - 1] + " " + m[1] : e.label;
 }
 function clSection(e) {
-  const list = (h, items, html) => items && items.length && html !== "" ? `<h4>${h}</h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
+  const list = (h, items, html) => items && items.length && html !== "" ? `<h4 class="cl-h cl-${h.toLowerCase()}"><span>${h}</span></h4><div class="md-content">${typeof html === "string" ? html : `<ul>${items.map(i => `<li>${esc(i)}</li>`).join("")}</ul>`}</div>` : "";
   const sec = document.createElement("section");
   sec.className = "panel"; sec.dataset.k = e.area; sec.dataset.date = e.date;
-  sec.innerHTML = `<h2>${htab(`<span class="cl-tag ${esc(e.area)}">${esc(e.area)}</span>${esc(clMonth(e))}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
+  sec.innerHTML = `<h2>${htab(`${esc(clMonth(e))}`)}</h2><div class="body">${e.version ? `<h3>${esc(e.version)}</h3>` : ""}${list("Features", e.new, e.new_html)}${list("Improvements", e.changes, e.changes_html)}${list("Fixes", e.fixes, e.fixes_html)}</div>`;
   return sec;
 }
 pages.changelog = async () => {
@@ -746,11 +746,12 @@ pages.changelog = async () => {
     (d.entries || []).forEach(e => pager.before(clSection(e)));
   } catch (e) { none = "The changelog couldn't be loaded. Please try again in a few minutes."; }
   note.textContent = none;
-  const PER = 8, tabs = $$(".cl-tabs button");
-  let f = "All", p = 1;
+  const PER = 8;
+  let p = 1;
   const render = () => {
     const secs = $$(".changelog section[data-k]");
-    const shown = secs.filter(s => { s.hidden = true; return f === "All" || s.dataset.k === f; });
+    secs.forEach(s => { s.hidden = true; });
+    const shown = secs;
     const n = Math.ceil(shown.length / PER); if (p > n) p = n || 1;
     shown.slice((p - 1) * PER, p * PER).forEach(s => { s.hidden = false; });
     empty.hidden = shown.length > 0;
@@ -762,7 +763,6 @@ pages.changelog = async () => {
       pager.appendChild(a);
     }
   };
-  tabs.forEach(b => b.addEventListener("click", () => { f = b.dataset.f; p = 1; tabs.forEach(x => { x.classList.toggle("on", x === b); x.setAttribute("aria-pressed", x === b); }); render(); }));
   render();
 };
 
