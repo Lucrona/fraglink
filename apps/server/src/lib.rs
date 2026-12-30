@@ -43,6 +43,7 @@ pub mod home;
 pub mod hours;
 pub mod hours_review;
 pub mod hq;
+mod hq_gate;
 pub mod hq_history;
 pub mod hq_suggestions;
 pub mod icons;
@@ -137,6 +138,8 @@ pub struct AppState {
     pub feed_gate: Arc<crate::game_pages::FeedGate>,
     /// Staff-started /games banner backfill. Never starts a run by itself.
     pub art_backfill: Arc<crate::art_backfill::Ctl>,
+    /// Signs the HQ sign-in page's CSRF tokens. New on every start.
+    pub(crate) hq_key: Arc<[u8; 32]>,
 }
 
 impl AppState {
@@ -169,6 +172,7 @@ impl AppState {
             game_slugs: Arc::new(Mutex::new(crate::game_pages::SlugIndex::default())),
             feed_gate: Arc::new(crate::game_pages::FeedGate::default()),
             art_backfill: crate::art_backfill::Ctl::new(),
+            hq_key: Arc::new(rand::random()),
         }
     }
 

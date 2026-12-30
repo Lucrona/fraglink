@@ -283,7 +283,7 @@ async fn second_step(
         Option<String>,
     )> = sqlx::query_as(
         "UPDATE mfa_tickets SET attempts = attempts + 1
-             WHERE ticket_hash = $1 AND expires_at > now()
+             WHERE ticket_hash = $1 AND expires_at > now() AND kind <> 'hq'
              RETURNING user_id, kind, device_name, attempts, ip, user_agent",
     )
     .bind(&hash)
@@ -310,7 +310,7 @@ async fn second_step(
     auth::account_locked(&st, uid)?;
     code_limit(&st, uid)?;
     if !verify_code(&st, uid, &r.code).await? {
-        auth::record_account_failure(&st, uid);
+        auth::account_failed(&st, uid).await?;
         return Err(bad_code());
     }
     sqlx::query("DELETE FROM mfa_tickets WHERE ticket_hash = $1")
@@ -525,6 +525,7 @@ async fn regenerate(
         return Err(bad_code());
     }
     let codes = new_backup_codes(&st, a.user.id).await?;
+    crate::hq::revoke_user(&st, a.user.id).await?;
     Ok(Json(json!({ "backup_codes": codes })))
 }
 

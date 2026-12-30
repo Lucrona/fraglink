@@ -576,9 +576,25 @@ pub fn account_locked(state: &AppState, user: Uuid) -> ApiResult<()> {
     Ok(())
 }
 
-/// Records a failed second step (wrong 2FA code) against the account.
+/// Records a failed second step (wrong 2FA code) against the account. Request
+/// handlers use [`account_failed`], which also acts on the lock.
 pub fn record_account_failure(state: &AppState, user: Uuid) {
     record_failure(state, &account_key(user));
+}
+
+/// [`record_account_failure`], then [`end_hq_if_locked`].
+pub async fn account_failed(state: &AppState, user: Uuid) -> ApiResult<()> {
+    record_account_failure(state, user);
+    end_hq_if_locked(state, user).await
+}
+
+/// An account that has reached its failure limit loses its HQ sessions, Wall
+/// sessions and half-finished HQ sign-ins.
+async fn end_hq_if_locked(state: &AppState, user: Uuid) -> ApiResult<()> {
+    if too_many_failures(state, &account_key(user)) {
+        crate::hq::revoke_user(state, user).await?;
+    }
+    Ok(())
 }
 
 /// Email-or-username + password check with a per-account failure limit (10 per 15 min),
@@ -641,6 +657,8 @@ pub async fn check_login(state: &AppState, email: &str, password: &str) -> ApiRe
         if let Some((k, at)) = &account {
             release_attempt(state, k, *at);
         }
+    } else if let Some(u) = &user {
+        end_hq_if_locked(state, u.id).await?;
     }
     match (user, ok) {
         (Some(_), true) if banned => Err(AppError::new(

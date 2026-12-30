@@ -104,6 +104,12 @@ async fn hq(app: &axum::Router, c: HqCall<'_>) -> common::Resp {
     if let Some(origin) = c.origin {
         b = b.header("origin", origin);
     }
+    if matches!(c.path, "/api/v1/hq/login" | "/api/v1/hq/mfa") {
+        let (pre, token) = hq_presign(app).await;
+        b = b
+            .header(header::COOKIE, format!("fl_hq_pre={pre}"))
+            .header("x-csrf-token", token);
+    }
     let req = match c.body {
         Some(v) => b
             .header(header::CONTENT_TYPE, "application/json")
@@ -238,8 +244,8 @@ async fn hq_login_mfa_and_refusals(pool: PgPool) {
             },
         )
         .await;
-        assert_eq!(r.status, StatusCode::FORBIDDEN, "{who}: {}", r.text);
-        assert_eq!(r.json()["error"], "hq_refused");
+        assert_eq!(r.status, StatusCode::UNAUTHORIZED, "{who}: {}", r.text);
+        assert_eq!(r.json()["error"], "signin_failed");
         let n: i64 = sqlx::query_scalar(
             "SELECT count(*) FROM admin_audit WHERE action = 'hq.login_refused' AND actor_handle = $1 AND after->>'reason' = $2",
         )
@@ -361,7 +367,7 @@ async fn hq_rate_limit_csrf_expiry_and_step_up(pool: PgPool) {
     set_role(&pool, "hqadmin", Some("admin")).await;
     let (_s, codes) = enable_mfa(&app, &admin_tok).await;
 
-    for _ in 0..10 {
+    for _ in 0..5 {
         let r = hq(
             &app,
             HqCall {
@@ -396,8 +402,17 @@ async fn hq_rate_limit_csrf_expiry_and_step_up(pool: PgPool) {
         "{}",
         locked.text
     );
+    let retry: u64 = locked
+        .headers
+        .get(header::RETRY_AFTER)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert!((1..=60).contains(&retry), "{retry}");
 
-    // fresh account for the rest (the first is locked)
+    // fresh account for the rest (the first is limited)
     let admin2 = signup(&app, "b@example.com", "hqadmin2").await;
     set_role(&pool, "hqadmin2", Some("admin")).await;
     let (_s, codes2) = enable_mfa(&app, &admin2).await;
@@ -818,13 +833,13 @@ async fn hq_step_up_locks_wrong_passwords(pool: PgPool) {
         Some(json!({"password": PW, "code": codes[1]})),
     )
     .await;
-    assert_eq!(
-        locked.status,
-        StatusCode::TOO_MANY_REQUESTS,
-        "{}",
-        locked.text
-    );
-    assert_eq!(locked.json()["error"], "rate_limited");
+    // the tenth failure locked the account, which ends its HQ session
+    assert_eq!(locked.status, StatusCode::UNAUTHORIZED, "{}", locked.text);
+    let live: i64 = sqlx::query_scalar("SELECT count(*) FROM hq_sessions WHERE revoked_at IS NULL")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(live, 0);
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]

@@ -35,6 +35,9 @@ code, approve).
 | `FRAGLINK_BIND` | `127.0.0.1:8787` | Listen address |
 | `FRAGLINK_PUBLIC_URL` | `http://localhost:8787` | How browsers reach the server (pairing links, OpenID return URL, cookie `Secure` flag when https) |
 | `FRAGLINK_TRUSTED_PROXIES` | unset | Comma-separated IPs of reverse proxies not on loopback (e.g. a Docker bridge gateway) whose `X-Real-IP` and `X-Forwarded-For` are believed. Loopback is always trusted. Every trusted proxy must set or overwrite `X-Real-IP`, or callers can choose their own IP |
+| `FRAGLINK_HQ_ORIGIN` | `FRAGLINK_PUBLIC_URL` | Origin of HQ when it is on another host |
+| `FRAGLINK_HQ_COOKIE_PATH` | `/` | `/office/<HQ>/`: the HQ cookies are sent only under this path. Secret; the server won't start if it isn't of that form |
+| `FRAGLINK_HQ_SIGNIN_DIR` | unset | Folder whose `index.html` the HQ gate (`/api/v1/hq/gate`) shows to signed-out visitors. Unset: they get "HQ isn't available right now." |
 | `STEAM_API_KEY` | unset | Steam Web API key. Without it, linking works but importing is disabled |
 | `STEAM_API_BASE` / `STEAM_OPENID_URL` | Steam's | Only for tests/mocks |
 | `RUST_LOG` | `info,sqlx=warn` | Log level |

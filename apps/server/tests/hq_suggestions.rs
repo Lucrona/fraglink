@@ -106,6 +106,12 @@ async fn hq(app: &axum::Router, c: HqCall<'_>) -> common::Resp {
     if let Some(origin) = c.origin {
         b = b.header("origin", origin);
     }
+    if matches!(c.path, "/api/v1/hq/login" | "/api/v1/hq/mfa") {
+        let (pre, token) = hq_presign(app).await;
+        b = b
+            .header(header::COOKIE, format!("fl_hq_pre={pre}"))
+            .header("x-csrf-token", token);
+    }
     let req = match c.body {
         Some(v) => b
             .header(header::CONTENT_TYPE, "application/json")
