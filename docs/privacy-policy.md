@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 23 November 2026
+Last updated 31 December 2026
 
 Fraglink is a small, independent project that helps you track your game hours and see what your friends are playing. This page explains, in plain words, what we collect, why, who can see it and what you can do about it.
 
@@ -31,7 +31,7 @@ Fraglink is operated by Lucrona, an individual based in Melbourne, Australia. Fo
 **Signed out,** the app talks to our server only to:
 - **check for updates:** shortly after it starts, then every hour, or when you check by hand. Our server logs these requests with your IP address and app version (see "How long we keep things").
 - **download the latest games list.**
-- **send a game suggestion,** if you answer "Yes" to "Track this as a game?" (see below). It has no account attached.
+- **send a game suggestion,** if you answer "Yes" to "Track this as a game?" or tag a program as a game yourself (see below). It has no account attached.
 
 None of this includes anything else about you or your PC.
 
@@ -49,7 +49,7 @@ From that connection, our server records your **play sessions** (which game, whe
 
 We **never** receive your list of running programs, install folders, file names, or anything about non-game apps.
 
-**Game suggestions.** If you answer "Yes" when the app asks "Track this as a game?", whether you're signed in or not, we receive the program's file name and the name you gave it, with no account attached, so we can review it. Your IP address is only used briefly to stop spam and isn't stored with the suggestion. The names also appear in our server log.
+**Game suggestions.** If you answer "Yes" when the app asks "Track this as a game?", or tag a program as a game yourself, whether you're signed in or not, we receive the program's file name and the name you gave it, with no account attached, so we can review it. Your IP address is only used briefly to stop spam and isn't stored with the suggestion. The names also appear in our server log.
 
 ## Your account
 

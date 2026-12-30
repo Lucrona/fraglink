@@ -79,7 +79,7 @@ the entries say what changing them would cost.
 - Games with 0 minutes are skipped.
 
 ## D14. Sync is opt-in and offline-first
-- The tray app makes **no network calls** until you press "Sign in to sync".
+- Signed out, the tray app only checks for updates, downloads the public game detection lists and, if you tag a program as a game, sends a game suggestion (exe name and chosen game name, no account attached). No play tracking or account data is sent until you press "Sign in to sync".
 - After sign-in it uploads closed sessions every 5 minutes and right after a session ends. When the server is unreachable it just retries later, and tracking is unaffected.
 - Exe names and install paths are never uploaded. Only game id/name, start, end, active and idle-trimmed seconds, and the client version are sent.
 - Signing out forgets the token and marks everything as not yet uploaded, so a later sign-in (even to another server) re-sends it all. Uploads are idempotent (see D10).
