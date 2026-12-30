@@ -13,7 +13,7 @@ html.theme-charcoal {
   --s-line: rgba(255,255,255,.08); --s-line2: rgba(255,255,255,.14); --s-line3: rgba(255,255,255,.28);
   --s-or: #FF9418; --s-on-or: #16110A; --s-ring: rgba(255,148,24,.28); --s-focus: rgba(255,148,24,.85);
   --s-tx: #F1F0ED; --s-mu: #B3B5B8; --s-dim: #9A9CA0; --s-ln: #8BB4D8;
-  --s-on: #3FBF5A; --s-away: #D6B36A; --s-bad: #d0605a; --s-gold: #E0B44A; --s-sp: #1ED760;
+  --s-on: #3FBF5A; --s-away: #D6B36A; --s-bad: #d0605a; --s-gold: #E0B44A;
   --s-sel: linear-gradient(rgba(255,148,24,.12), rgba(255,148,24,.12)), #22252a; /* selected: orange tint on the raised surface */
   --s-btn: rgba(27,29,34,.6); --s-btnline: rgba(255,255,255,.16); --s-shadow: 0 10px 28px #000a;
   --s-head-font: "Space Grotesk", "Fraglink Sans", sans-serif;
@@ -122,7 +122,7 @@ html.theme-charcoal body.skin-dark .xf-row .c-info { font-family: var(--s-mono);
 /* sentences ("Last online …", request messages) stay in the body face: mono would cut them short */
 html.theme-charcoal body.skin-dark .xf-row.pending .c-info,
 html.theme-charcoal body.skin-dark .xf-row.off .c-info { font-family: var(--font); font-size: 11px; }
-html.theme-charcoal body.skin-dark .xf-row .c-status.listen { color: var(--s-sp); }
+html.theme-charcoal body.skin-dark .xf-row .c-status.listen { color: #F1F0ED; }
 html.theme-charcoal body.skin-dark .xf-row.fof,
 html.theme-charcoal body.skin-dark .xf-row.fof .c-name { color: var(--s-ln); }
 html.theme-charcoal body.skin-dark .xf-row.off,
@@ -504,7 +504,7 @@ html.theme-charcoal body.toast-page.skin-dark button:focus-visible { outline: 2p
    ===================================================================== */
 html.theme-charcoal {
   --s-line: #30343A; --s-line2: #30343A; --dk-edge: #30343A; --s-btnline: #30343A;
-  --s-sel: #2A2D33; --s-shadow: none; --s-sp: #39C77A;
+  --s-sel: #2A2D33; --s-shadow: none;
 }
 
 /* friends: play status depends on a game icon and a duration, not on the status wording */
@@ -518,9 +518,10 @@ html.theme-charcoal body.skin-dark .xf-grid.xf-grid .xf-row[data-friend]:not(.of
 html.theme-charcoal body.skin-dark .xf-grid.xf-grid .xf-row[data-friend]:not(.off):has(> .c-name[data-ico=avatar]):has(> .c-info[data-tip="just now"]) > .c-status:not(.listen) {
   color: #F1F0ED; font-weight: 600;
 }
+/* Spotify status text matches a playing friend's game colour, at regular weight */
 html.theme-charcoal body.skin-dark .xf-grid.xf-grid .xf-row[data-friend]:not(.off) > .c-status.listen,
 html.theme-charcoal body.skin-dark .xf-grid.xf-grid .xf-row[data-friend].sel:not(.off) > .c-status.listen {
-  color: #39C77A; font-weight: 400;
+  color: #F1F0ED; font-weight: 400;
 }
 html.theme-charcoal body.skin-dark .xf-grid .xf-row[data-friend]:not(.off):not(.req) > .c-info {
   color: #B3B5B8; font-weight: 400; font-family: var(--s-mono);

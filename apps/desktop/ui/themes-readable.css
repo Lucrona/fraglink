@@ -13,9 +13,9 @@ html:not([class*="theme-"]) body.skin-dark .xf-grid .xf-row[data-friend]:not(.of
 html:not([class*="theme-"]) body.skin-dark .xf-grid .xf-row.fof[data-friend] > .c-name[data-ico="avatar"] ~ .c-status {
   color: #fff; font-weight: bold;
 }
-/* Spotify is calmer */
+/* Spotify status text matches a playing friend's game colour, at regular weight */
 html:not([class*="theme-"]) body.skin-dark .xf-grid .xf-row[data-friend]:not(.off) > .c-status.listen {
-  color: #39c77a; font-weight: normal;
+  color: #fff; font-weight: normal;
 }
 /* Friend requests amber instead of red */
 html:not([class*="theme-"]) body.skin-dark .xf-grid .xf-row.pending:not(.sel) {
@@ -47,10 +47,10 @@ html[class*="theme-flat"] body.skin-dark .xf-grid .xf-row.fof[data-friend] > .c-
 html[class*="theme-flat"] body.skin-dark .xf-grid .xf-row.sel[data-friend]:not(.off) > .c-status:not(.listen) {
   color: #fff;
 }
-/* Spotify is calmer */
+/* Spotify status text matches a playing friend's game colour, at regular weight */
 html[class*="theme-flat"] body.skin-dark .xf-grid .xf-row[data-friend]:not(.off) > .c-status.listen,
 html[class*="theme-flat"] body.skin-dark .xf-grid .xf-row.sel[data-friend]:not(.off) > .c-status.listen {
-  color: #39c77a; font-weight: 400;
+  color: var(--ftx); font-weight: 400;
 }
 /* Friend requests amber instead of red */
 /* A stronger tint plus the amber left edge, so the row reads as amber on navy and grey alike. */
