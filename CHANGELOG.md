@@ -38,6 +38,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - The profile Activity and Friends tabs show the full list again. Overview still shows a short preview.
 - Hour milestones are earned from exact playtime. A rounded hour label no longer unlocks the next milestone early.
 - The signed-out homepage expand icon shows beside Click to expand.
+- Privacy settings fit properly on phones.
+- Profiles on phones show Past 7 days hours only in the Past 7 days view.
 - The profile Media tab shows the Media & signatures link once.
 - Changes to the game list (hidden, merged or approved games) reach the website, homepage counts and Games tab without stale results.
 - Adult and demo titles stay filtered when a store details refresh fails.
