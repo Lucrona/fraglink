@@ -392,7 +392,8 @@
   function loginHtml() {
     const sy = LIVE.sync || {}, p = sy.pairing, err = sy.pairing_error || sy.last_error;
     const used = jsonList('login_history'), last = SET().login_last || used[0] || '';
-    let h = `<div class="lg-wrap"><div class="lg">`;
+    const form = p ? 'pair' : state.loginMode || 'login';
+    let h = `<div class="lg-wrap" data-form="${form}"><div class="lg">`;
     if (p) {
       const left = Math.max(0, Math.round((p.expires_at || 0) - Date.now() / 1000));
       h += `<div class="lg-prog"><div class="lg-status">Signing in... confirm in your browser</div><div class="det-track"><div class="det-bar lg-anim"></div></div>
@@ -438,11 +439,33 @@
         <label class="lg-tick"><input type="checkbox" id="lg-auto" ${setOn('auto_login') ? 'checked' : ''} /> Auto-Login</label>
         <a class="lg-a lg-alt" data-action="login-browser">Sign in with your browser instead</a>`;
     }
-    if (state.loginBusy) h += `<div class="lg-status">${esc(state.loginBusy)}</div>`;
-    if (state.loginErr) h += `<div class="bad">${esc(state.loginErr)}</div>`;
-    if (err) h += `<div class="bad">${esc(err)}</div>`;
+    if (state.loginBusy) h += `<div class="lg-status" data-msg>${esc(state.loginBusy)}</div>`;
+    if (state.loginErr) h += `<div class="bad" data-msg>${esc(state.loginErr)}</div>`;
+    if (err) h += `<div class="bad" data-msg>${esc(err)}</div>`;
     return h + `</div></div>`;
   }
+  /* While the same form is showing, only its message lines change. The fields are left alone, so
+     typed text, focus, caret and ticks survive errors and background refreshes, and no copy of a
+     password is ever kept. Another form (or anything else in the list) starts empty. */
+  function paintLogin() {
+    const t = document.createElement('template'); t.innerHTML = loginHtml();
+    const next = t.content.firstElementChild, form = next.dataset.form;
+    const live = list.querySelector(':scope > .lg-wrap');
+    if (!live || form === 'pair' || live.dataset.form !== form) { lgField = null; list.replaceChildren(next); return; }
+    const box = live.querySelector('.lg');
+    box.querySelectorAll(':scope > [data-msg]').forEach(m => m.remove());
+    box.append(...next.querySelectorAll('.lg > [data-msg]'));
+  }
+  // Leaving a form: forget what was typed and ignore the answer to anything still being sent.
+  function resetLogin() {
+    state.loginSeq = (state.loginSeq || 0) + 1;
+    state.loginMode = null; state.mfaTicket = null; state.loginErr = ''; state.loginBusy = ''; lgField = null;
+    const f = list.querySelector(':scope > .lg-wrap'); if (f) f.remove();
+  }
+  // Clicking Login / Verify / Create Account takes focus: hand it back to the field being typed in.
+  let lgField = null;
+  document.addEventListener('focusin', e => { if (e.target.matches('.lg-wrap input, .lg-wrap select')) lgField = e.target; });
+  function refocusLogin() { const a = document.activeElement; if (a && a.matches('.lg-wrap button') && lgField && lgField.isConnected) lgField.focus(); }
   function offlineSide() {
     return `<h4>Learn About Fraglink</h4><ul class="lg-learn"><li>${GENRE_ICONS.fps}<a data-action="about">See what friends are playing and join them</a></li><li>${GENRE_ICONS.strategy}<a data-action="options" data-page="games">Track your hours in every game</a></li></ul>
       <h4>New Users</h4><p class="side-help">Set up a free Fraglink account so you can log in and see your friends. Game tracking works without one.</p><ul class="lg-res"><li><a data-action="register">New User Registration</a></li></ul>
@@ -516,6 +539,8 @@
     const cw = colWidths(), cs = cw ? ` cw" style="--cw-name:${cw.name}px;--cw-status:${cw.status}px` : '';
     let h = `<div class="xf-grid${cs}"><div class="xf-head"><span class="c-name${arrow('name')}" data-sort="name"><b class="hl">Name</b><i class="col-grip" data-col="name" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-status${arrow('status')}" data-sort="status"><b class="hl">Status</b><i class="col-grip" data-col="status" data-tip="Drag to resize, double-click to reset"></i></span><span class="c-info"><b class="hl">Game Info</b></span></div>`;
     if (realMode()) {
+      // signed in (here, in Options or in the browser): nothing from the login forms carries over
+      state.loginMode = null; state.mfaTicket = null; state.loginErr = ''; lgField = null;
       const F = realFriends(), fs = LIVE.friends;
       let note = '';
       // No plain-HTTP fallback: when HTTPS to playfraglink.com fails, say so and keep retrying (secure only).
@@ -525,7 +550,7 @@
       h += groupsHtml(F, note);
       if (fs.list && !(fs.list.friends || []).length && !F.some(f => f.kind === 'req' || f.kind === 'out')) h += `<div class="fl-empty">No friends yet. <a data-action="add-friend">Add a friend</a> by their Fraglink username.</div>`;
     } else {
-      if (TAURI || params.get('login') === '1') { list.innerHTML = loginHtml(); return; }
+      if (TAURI || params.get('login') === '1') { paintLogin(); return; }
       h += groupsHtml(FRIENDS, `<div class="fl-mock">Sample friends (browser preview).</div>`);
     }
     list.innerHTML = h + '</div>';
@@ -1278,27 +1303,38 @@
     'games': () => openOptions('games'),
     'web': a => { if (TAURI && FLB.openWebsite) FLB.openWebsite(a.dataset.page).catch(toastErr); else notice('Fraglink website', LATER); },
     'login-go': async () => {
+      if (state.loginBusy) return; // already sending
+      refocusLogin();
       const u = ($('#lg-user').value || '').trim(), pw = $('#lg-pass').value || '';
       if (!u || !pw) { state.loginErr = 'Enter your username and password.'; render(); return; }
       saveSetting('save_password', $('#lg-save').checked ? '1' : '0'); saveSetting('auto_login', $('#lg-auto').checked ? '1' : '0');
       state.loginErr = ''; state.loginBusy = 'Logging in…'; render();
-      try { await FLB.syncLogin(srvVal(), u, pw); state.loginMode = null; } catch (e) {
+      const seq = state.loginSeq;
+      try { await FLB.syncLogin(srvVal(), u, pw); if (seq === state.loginSeq) state.loginMode = null; } catch (e) {
+        if (seq !== state.loginSeq) return;
         const m = String(e && e.message || e);
         // Two-step sign-in: the server wants a code; keep the ticket and ask for it.
         if (m.startsWith('mfa_required:')) { state.mfaTicket = m.slice(13); state.mfaServer = srvVal(); state.loginMode = 'mfa'; state.loginErr = ''; state.loginBusy = ''; render(); setTimeout(() => $('#lg-code') && $('#lg-code').focus(), 0); return; }
         state.loginErr = m;
       }
-      state.loginBusy = ''; refreshFriends();
+      if (seq === state.loginSeq) state.loginBusy = '';
+      refreshFriends();
     },
     'mfa-go': async () => {
+      if (state.loginBusy) return;
+      refocusLogin();
       const c = ($('#lg-code').value || '').trim();
       if (!c) { state.loginErr = 'Enter the code from your authenticator app.'; render(); return; }
       state.loginErr = ''; state.loginBusy = 'Checking code…'; render();
-      try { await FLB.syncLoginMfa(state.mfaServer || srvVal(), state.mfaTicket || '', c); state.loginMode = null; state.mfaTicket = null; }
-      catch (e) { const m = String(e && e.message || e); state.loginErr = m; if (/too long|password again/i.test(m)) { state.loginMode = null; state.mfaTicket = null; } }
-      state.loginBusy = ''; refreshFriends();
+      const seq = state.loginSeq;
+      try { await FLB.syncLoginMfa(state.mfaServer || srvVal(), state.mfaTicket || '', c); if (seq === state.loginSeq) { state.loginMode = null; state.mfaTicket = null; } }
+      catch (e) { if (seq !== state.loginSeq) return; const m = String(e && e.message || e); state.loginErr = m; if (/too long|password again/i.test(m)) { state.loginMode = null; state.mfaTicket = null; } }
+      if (seq === state.loginSeq) state.loginBusy = '';
+      refreshFriends();
     },
     'signup-go': async () => {
+      if (state.loginBusy) return;
+      refocusLogin();
       const u = ($('#lg-nuser').value || '').trim(), pw = $('#lg-npass').value || '', pw2 = $('#lg-npass2').value || '', em = ($('#lg-email').value || '').trim();
       if (!/^[A-Za-z0-9_-]{3,20}$/.test(u)) { state.loginErr = 'Usernames are 3-20 characters: letters, digits, _ or -.'; render(); return; }
       if (pw.length < 10) { state.loginErr = 'Use a password of at least 10 characters.'; render(); return; }
@@ -1307,14 +1343,17 @@
       if (!dd || !dm || !dy) { state.loginErr = 'Please enter your date of birth.'; render(); return; }
       const birth = `${dy}-${dm}-${dd}`;
       state.loginErr = ''; state.loginBusy = 'Creating your account…'; render();
-      try { await FLB.syncSignup(srvVal(), u, pw, em, birth); state.loginMode = null; } catch (e) { state.loginErr = String(e && e.message || e); }
-      state.loginBusy = ''; refreshFriends();
+      const seq = state.loginSeq;
+      try { await FLB.syncSignup(srvVal(), u, pw, em, birth); if (seq === state.loginSeq) state.loginMode = null; }
+      catch (e) { if (seq !== state.loginSeq) return; state.loginErr = String(e && e.message || e); }
+      if (seq === state.loginSeq) state.loginBusy = '';
+      refreshFriends();
     },
     'mail-support': () => { const u = 'mailto:support@playfraglink.com'; if (FLB.openUrl) FLB.openUrl(u).catch(() => {}); else open(u, '_blank'); },
-    'login-back': () => { state.loginMode = null; state.mfaTicket = null; state.loginErr = ''; render(); },
+    'login-back': () => { resetLogin(); render(); },
     'login-browser': () => { state.loginErr = ''; FLB.syncSignIn(srvVal()).then(refreshFriends).catch(toastErr); },
-    'login-cancel': () => FLB.syncCancel().then(refreshFriends).catch(toastErr),
-    'register': () => { state.tab = 'friends'; state.loginMode = 'create'; state.loginErr = ''; render(); setTimeout(() => $('#lg-nuser') && $('#lg-nuser').focus(), 0); },
+    'login-cancel': () => FLB.syncCancel().then(() => { resetLogin(); refreshFriends(); }).catch(toastErr),
+    'register': () => { if (state.loginMode !== 'create') resetLogin(); state.tab = 'friends'; state.loginMode = 'create'; state.loginErr = ''; render(); setTimeout(() => $('#lg-nuser') && $('#lg-nuser').focus(), 0); },
     'privacy-policy': () => { if (TAURI && FLB.openWebsite) FLB.openWebsite('privacy').catch(toastErr); else notice('Privacy Policy', 'playfraglink.com/privacy'); },
     'forgot': () => { if (TAURI && FLB.openWebsite) FLB.openWebsite('forgot').catch(toastErr); else notice('Forgot Password', LATER); },
     'invite': () => notice('Invite via Email', 'Inviting friends by email arrives with the Fraglink website. For now, send them the download link and your username.'),
@@ -1336,7 +1375,7 @@
     'clear-sel': () => { state.sel = null; render(); },
     'download': () => notice('Download', 'You are already running Fraglink.'),
     'always-on-top': () => { const v = !setOn('always_on_top', false); saveSetting('always_on_top', v ? '1' : '0'); syncMenus(); },
-    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!confirm('Sign out of your Fraglink account on this PC? Tracking keeps running; friends disappear until you sign in again.')) return; try { await FLB.syncSignOut(); } catch (e) { toastErr(e); } refreshFriends(); },
+    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!confirm('Sign out of your Fraglink account on this PC? Tracking keeps running; friends disappear until you sign in again.')) return; try { await FLB.syncSignOut(); resetLogin(); } catch (e) { toastErr(e); } refreshFriends(); },
     'toggle-offline': () => { saveSetting('show_offline', setOn('show_offline') ? '0' : '1'); syncMenus(); render(); },
     'toggle-fof': () => { saveSetting('show_fof', setOn('show_fof') ? '0' : '1'); syncMenus(); render(); },
     'show-groups': () => { saveSetting('hidden_groups', '[]'); render(); },

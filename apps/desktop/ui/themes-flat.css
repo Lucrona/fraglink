@@ -772,7 +772,7 @@ html[class*=theme-flat] body.skin-dark .lg-lbl { display: block; font: 700 11px/
 html[class*=theme-flat] body.skin-dark .lg input:not([type=checkbox]) { height: 34px; padding: 0 10px; font-size: 14px; background: var(--f0); border: 0; border-radius: 3px; }
 html[class*=theme-flat] body.skin-dark .lg a, html[class*=theme-flat] body.skin-dark .lg .lnk { color: var(--facc2); }
 html[class*=theme-flat] body.skin-dark .lg-dim { color: var(--fmut); }
-html[class*=theme-flat] body.skin-dark .xf-grid .c-name { width: 40%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-status { width: 24%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-info { width: 36%; }
+html[class*=theme-flat] body.skin-dark .xf-grid .c-name { width: 38%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-status { width: 30%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-info { width: 32%; }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu > span { color: var(--fmut) !important; font: 13px/17px var(--flat-font); padding: 3px 9px; border-radius: 5px; }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu:hover > span, html[class*=theme-flat] body.skin-dark #menubar .xf-menu.open > span { color: var(--ftx) !important; background: var(--f3); }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu > span u { text-decoration: none; }
@@ -813,6 +813,7 @@ html[class*=theme-flat] body.dark select option { background: var(--f0); color: 
 html[class*=theme-flat] body.dark button { background: var(--f3); border: 0; border-radius: 3px; color: var(--ftx); box-shadow: none; text-shadow: none; }
 html[class*=theme-flat] body.dark button:hover:not(:disabled) { background: var(--fhov); filter: brightness(1.2); }
 html[class*=theme-flat] body.dark button.def { background: var(--facc); color: #fff; }
+html[class*=theme-flat] body.dark button:disabled { opacity: .45; cursor: default; }
 html[class*=theme-flat] body.dark .tree .leaf.sel { background: var(--fsel); color: #fff; }
 html[class*=theme-flat] body.dark .detect .bar { background: var(--facc); }
 html[class*=theme-flat] body.dark input[type=checkbox], html[class*=theme-flat] body.dark input[type=radio] { accent-color: var(--facc); }

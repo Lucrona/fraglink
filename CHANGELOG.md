@@ -31,6 +31,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- The sign-in, Create Account and two-step forms keep what you typed when there's an error or the app refreshes.
+- If your saved sign-in can't be read on this PC, the app now asks you to sign in again instead of staying on "Connecting to Fraglink…".
+- Flat Navy and Flat Grey show more of the Status column in the friends list.
+- A disabled Apply button in Options now looks disabled in Flat Navy and Flat Grey.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
 - Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.
