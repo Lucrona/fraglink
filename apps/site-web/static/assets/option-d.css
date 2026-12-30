@@ -365,6 +365,11 @@ dl.kv dd{color:#E4E4E2}
 .yw .nm{font-family:"Space Grotesk";font-size:24px;font-weight:500;letter-spacing:-.015em;line-height:1.1}
 .yw .nm small{font-family:"Fraglink Mono";font-size:12.5px;color:#B3B5B8;margin-left:6px;font-weight:400}
 .yw .status{margin-top:7px;font-size:14px}
+/* Home "Your week" card status line: keep the dot, "Playing", the game icon and the name on one centre line
+   (the game link is inline-flex, so its baseline is the icon's bottom). Profile header is not affected. */
+.yw .status>span{display:inline-flex;align-items:center;flex-wrap:wrap;gap:0 6px;min-width:0;max-width:100%}
+.yw .status>span .st-txt{min-width:0;overflow-wrap:anywhere}
+.yw .status .listen-st{display:inline-flex;align-items:center;gap:6px;min-width:0}
 .yw .hrs{margin-top:12px;display:flex;align-items:baseline;gap:8px}
 .yw .hrs b{font-family:"Space Grotesk";font-size:32px;font-weight:500;letter-spacing:-.02em;line-height:1;font-variant-numeric:tabular-nums}
 .yw .hrs span{font-size:13.5px;color:#C4C6C8}
