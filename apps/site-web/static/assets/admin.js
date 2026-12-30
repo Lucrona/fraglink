@@ -1461,7 +1461,28 @@ async function changelog(arg) {
   f.addEventListener("submit", e => { e.preventDefault(); save(false); });
   $("#clpub").onclick = () => { if (confirm("Publish this entry on /changelog?")) save(true); };
   $("#clnew").onclick = () => fill(null);
-  $("#clcopy").onclick = async () => { const t = clText(cur()); if (!t) { msg($("#clmsg"), "Nothing public to copy."); return; } try { await navigator.clipboard.writeText(t); msg($("#clmsg"), "Copied. Paste it into Discord yourself.", true); } catch (x) { msg($("#clmsg"), "Couldn't copy: " + x.message); } };
+  $("#clcopy").onclick = async () => {
+    const e = cur(), initial = clText(e);
+    if (!initial) { msg($("#clmsg"), "Nothing public to copy."); return; }
+    try {
+      /* The server applies the same private-marker check as saving; never copy the raw boxes. */
+      const filtered = (async () => {
+        const d = await api("/admin/markdown/preview", { method: "POST", body: { kind: "changelog", ...e } });
+        if (![d.new, d.changes, d.fixes].every(Array.isArray)) throw new Error("Couldn't check this text. Save the entry and try again.");
+        const t = clText({ ...e, new: d.new, changes: d.changes, fixes: d.fixes });
+        if (!t) throw new Error("Nothing public to copy.");
+        return t;
+      })();
+      if (window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
+        const blob = filtered.then(t => new Blob([t], { type: "text/plain" }));
+        blob.catch(() => {});
+        try { await navigator.clipboard.write([new ClipboardItem({ "text/plain": blob })]); }
+        catch (_) { await navigator.clipboard.writeText(await filtered); }
+      } else await navigator.clipboard.writeText(await filtered);
+      await filtered;
+      msg($("#clmsg"), "Copied. Paste it into Discord yourself.", true);
+    } catch (x) { msg($("#clmsg"), x.message); }
+  };
   let logOffset = 0;
   async function listLog() {
     const d = await api("/admin/changelog/private?" + new URLSearchParams({ offset: logOffset }));

@@ -740,3 +740,208 @@ async fn bulk_preview_reads_and_does_not_write(pool: PgPool) {
         .unwrap();
     assert_eq!(audits_n, 0);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn editor_sections_move_private_markers_to_private_log(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let boss = signup(&app, "cle@example.com", "cleditor").await;
+    role(&pool, "cleditor", "admin").await;
+    let save = |body: serde_json::Value| {
+        let (app, boss) = (app.clone(), boss.clone());
+        async move {
+            api(
+                &app,
+                "POST",
+                "/api/v1/admin/changelog",
+                Some(&boss),
+                Some(body),
+            )
+            .await
+        }
+    };
+
+    // The admin editor: one Markdown block per section, as admin.js sends it.
+    let r = save(
+        json!({ "area": "Website", "date": "2026-12-30", "format": "markdown",
+        "new": ["- Shiny thing
+- Server: SECRET-server
+- [Friends](https://playfraglink.com/friends) load faster"],
+        "changes": ["1. [secrurity] SECRET-unknown
+   - SECRET-child
+2. Quicker thing"],
+        "fixes": ["- [security] Rotate signing credentials SECRET-security
+- Fixed a crash
+
+### Internal
+- SECRET-internal"],
+        "private": [{ "category": "deploy", "text": "SECRET-existing" }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let e = r.json()["entry"].clone();
+    let id = e["id"].as_i64().unwrap();
+    assert_eq!(
+        e["new"],
+        json!(["- Shiny thing
+- [Friends](https://playfraglink.com/friends) load faster"])
+    );
+    assert_eq!(e["changes"], json!(["2. Quicker thing"]));
+    assert_eq!(e["fixes"], json!(["- Fixed a crash"]));
+    let notes = e["private"].as_array().unwrap();
+    let cat = |needle: &str| -> String {
+        notes
+            .iter()
+            .find(|n| n["text"].as_str().unwrap().contains(needle))
+            .unwrap_or_else(|| panic!("{needle} missing: {notes:?}"))["category"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(cat("SECRET-server"), "server");
+    assert_eq!(cat("SECRET-unknown"), "uncategorised");
+    assert_eq!(cat("SECRET-child"), "uncategorised");
+    assert_eq!(cat("SECRET-security"), "security");
+    assert_eq!(cat("SECRET-internal"), "uncategorised");
+
+    let r = api(
+        &app,
+        "POST",
+        &format!("/api/v1/admin/changelog/{id}/publish"),
+        Some(&boss),
+        Some(json!({ "publish": true })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let p = api(&app, "GET", "/api/v1/changelog", None, None).await;
+    assert!(p.text.contains("Fixed a crash"), "{}", p.text);
+    assert!(!p.text.contains("SECRET"), "{}", p.text);
+
+    // An edit through the legacy fields that sends no private notes keeps the existing ones.
+    let before: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM changelog_private_items WHERE entry_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let r = save(json!({ "id": id, "area": "Website", "date": "2026-12-30",
+        "new": ["Plain public", "[admin] SECRET-legacy"],
+        "changes": ["**HQ:** SECRET-hq"],
+        "fixes": ["Plain fix"] }))
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let e = r.json()["entry"].clone();
+    assert_eq!(e["new"], json!(["Plain public"]));
+    assert_eq!(e["changes"], json!([]));
+    assert_eq!(e["fixes"], json!(["Plain fix"]));
+    let after: Vec<i64> = sqlx::query_scalar(
+        "SELECT id FROM changelog_private_items WHERE entry_id = $1 ORDER BY id",
+    )
+    .bind(id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(&after[..before.len()], &before[..]);
+    assert_eq!(after.len(), before.len() + 2);
+
+    // The public version label can't carry a private marker either.
+    let r = save(
+        json!({ "area": "App", "date": "2026-12-30", "version": "[security] SECRET-version",
+        "fixes": ["Plain fix"] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+
+    // A section with only private bullets is saved privately and can't be published.
+    let r = save(
+        json!({ "area": "App", "date": "2026-12-30", "format": "markdown",
+        "fixes": ["- [security] SECRET-only"] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let only = r.json()["entry"]["id"].as_i64().unwrap();
+    let r = api(
+        &app,
+        "POST",
+        &format!("/api/v1/admin/changelog/{only}/publish"),
+        Some(&boss),
+        Some(json!({ "publish": true })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::BAD_REQUEST, "{}", r.text);
+
+    // Rows stored earlier or written directly are filtered when published and when read.
+    sqlx::query("UPDATE changelog_entries SET fixes = ARRAY['- [security] SECRET-old','- Old public'], content_format = NULL WHERE id = $1")
+        .bind(only).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE changelog_entries SET published_at = now() WHERE id = $1")
+        .bind(only)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let p = api(&app, "GET", "/api/v1/changelog", None, None).await;
+    assert!(p.text.contains("Old public"), "{}", p.text);
+    assert!(!p.text.contains("SECRET"), "{}", p.text);
+
+    // The editor's preview shows what the site would show.
+    let pv = api(
+        &app,
+        "POST",
+        "/api/v1/admin/markdown/preview",
+        Some(&boss),
+        Some(json!({ "kind": "changelog", "format": "markdown",
+            "fixes": ["- [security] SECRET-preview
+- Preview public"] })),
+    )
+    .await;
+    assert_eq!(pv.status, StatusCode::OK, "{}", pv.text);
+    assert!(pv.text.contains("Preview public"), "{}", pv.text);
+    assert!(!pv.text.contains("SECRET"), "{}", pv.text);
+
+    // Legacy plain text removes line breaks and shortens long items; check before that.
+    let r = save(json!({ "area": "Website", "date": "2026-12-30",
+        "fixes": [
+            (["Public first", "Server: SECRET-second-line"].join("\n")),
+            format!("{} [security]", "Later detail ".repeat(30))
+        ] }))
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let e = r.json()["entry"].clone();
+    assert_eq!(e["fixes"], json!(["Public first"]));
+    let private = e["private"].to_string();
+    assert!(private.contains("SECRET-second-line"), "{private}");
+    assert!(private.contains("[security]"), "{private}");
+
+    // Markdown blocks render together: a private heading covers the following blocks.
+    let r = save(
+        json!({ "area": "App", "date": "2026-12-30", "format": "markdown",
+        "new": ["### Security", "- SECRET-next-block", "### Features", "- Public block"],
+        "fixes": ["- Public API item"],
+        "items": [{ "category": "fix",
+            "text": (["Public categorised", "Server: SECRET-categorised"].join("\n")) }] }),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let e = r.json()["entry"].clone();
+    assert!(!e["new"].to_string().contains("SECRET"), "{e}");
+    assert!(e["new"].to_string().contains("Public block"), "{e}");
+    assert!(!e["fixes"].to_string().contains("SECRET"), "{e}");
+    assert!(
+        e["private"].to_string().contains("SECRET-next-block"),
+        "{e}"
+    );
+    assert!(
+        e["private"].to_string().contains("SECRET-categorised"),
+        "{e}"
+    );
+
+    let id = e["id"].as_i64().unwrap();
+    sqlx::query("UPDATE changelog_entries SET new_items = ARRAY['### Security','- SECRET-stored-block','### Features','- Public stored'], version = '[security] SECRET-stored-version', published_at = now() WHERE id = $1")
+        .bind(id).execute(&pool).await.unwrap();
+    let p = api(&app, "GET", "/api/v1/changelog", None, None).await;
+    assert!(p.text.contains("Public stored"), "{}", p.text);
+    assert!(!p.text.contains("SECRET"), "{}", p.text);
+
+    // Copying for Discord uses the filtered source returned by the preview.
+    assert!(pv.json()["fixes"].is_array(), "{}", pv.text);
+    assert_eq!(pv.json()["fixes"], json!(["- Preview public"]));
+}

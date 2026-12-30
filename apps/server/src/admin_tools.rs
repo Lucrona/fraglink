@@ -143,6 +143,344 @@ fn private_name(tag: &str) -> &'static str {
     }
 }
 
+/// Text as the reader sees it, for spotting private markers hidden by markup.
+fn marker_text(text: &str) -> String {
+    let mut t = text.to_string();
+    for (from, to) in [
+        ("&#91;", "["),
+        ("&#x5b;", "["),
+        ("&#X5B;", "["),
+        ("&lbrack;", "["),
+        ("&#93;", "]"),
+        ("&#x5d;", "]"),
+        ("&rbrack;", "]"),
+        ("\\[", "["),
+        ("\\]", "]"),
+        ("\u{ff3b}", "["),
+        ("\u{ff3d}", "]"),
+        ("\u{ff1a}", ":"),
+        ("\u{200b}", ""),
+        ("\u{200c}", ""),
+        ("\u{200d}", ""),
+        ("\u{2060}", ""),
+        ("\u{feff}", ""),
+    ] {
+        t = t.replace(from, to);
+    }
+    t
+}
+
+/// A line without its list, quote or heading markers.
+fn line_text(line: &str) -> String {
+    let t = marker_text(line);
+    let mut rest = t.trim();
+    loop {
+        if let Some(r) = rest.strip_prefix('>') {
+            rest = r.trim_start();
+            continue;
+        }
+        let mut stripped = false;
+        for m in ["- ", "* ", "+ ", "\u{2022} ", "-\t", "*\t", "+\t"] {
+            if let Some(r) = rest.strip_prefix(m) {
+                rest = r.trim_start();
+                stripped = true;
+            }
+        }
+        if stripped {
+            continue;
+        }
+        let digits = rest.chars().take_while(|c| c.is_ascii_digit()).count();
+        if digits > 0 && digits <= 9 {
+            let after = &rest[digits..];
+            if after.starts_with(". ")
+                || after.starts_with(") ")
+                || after.starts_with(".\t")
+                || after.starts_with(")\t")
+            {
+                rest = after[2..].trim_start();
+                continue;
+            }
+        }
+        if rest.starts_with('#') {
+            let n = rest.chars().take_while(|c| *c == '#').count();
+            rest = rest[n..].trim_start();
+            continue;
+        }
+        break;
+    }
+    rest.to_string()
+}
+
+fn atx(line: &str) -> bool {
+    let t = line.trim().trim_start_matches('>').trim();
+    t.starts_with('#')
+}
+
+fn underline(line: &str) -> bool {
+    let t = line.trim();
+    !t.is_empty() && (t.chars().all(|c| c == '=') || (t.len() >= 2 && t.chars().all(|c| c == '-')))
+}
+
+/// The private category opened by a heading such as "### Security" or "**Server**".
+fn private_section(line: &str, heading: bool) -> Option<&'static str> {
+    let t = line_text(line);
+    let whole_bold = t.len() >= 4
+        && ((t.starts_with("**") && t[2..].find("**") == Some(t.len() - 4))
+            || (t.starts_with("__") && t[2..].find("__") == Some(t.len() - 4)));
+    if !(heading || atx(line) || whole_bold || t.ends_with(':')) {
+        return None;
+    }
+    let core = t
+        .trim_matches(['*', '_', ' ', ':', '#'])
+        .trim()
+        .to_lowercase();
+    // A label with text after it ("Something: else") is a bullet, not a heading.
+    if core.contains(':') {
+        return None;
+    }
+    for w in core.split(|c: char| !c.is_alphanumeric()) {
+        match w {
+            "server" => return Some("server"),
+            "infrastructure" => return Some("infrastructure"),
+            "security" => return Some("security"),
+            "admin" | "admins" | "hq" => return Some("admin"),
+            "internal" => return Some("uncategorised"),
+            _ if w.starts_with("deploy") => return Some("deploy"),
+            _ => {}
+        }
+    }
+    None
+}
+
+fn public_heading(line: &str) -> bool {
+    let t = line_text(line);
+    let core = t
+        .trim_matches(['*', '_', ' ', ':', '#'])
+        .trim()
+        .to_lowercase();
+    matches!(
+        core.as_str(),
+        "features"
+            | "improvements"
+            | "fixes"
+            | "new"
+            | "added"
+            | "changed"
+            | "changes"
+            | "improved"
+            | "fixed"
+            | "bug fixes"
+    )
+}
+
+fn starts_bullet(line: &str) -> bool {
+    line_text(line) != marker_text(line).trim()
+}
+
+type Moved = Vec<(&'static str, String)>;
+
+/// Splits a private note into pieces the private log can hold; nothing is dropped.
+fn private_pieces(category: &'static str, text: &str, out: &mut Moved) {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = clean(&joined, usize::MAX);
+    let chars: Vec<char> = cleaned.chars().collect();
+    let mut start = 0;
+    while start < chars.len() {
+        let mut end = (start + MAX_PRIVATE_LEN).min(chars.len());
+        if end < chars.len() {
+            if let Some(space) = chars[start..=end].iter().rposition(|c| *c == ' ') {
+                if space > 0 {
+                    end = start + space;
+                }
+            }
+        }
+        let piece: String = chars[start..end]
+            .iter()
+            .collect::<String>()
+            .trim()
+            .to_string();
+        if !piece.is_empty() {
+            out.push((category, piece));
+        }
+        start = end;
+    }
+}
+
+/// Splits private-marked lines out of one public section block: (what stays public, moved
+/// notes). A moved bullet takes its continuation lines and nested bullets with it. A private
+/// heading takes everything up to the next public heading. Only ever removes public text.
+fn split_marked_private(block: &str) -> (String, Moved) {
+    split_carrying(block, &mut None)
+}
+
+fn split_carrying(block: &str, carried: &mut Option<&'static str>) -> (String, Moved) {
+    let normalized = block.replace("\r\n", "\n").replace(
+        ['\r', '\u{2028}', '\u{2029}', '\u{85}', '\u{b}', '\u{c}'],
+        "\n",
+    );
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let mut public: Vec<&str> = Vec::new();
+    let mut groups: Moved = Vec::new();
+    let mut section: Option<&'static str> = *carried;
+    let mut dropping: Option<&'static str> = None;
+    let mut blank_seen = false;
+
+    fn add(groups: &mut Moved, c: &'static str, text: &str, join: bool) {
+        let text = line_text(text);
+        if text.is_empty() {
+            return;
+        }
+        match groups.last_mut() {
+            Some(last) if join && last.0 == c => {
+                last.1.push(' ');
+                last.1.push_str(&text);
+            }
+            _ => groups.push((c, text)),
+        }
+    }
+
+    let mut i = 0;
+    while i < lines.len() {
+        let line = lines[i];
+        let t = line.trim();
+        i += 1;
+        if t.is_empty() {
+            blank_seen = true;
+            if dropping.is_none() && section.is_none() {
+                public.push(line);
+            }
+            continue;
+        }
+        let setext = !starts_bullet(line) && i < lines.len() && underline(lines[i]);
+        if let Some(c) = private_section(line, setext) {
+            section = Some(c);
+            dropping = None;
+            blank_seen = false;
+            add(&mut groups, c, line, false);
+            if setext {
+                i += 1;
+            }
+            continue;
+        }
+        if let Some(c) = section {
+            if (atx(line) || setext || t.ends_with(':') || t.starts_with("**"))
+                && public_heading(line)
+            {
+                section = None;
+                public.push(line);
+                if setext {
+                    public.push(lines[i]);
+                    i += 1;
+                }
+            } else {
+                add(&mut groups, c, line, !starts_bullet(line));
+            }
+            blank_seen = false;
+            continue;
+        }
+        if let Some(c) = dropping {
+            let indented = line.starts_with([' ', '\t']);
+            if indented || (!blank_seen && !starts_bullet(line) && !atx(line)) {
+                add(&mut groups, c, line, true);
+                blank_seen = false;
+                continue;
+            }
+            dropping = None;
+        }
+        let text = line_text(line);
+        let checked = text.trim_start_matches(['*', '_', '~', '`', ' ']);
+        if let Some(c) = marked_private(&text).or_else(|| marked_private(checked)) {
+            add(&mut groups, c, line, false);
+            dropping = Some(c);
+        } else {
+            public.push(line);
+        }
+        blank_seen = false;
+    }
+    *carried = section;
+    if groups.is_empty() {
+        return (block.to_string(), Vec::new());
+    }
+    let mut moved = Vec::new();
+    for (c, text) in groups {
+        private_pieces(c, &text, &mut moved);
+    }
+    (public.join("\n").trim().to_string(), moved)
+}
+
+/// Splits all blocks of a section. Markdown blocks are rendered together, so a private
+/// heading in one block also covers the blocks after it.
+fn split_list(v: &[String], format: Option<&str>) -> (Vec<String>, Moved) {
+    let mut out = Vec::new();
+    let mut all = Vec::new();
+    let mut carried = None;
+    for b in v {
+        let (p, moved) = if format == Some("markdown") {
+            split_carrying(b, &mut carried)
+        } else {
+            split_marked_private(b)
+        };
+        if moved.is_empty() || !p.is_empty() {
+            out.push(p);
+        }
+        all.extend(moved);
+    }
+    (out, all)
+}
+
+/// The public part of a stored section list: also hides anything written before this check
+/// or directly into the database.
+pub(crate) fn public_only(v: &[String], format: Option<&str>) -> Vec<String> {
+    split_list(v, format).0
+}
+
+/// Plain-text items, split before their line breaks are removed or their text is shortened.
+fn split_legacy(v: &[String]) -> (Vec<String>, Moved) {
+    let mut out = Vec::new();
+    let mut all = Vec::new();
+    for original in v {
+        let mut prepared = String::new();
+        for ch in original.chars() {
+            if matches!(
+                ch,
+                '\n' | '\r' | '\u{2028}' | '\u{2029}' | '\u{85}' | '\u{b}' | '\u{c}'
+            ) {
+                prepared.push('\n');
+            } else if ch == '\t' {
+                prepared.push(' ');
+            } else if !ch.is_control() {
+                prepared.push(ch);
+            }
+        }
+        let prepared = prepared.trim_start_matches(['-', '*', '•', ' ', '\n']);
+        let (p, moved) = split_marked_private(prepared);
+        if moved.is_empty() {
+            let c = clean(
+                original.trim_start_matches(['-', '*', '•', ' ']),
+                MAX_ITEM_LEN,
+            );
+            if c.is_empty() {
+                continue;
+            }
+            // Removing control characters can also join a marker together.
+            let (public, m) = split_marked_private(&c);
+            if m.is_empty() || !public.is_empty() {
+                out.push(public);
+            }
+            all.extend(m);
+        } else {
+            let public = clean(&p, MAX_ITEM_LEN);
+            let (public, m) = split_marked_private(&public);
+            if !public.is_empty() {
+                out.push(public);
+            }
+            all.extend(moved);
+            all.extend(m);
+        }
+    }
+    (out, all)
+}
+
 /// Whether a section shows any words. Markdown such as `---` or a bare link definition
 /// renders to nothing, and must not leave an empty heading or entry.
 fn visible(items: &[String], format: Option<&str>) -> bool {
@@ -168,6 +506,7 @@ fn has_words(html: &str) -> bool {
 fn public_json(r: &EntryRow) -> Option<Value> {
     let format = r.10.as_deref();
     let section = |v: &[String]| -> (Vec<String>, String) {
+        let v = &public_only(v, format);
         let html = crate::content::section(v, format);
         if has_words(&html) {
             (v.to_vec(), html)
@@ -182,7 +521,7 @@ fn public_json(r: &EntryRow) -> Option<Value> {
     }
     Some(json!({
         "area": r.1, "date": r.2.to_string(), "label": r.2.format("%-d %B %Y").to_string(),
-        "version": r.3, "new": new, "changes": changes, "fixes": fixes, "format": r.10,
+        "version": r.3.as_deref().filter(|v| marked_private(&line_text(v)).is_none()), "new": new, "changes": changes, "fixes": fixes, "format": r.10,
         "new_html": new_html, "changes_html": changes_html, "fixes_html": fixes_html,
     }))
 }
@@ -533,22 +872,59 @@ async fn changelog_save(
             ));
         }
     }
-    let (n, c, f) = (
+    let (mut n, mut c, mut f) = (
         items(&new, "Features", md)?,
         items(&changes, "Improvements", md)?,
         items(&fixes, "Fixes", md)?,
     );
+    // Every public field gets the same check as "items": the editor's own Features /
+    // Improvements / Fixes boxes, and anything else sent through the API.
+    let mut moved: Moved = Vec::new();
+    for (list, original) in [(&mut n, &new), (&mut c, &changes), (&mut f, &fixes)] {
+        let (public, m) = if md {
+            split_list(list, Some("markdown"))
+        } else {
+            split_legacy(original)
+        };
+        moved.extend(m);
+        *list = public;
+    }
+    // A request that sent no private notes keeps the entry's existing ones; these are added.
+    let appended: Moved = match private.as_mut() {
+        Some(p) => {
+            p.extend(moved);
+            if p.len() > MAX_PRIVATE {
+                return Err(bad(
+                    "too_many",
+                    &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+                ));
+            }
+            Vec::new()
+        }
+        None => moved,
+    };
+    if version
+        .as_deref()
+        .and_then(|v| marked_private(v).or_else(|| marked_private(&line_text(v))))
+        .is_some()
+    {
+        return Err(bad(
+            "private_version",
+            "That wording can't go on the public changelog.",
+        ));
+    }
     let format = r.format.as_deref();
     let has_public = visible(&n, format) || visible(&c, format) || visible(&f, format);
     let before = match r.id {
         Some(id) => Some(one(&st, id).await?),
         None => None,
     };
-    let has_private = match (&private, &before) {
-        (Some(p), _) => !p.is_empty(),
-        (None, Some(b)) => b["private"].as_array().is_some_and(|p| !p.is_empty()),
-        (None, None) => false,
-    };
+    let has_private = !appended.is_empty()
+        || match (&private, &before) {
+            (Some(p), _) => !p.is_empty(),
+            (None, Some(b)) => b["private"].as_array().is_some_and(|p| !p.is_empty()),
+            (None, None) => false,
+        };
     if n.is_empty() && c.is_empty() && f.is_empty() && !has_private {
         return Err(bad("empty", "Add at least one bullet."));
     }
@@ -647,6 +1023,39 @@ async fn changelog_save(
             .await?;
         }
     }
+    if !appended.is_empty() {
+        let existing: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM changelog_private_items WHERE entry_id = $1")
+                .bind(id)
+                .fetch_one(&mut *tx)
+                .await?;
+        if existing as usize + appended.len() > MAX_PRIVATE {
+            return Err(bad(
+                "too_many",
+                &format!("Private notes: at most {MAX_PRIVATE} per entry."),
+            ));
+        }
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "SELECT pg_advisory_xact_lock_shared({PRIVATE_LOCK})"
+        )))
+        .execute(&mut *tx)
+        .await?;
+        for (cat, body) in &appended {
+            sqlx::query(
+                "INSERT INTO changelog_private_items(entry_id, area, entry_date, version, category, body, created_by)
+                 VALUES($1, $2, $3, $4, $5, $6, $7)",
+            )
+            .bind(id)
+            .bind(&r.area)
+            .bind(date)
+            .bind(&version)
+            .bind(cat)
+            .bind(body)
+            .bind(s.user.id)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
     tx.commit().await?;
     let entry = one(&st, id).await?;
     let action = if before.is_some() {
@@ -709,7 +1118,7 @@ async fn changelog_publish(
             .flatten()
             .filter_map(|v| v.as_str().map(str::to_owned))
             .collect();
-        visible(&list, format)
+        visible(&public_only(&list, format), format)
     };
     if r.publish && !(shows("new") || shows("changes") || shows("fixes")) {
         return Err(nothing_public());
@@ -1346,6 +1755,91 @@ mod tests {
         assert!(super::banned_words("Now like XFire"));
         assert!(super::banned_words("xf1re"));
         assert!(!super::banned_words("Friends list loads faster"));
+    }
+
+    #[test]
+    fn section_blocks_split_private_lines() {
+        let split = super::split_marked_private;
+        let (p, m) = split(
+            "- A
+- [security] S1
+  continued
+  - nested
+- B",
+        );
+        assert_eq!(
+            p,
+            "- A
+- B"
+        );
+        assert_eq!(
+            m,
+            vec![("security", "[security] S1 continued nested".to_string())]
+        );
+
+        for block in [
+            "Server: SECRET",
+            "- **Server:** SECRET",
+            "1. [security] SECRET",
+            "* [secrurity] SECRET",
+            "> - [admin] SECRET",
+            "- &#91;security&#93; SECRET",
+            r"- \[security\] SECRET",
+            "- ​[security] SECRET",
+            "- Public
+- [security] SECRET",
+            "### Security
+- SECRET
+#### Fixes later
+- SECRET2",
+            "Security
+---
+- SECRET",
+            "- [security] P
+SECRET lazy",
+        ] {
+            let (p, m) = split(block);
+            assert!(!p.contains("SECRET"), "{block:?} -> {p:?}");
+            assert!(
+                m.iter().any(|x| x.1.contains("SECRET")),
+                "{block:?} -> {m:?}"
+            );
+        }
+        let (p, _) = split(
+            "### Security
+- SECRET
+### Fixes
+- Shown",
+        );
+        assert_eq!(
+            p,
+            "### Fixes
+- Shown"
+        );
+
+        for block in [
+            "- Friends list loads faster",
+            "- See [the guide](https://playfraglink.com/help)
+- Reconnecting after a server restart",
+            "- Playtime: shown in minutes
+- [fix] Shown",
+            "- [ ] Task
+- [x] Done",
+        ] {
+            assert_eq!(split(block), (block.to_string(), vec![]), "{block}");
+        }
+
+        let long = format!("- [server] {}", "word ".repeat(450));
+        let (p, m) = split(&long);
+        assert!(p.is_empty());
+        assert!(m.len() >= 3);
+        assert!(m
+            .iter()
+            .all(|x| x.1.chars().count() <= super::MAX_PRIVATE_LEN));
+        assert_eq!(
+            m.iter().map(|x| x.1.matches("word").count()).sum::<usize>(),
+            450
+        );
     }
 
     #[test]

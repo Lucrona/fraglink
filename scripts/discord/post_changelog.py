@@ -124,17 +124,53 @@ def _category(value):
     return c if c in PUBLIC or c in PRIVATE else "uncategorised"
 
 
+def _lines_private(text):
+    """A private marker on any line makes the whole structured item private, before the lines
+    are joined into one."""
+    for line in str(text or "").splitlines():
+        line = _plain(line).strip()
+        content = re.sub(r"^(?:(?:[-*+>•]+|[0-9]+[.)])[ ]+)+", "", line)
+        marked = _marked_private(content)
+        if marked:
+            return marked
+        heading = content.lstrip("#").strip()
+        name = _heading_name(heading).lower()
+        named = PRIVATE_HEADING.search(name)
+        bold = len(heading) >= 4 and heading[:2] in ("**", "__") and heading[-2:] == heading[:2]
+        if named and (content.startswith("#") or heading.endswith(":") or bold):
+            word = named[1]
+            if word in PRIVATE:
+                return word
+            if word.startswith("deploy"):
+                return "deploy"
+            return "admin" if word == "hq" else "uncategorised"
+        # A heading that isn't a public category is never public in Markdown either.
+        if content.startswith("#") and name not in HEADINGS:
+            return "uncategorised"
+    return None
+
+
+def public_title(data, warn=None):
+    title = " ".join(str(data.get("title") or "").split())
+    if BANNED.search(title) or INTERNAL.search(title) or _lines_private(data.get("title")):
+        if warn:
+            warn("title left out of the public message")
+        return ""
+    return title
+
+
 def split(items, strict=False, warn=lambda m: None):
     """[(category, text)] -> ({heading: [text]}, [(category, text)]). `strict` for release notes."""
     public = {h: [] for h in PUBLIC.values()}
     private = []
     for category, text in items:
         category = _category(category)
+        line_marker = _lines_private(text)
         text = " ".join(str(text or "").split())
         if not text:
             continue
         if category in PUBLIC:
-            category = _marked_private(text) or category  # "[security]" in a "fix" item
+            category = line_marker or _marked_private(text) or category  # "[security]" in a "fix" item
         if category in PUBLIC:
             why = None
             if BANNED.search(text):
@@ -655,10 +691,7 @@ def post(data, items, send, *, strict=False, state_file=STATE_FILE, private_log=
     `render(title, public)` builds what `send` gets. `publish(message_id)` runs once for each
     message, also on a later run if it failed. `force` posts again but never logs twice."""
     key = entry_key(data, items)
-    title = " ".join(str(data.get("title") or "").split())
-    if BANNED.search(title) or INTERNAL.search(title):
-        warn("title left out of the public message")
-        title = ""
+    title = public_title(data, warn)
     public, private = split(items, strict, warn)
     parts = render(title, public) if public else []
     with locked_state(state_file) as (state, save):
@@ -738,9 +771,7 @@ def main(argv=None):
 
     if a.dry_run:
         public, private = split(items, strict, lambda m: print("warning:", m, file=sys.stderr))
-        title = " ".join(str(data.get("title") or "").split())
-        if BANNED.search(title) or INTERNAL.search(title):
-            title = ""
+        title = public_title(data)
         print("--- public ---")
         print("\n\n".join(messages(title, public)) or "(nothing to post)")
         print("--- private (not posted) ---")

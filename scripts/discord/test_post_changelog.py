@@ -479,5 +479,36 @@ class Command(unittest.TestCase):
                     os.environ["FRAGLINK_CHANGELOG_WEBHOOK"] = env
 
 
+class StructuredPrivateMarkers(unittest.TestCase):
+    def test_every_line_of_a_structured_item_is_checked(self):
+        for private in ["- [security] SECRET", "Server: SECRET", "1. [unknown] SECRET",
+                        "### Security", "Internal:", "**Admin**", "### Something else"]:
+            with self.subTest(private=private), tempfile.TemporaryDirectory() as d:
+                f = os.path.join(d, "entry.json")
+                body = chr(10).join(["Wrapped public text", private, "SECRET details"])
+                with open(f, "w") as out:
+                    json.dump({"items": [
+                        {"category": "fix", "text": body},
+                        {"category": "feature", "text": chr(10).join(["Friends list", "loads faster"])},
+                    ]}, out)
+                _, items, strict = pc.load(f)
+                public, hidden = pc.split(items, strict, warn=lambda m: None)
+                self.assertEqual(public, {"Features": ["Friends list loads faster"]})
+                self.assertEqual(len(hidden), 1)
+                self.assertIn("SECRET details", hidden[0][1])
+
+    def test_marked_title_is_not_posted(self):
+        for title in ["[security] SECRET", "Server: SECRET", "[unknown] SECRET"]:
+            with self.subTest(title=title), tempfile.TemporaryDirectory() as d:
+                sent = []
+                pc.post({"title": title, "key": "k"}, [("fix", "Fixed a crash")],
+                        lambda m: sent.append(m) or "1",
+                        state_file=os.path.join(d, "s.json"),
+                        private_log=os.path.join(d, "p.md"), warn=lambda m: None)
+                self.assertTrue(sent)
+                self.assertNotIn("SECRET", str(sent))
+                self.assertEqual(pc.public_title({"title": "Fraglink website"}), "Fraglink website")
+
+
 if __name__ == "__main__":
     unittest.main()
