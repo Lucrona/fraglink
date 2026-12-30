@@ -199,10 +199,18 @@ fn mutating(method: &Method) -> bool {
 /// Notes and to-do edits are not on the server yet. Add them here if they land
 /// as harmless writes. Dismissals, previews that persist, and anything that
 /// changes a user, game, session or setting stay off this list.
+///
+/// The HQ suggestions writes are listed too: answering New / Yes / No / Later,
+/// replying and adding an idea are harmless and undoable, and asking for a
+/// password each time would make the panel unusable. They still need an owner or
+/// admin HQ session, the CSRF token and our own Origin.
 pub const STEP_UP_ALLOWLIST: &[&str] = &[
     "/api/v1/admin/markdown/preview",
     "/api/v1/admin/bulk/preview",
     "/api/v1/admin/detect-test",
+    "/api/v1/admin/hq/suggestions",
+    "/api/v1/admin/hq/suggestions/status",
+    "/api/v1/admin/hq/suggestions/reply",
 ];
 
 /// Destructive HQ actions need a fresh password + MFA (5 minutes).
