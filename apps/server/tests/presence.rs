@@ -709,3 +709,39 @@ async fn desktop_client_state_ignores_browser_presence(pool: PgPool) {
         "closing the desktop socket must not leave Connected while the website stays open"
     );
 }
+
+/// Once someone has had the app, `known` stays true after their device sign-in is revoked
+/// and purged, and the answer is only ever about the viewer.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn desktop_client_known_outlives_the_device_token(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let paired = signup(&app, "paired@example.com", "paired").await;
+    let other = signup(&app, "other@example.com", "otheruser").await;
+
+    for path in ["/api/v1/home", "/api/v1/home/week"] {
+        assert!(!client_known(&app, &paired, path).await, "{path}");
+    }
+
+    pair(&app, &paired).await;
+    sqlx::query("DELETE FROM auth_tokens WHERE kind = 'device'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for path in ["/api/v1/home", "/api/v1/home/week"] {
+        assert!(client_known(&app, &paired, path).await, "{path}");
+        assert!(!client_known(&app, &other, path).await, "{path}");
+    }
+}
+
+async fn client_known(app: &axum::Router, token: &str, path: &str) -> bool {
+    let r = api(app, "GET", path, Some(token), None).await;
+    assert_eq!(r.status, axum::http::StatusCode::OK, "{}", r.text);
+    let body = r.json();
+    let client = if path.ends_with("/week") {
+        &body["client"]
+    } else {
+        &body["me"]["client"]
+    };
+    client["known"].as_bool().expect("client.known")
+}
