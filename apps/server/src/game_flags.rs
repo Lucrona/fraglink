@@ -115,6 +115,15 @@ pub async fn adult_ids(st: &AppState) -> ApiResult<HashSet<String>> {
     Ok(ids.into_iter().collect())
 }
 
+/// Games staff marked "not 18+", whatever the automatic check says.
+pub async fn not_adult_ids(st: &AppState) -> ApiResult<HashSet<String>> {
+    let ids: Vec<String> =
+        sqlx::query_scalar("SELECT game_id FROM game_flags WHERE adult_override = 'no'")
+            .fetch_all(&st.db)
+            .await?;
+    Ok(ids.into_iter().collect())
+}
+
 pub async fn is_adult(st: &AppState, game_id: &str) -> ApiResult<bool> {
     Ok(sqlx::query_scalar(
         "SELECT EXISTS (SELECT 1 FROM game_flags WHERE game_id = $1 AND is_adult)",

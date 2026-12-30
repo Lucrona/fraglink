@@ -1246,6 +1246,8 @@ async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec
     // 18+ games are never on the public list, even with a force-show override
     // (staff mark a false positive "not 18+" instead)
     let adult = crate::game_flags::adult_ids(st).await?;
+    // staff said "not 18+": the name and Steam checks below must not hide it again
+    let not_adult = crate::game_flags::not_adult_ids(st).await?;
     Ok(all
         .into_iter()
         .filter(|g| !adult.contains(&g.id))
@@ -1253,7 +1255,12 @@ async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec
             let listing = ov.get(&g.id).map(|o| o.listing()).unwrap_or_default();
             let empty = crate::catalogue_filter::StoreSignals::default();
             let facts = store.get(&g.id).unwrap_or(&empty);
-            crate::catalogue_filter::show_on_games_page(&facts.signals(&g.name), listing)
+            let sig = facts.signals(&g.name);
+            if not_adult.contains(&g.id) {
+                crate::catalogue_filter::show_on_games_page_not_adult(&sig, listing)
+            } else {
+                crate::catalogue_filter::show_on_games_page(&sig, listing)
+            }
         })
         .collect())
 }
