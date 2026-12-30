@@ -169,10 +169,14 @@ const dayNo = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC
 const utcDay = { w: new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: "UTC" }), d: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", timeZone: "UTC" }), f: new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" }) };
 const fullDay = d => isDay(d) ? utcDay.f.format(new Date(d + "T12:00:00Z")) : fullDate.format(new Date(d));
 const shortDayFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
+/* A release timestamp (latest.json pub_date) is dated in ZONE. A browser that reports no zone,
+   or bare UTC without the account choosing it, gets the Sydney date the release was made on. */
+const releaseZone = ZONE && (SAVED0 || !/^(Etc\/)?(UTC|GMT)$/.test(ZONE)) ? ZONE : "Australia/Sydney";
+const releaseFmt = new Intl.DateTimeFormat("en-AU", { day: "numeric", month: "short", year: "numeric", timeZone: releaseZone });
 const shortDay = d => {
   try {
     if (isDay(d)) return shortDayFmt.format(new Date(d + "T12:00:00Z")).replace(/ /g, " ");
-    return shortDayFmt.format(new Date(d));
+    return releaseFmt.format(new Date(d));
   } catch (e) { return fullDay(d); }
 };
 /* Friends' activity rows from the server: "playing" first, then one per friend/game/day. */
@@ -244,7 +248,10 @@ function presenceLine(p, withDur) {
     const dur = withDur && p.session_started_at ? ` · ${playMins(p.session_started_at)}` : "";
     const ico = p.game_id ? icon(p.game_id, p.game_name) : "";
     const title = `Playing ${name}${dur}`;
-    return { html: `Playing ${ico}<span class="st-txt">${esc(name)}</span>${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
+    const href = p.game_id && !isUnlisted(p.game_id) ? gameHref(p.game_id, name) : "";
+    const label = `${ico}<span class="st-txt">${esc(name)}</span>`;
+    const game = href ? `<a class="pres-game" href="${esc(href)}">${label}</a>` : label;
+    return { html: `Playing ${game}${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
   }
   const listen = listenText(p);
   if (listen) return { html: listenStatusHtml(listen), title: `Listening to ${listen}`, kind: "listen" };
@@ -1881,7 +1888,10 @@ pages.games = async () => {
           const mins = hours[g.id] || 0;
           const ranked = weeklySort && mins > 0;
           const rank = ranked ? String(idx + 1).padStart(2, "0") : "";
-          return `<tr><td class="rk">${rank}</td><td class="g"><div class="gi">${icon(g.id, g.name, "ic")}<span class="gname-m">${gameLink(g.id, g.name, g.slug)}<span class="gsub-m">${esc([g.genre, g.plat].filter(Boolean).join(" · ") || "Windows")}</span></span></div></td><td class="gen">${esc(g.genre || "—")}</td><td class="plat">${esc(g.plat || "Windows")}</td><td class="bar"><div class="hb">${mins ? `<i class="${idx === 0 && ranked ? "top" : ""}" style="width:${Math.max(3, Math.round(mins / top * 100))}%"></i>` : ""}</div></td><td class="n${mins ? "" : " dim"}">${mins ? (mins / 60).toFixed(1) + " h" : "–"}</td></tr>`;
+          // Phone sub-line: "Windows" alone adds nothing once there is a genre.
+          const genre = g.genre && g.genre !== "—" ? g.genre : "";
+          const sub = genre ? (!g.plat || g.plat === "Windows" ? genre : genre + " · " + g.plat) : g.plat || "Windows";
+          return `<tr><td class="rk">${rank}</td><td class="g"><div class="gi">${icon(g.id, g.name, "ic")}<span class="gname-m">${gameLink(g.id, g.name, g.slug)}<span class="gsub-m">${esc(sub)}</span></span></div></td><td class="gen">${esc(g.genre || "—")}</td><td class="plat">${esc(g.plat || "Windows")}</td><td class="bar"><div class="hb">${mins ? `<i class="${idx === 0 && ranked ? "top" : ""}" style="width:${Math.max(3, Math.round(mins / top * 100))}%"></i>` : ""}</div></td><td class="n${mins ? "" : " dim"}">${mins ? (mins / 60).toFixed(1) + " h" : "–"}</td></tr>`;
         }).join("") || `<tr><td colspan="6" class="empty">No games match.</td></tr>`}
       </tbody></table>`;
     }
@@ -1953,6 +1963,7 @@ pages.players = async () => {
 };
 
 
+let gpResize = null;
 pages.game = async () => {
   const root = document.querySelector("[data-game-root]");
   if (!root) return;
@@ -1978,30 +1989,35 @@ pages.game = async () => {
     ? `<img src="${esc(srcs[0])}" alt="${esc(d.name)}" width="280" height="158" data-art-fallbacks="${esc(srcs.slice(1).join(" "))}">`
     : letter;
   const about = d.description
-    ? `<p class="gp-about">${esc(d.description)}${d.description_source === "Wikipedia" && d.description_url ? ` <a class="gp-src" href="${esc(d.description_url)}" rel="noopener">From Wikipedia</a>` : ""}</p><button type="button" class="btn sm" data-gp-more>Show more</button>`
+    ? `<p class="gp-about">${esc(d.description)}${d.description_source === "Wikipedia" && d.description_url ? ` <a class="gp-src" href="${esc(d.description_url)}" rel="noopener">From Wikipedia</a>` : ""}</p><button type="button" class="btn sm" data-gp-more hidden>Show more</button>`
     : "";
   const store = (d.store && d.store.url)
     ? `<p class="gp-store"><a class="btn" href="${esc(d.store.url)}" rel="noopener nofollow" target="_blank">${esc(d.store.label || "Official site")}</a></p>`
     : "";
-  const stats = d.stats_visible && d.stats
-    ? `<div class="stats gp-stats" aria-label="Game stats">
-        <div><b>${hrsShort(d.stats.total_minutes)} h</b><span>Total hours</span></div>
-        <div><b>${nf.format(d.stats.players_this_week || 0)}</b><span>Players</span><small class="gp-sup">Past 7 days</small></div>
-        <div><b>${nf.format(d.stats.sessions || 0)}</b><span>Sessions</span></div>
-      </div>`
-    : `<div class="stats gp-stats gp-muted" aria-label="Game stats">
-        <div><b>—</b><span>Total hours</span></div>
-        <div><b>—</b><span>Players</span><small class="gp-sup">Past 7 days</small></div>
-        <div><b>—</b><span>Sessions</span></div>
-        <p class="gp-note">${(d.min_players || 1) <= 1 ? "Hours and player counts show up once someone plays this with Fraglink." : `Hours and player counts show up once ${nf.format(d.min_players)} people have played this with Fraglink.`}</p>
+  const gpTime = min => (min || 0) < 60 ? `${nf.format(Math.round(min || 0))} min` : `${hrsShort(min)} h`;
+  let stats;
+  if (d.stats_visible && d.stats) {
+    const s = d.stats;
+    const imported = !!(s.has_imported || s.total_minutes > s.tracked_minutes);
+    const note = imported ? `Includes imported${s.tracked_minutes > 0 ? ` · ${gpTime(s.tracked_minutes)} tracked on Fraglink` : ""}` : "";
+    stats = `<div class="stats gp-stats" aria-label="Game stats">
+        <div><b>${gpTime(s.total_minutes)}</b><span>${imported ? "Total hours" : "Hours tracked on Fraglink"}</span>${note ? `<small class="gp-sup">${note}</small>` : ""}</div>
+        <div><b>${nf.format(s.players_this_week || 0)}</b><span>Players</span><small class="gp-sup">Past 7 days</small></div>
+        <div><b>${nf.format(s.sessions || 0)}</b><span>${s.sessions === 1 ? "Tracked session" : "Tracked sessions"}</span></div>
       </div>`;
+  } else {
+    stats = `<div class="gp-stats gp-stats-empty" aria-label="Game stats">
+        <p class="gp-note">${(d.min_players || 1) <= 1 ? "Hours and player counts show up once someone plays this with Fraglink." : `Hours and player counts show up once ${nf.format(d.min_players)} people have played this with Fraglink.`}</p>
+        ${token() && me() ? "" : `<a class="btn sm" href="/download">Get Fraglink</a>`}
+      </div>`;
+  }
   const top = (d.top_players_visible && d.top_players && d.top_players.length)
     ? `<section class="panel">
         <h2><span class="tab">Top players</span><span class="more">Past 7 days</span></h2>
         <div class="body">
           <table class="t2"><tbody>${d.top_players.map(p => {
             const name = esc(p.display_name || p.handle);
-            return `<tr><td class="rk">${p.rank}</td><td><a href="/u/${encodeURIComponent(p.handle)}">${name}</a><span class="hndl">@${esc(p.handle)}</span></td><td class="n">${hrsShort(p.minutes)} h</td></tr>`;
+            return `<tr><td class="rk">${p.rank}</td><td><a href="/u/${encodeURIComponent(p.handle)}">${name}</a><span class="hndl">@${esc(p.handle)}</span></td><td class="n">${gpTime(p.minutes)}</td></tr>`;
           }).join("")}</tbody></table>
         </div>
       </section>`
@@ -2015,7 +2031,7 @@ pages.game = async () => {
   }).join("");
   const news = newsItems
     ? `<section class="panel">
-        <h2><span class="tab">News</span>${d.news_source ? `<span class="more">${esc(d.news_source)}</span>` : ""}<a class="more gp-allnews" href="/news">All news →</a></h2>
+        <h2><span class="tab">News</span>${d.news_source && d.news_source.trim().toLowerCase() !== "news" ? `<span class="more">${esc(d.news_source)}</span>` : ""}<a class="more gp-allnews" href="/news">All news →</a></h2>
         <div class="body"><ul class="g-upd">${newsItems}</ul></div>
       </section>`
     : `<section class="panel">
@@ -2051,7 +2067,17 @@ pages.game = async () => {
     <div class="body"><p>If something on this page is wrong or missing, <a href="/contact">tell us</a>.</p></div>
   </section>`;
   const more = root.querySelector("[data-gp-more]");
-  if (more) more.addEventListener("click", () => { const p = root.querySelector(".gp-about"); if (p) { p.classList.add("open"); more.remove(); } });
+  if (gpResize) { removeEventListener("resize", gpResize); gpResize = null; }
+  if (more) {
+    const p = root.querySelector(".gp-about");
+    // Offered only while the clamp is actually cutting text off.
+    const fit = () => { if (more.isConnected && !p.classList.contains("open")) more.hidden = !(p.scrollHeight > p.clientHeight + 2); };
+    more.addEventListener("click", () => { p.classList.add("open"); more.remove(); });
+    fit();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(fit);
+    gpResize = fit;
+    addEventListener("resize", gpResize);
+  }
   const img = root.querySelector("[data-art-fallbacks]");
   if (img) {
     const rest = (img.getAttribute("data-art-fallbacks") || "").split(/\s+/).filter(Boolean);

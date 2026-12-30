@@ -309,37 +309,87 @@ const PUBLIC_BOARD: &str =
          AND coalesce((u.privacy->>'leaderboards')::boolean, true)
          AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)";
 
-async fn distinct_all_time(db: &PgPool, game_id: &str) -> ApiResult<i64> {
-    let n: i64 = sqlx::query_scalar(
-        "SELECT count(DISTINCT s.user_id) FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.game_id = $1 AND s.duration_s > 0 AND u.deleted_at IS NULL
-           AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test",
-    )
-    .bind(game_id)
-    .fetch_one(db)
-    .await?;
-    Ok(n)
+/// All-time figures for one game across [`COUNTED_USERS`].
+#[derive(sqlx::FromRow)]
+struct AllTime {
+    /// Players whose profile shows time for the game.
+    players: i64,
+    /// Sum of `user_game_stats.display_min`: the number each profile shows.
+    total_min: i64,
+    /// Time Fraglink recorded itself, including games running right now.
+    tracked_s: i64,
+    /// Stored sessions longer than zero.
+    sessions: i64,
+    /// True if any counted player's total includes imported (Steam or /played) hours.
+    has_imported: bool,
 }
 
-async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(i64, i64, i64)> {
-    let total_s: i64 = sqlx::query_scalar(
-        "SELECT coalesce(sum(GREATEST(s.duration_s, 0)), 0)::bigint
-         FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.game_id = $1 AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
-           AND u.delete_after IS NULL AND NOT u.is_test",
-    )
-    .bind(game_id)
-    .fetch_one(db)
-    .await?;
-    let sessions: i64 = sqlx::query_scalar(
-        "SELECT count(*)::bigint FROM sessions s JOIN users u ON u.id = s.user_id
-         WHERE s.game_id = $1 AND GREATEST(s.duration_s, 0) > 0
-           AND u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now()))
-           AND u.delete_after IS NULL AND NOT u.is_test",
-    )
-    .bind(game_id)
-    .fetch_one(db)
-    .await?;
+/// The `user_game_stats` rule (migration 0051) for one game. The view is not used
+/// here: every CTE filters on `$1` itself so other games' rows are not read.
+/// Keep the two in step when the view changes.
+async fn all_time(db: &PgPool, game_id: &str) -> ApiResult<AllTime> {
+    let sql = format!(
+        "WITH ps AS MATERIALIZED (
+             SELECT user_id, started_at, ended_at, GREATEST(duration_s, 0) AS duration_s, open
+             FROM play_sessions WHERE game_id = $1
+         ), s AS (
+             SELECT user_id, sum(duration_s) AS secs,
+                    count(*) FILTER (WHERE NOT open AND duration_s > 0) AS n
+             FROM ps GROUP BY user_id
+         ), st AS (
+             SELECT user_id, max(minutes_forever) AS steam_min, max(fetched_at) AS fetched_at
+             FROM steam_playtime WHERE game_id = $1 GROUP BY user_id
+         ), st_after AS (
+             SELECT t.user_id,
+                    (sum(LEAST(x.duration_s::numeric,
+                               extract(epoch FROM x.ended_at - GREATEST(x.started_at, t.fetched_at))))
+                     / 60)::bigint AS after_min
+             FROM st t JOIN ps x ON x.user_id = t.user_id AND x.ended_at > t.fetched_at
+             GROUP BY t.user_id
+         ), imp AS (
+             SELECT DISTINCT ON (user_id) user_id, minutes AS imported_min, carry_min, captured_at
+             FROM hours_entries WHERE game_id = $1 AND tier = 'imported'
+             ORDER BY user_id, captured_at DESC, created_at DESC
+         ), imp_after AS (
+             SELECT i.user_id,
+                    (sum(LEAST(x.duration_s::numeric,
+                               extract(epoch FROM x.ended_at - GREATEST(x.started_at, i.captured_at))))
+                     / 60)::bigint AS after_min
+             FROM imp i JOIN ps x ON x.user_id = i.user_id AND x.ended_at > i.captured_at
+             GROUP BY i.user_id
+         ), keys AS (
+             SELECT user_id FROM s UNION SELECT user_id FROM st UNION SELECT user_id FROM imp
+         ), per_user AS (
+             SELECT coalesce(s.secs, 0) AS secs, coalesce(s.n, 0) AS n,
+                    GREATEST(coalesce(s.secs / 60, 0),
+                             coalesce(st.steam_min + coalesce(sa.after_min, 0), 0),
+                             CASE WHEN imp.imported_min IS NULL THEN 0
+                                  ELSE imp.imported_min + imp.carry_min + coalesce(a.after_min, 0)
+                             END)::bigint AS display_min
+             FROM keys k
+             JOIN users u ON u.id = k.user_id
+             LEFT JOIN s ON s.user_id = k.user_id
+             LEFT JOIN st ON st.user_id = k.user_id
+             LEFT JOIN st_after sa ON sa.user_id = k.user_id
+             LEFT JOIN imp ON imp.user_id = k.user_id
+             LEFT JOIN imp_after a ON a.user_id = k.user_id
+             WHERE {counted}
+         )
+         SELECT count(*) FILTER (WHERE display_min > 0) AS players,
+                coalesce(sum(display_min), 0)::bigint AS total_min,
+                coalesce(sum(secs), 0)::bigint AS tracked_s,
+                coalesce(sum(n), 0)::bigint AS sessions,
+                coalesce(bool_or(display_min > secs / 60), false) AS has_imported
+         FROM per_user",
+        counted = COUNTED_USERS,
+    );
+    Ok(sqlx::query_as(sqlx::AssertSqlSafe(sql))
+        .bind(game_id)
+        .fetch_one(db)
+        .await?)
+}
+
+async fn players_this_week(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<i64> {
     let secs = week::secs_sql("$2", "$3");
     let inw = week::in_window_sql("$2", "$3");
     let sql = format!(
@@ -348,13 +398,12 @@ async fn aggregates(db: &PgPool, game_id: &str, w: &week::Window) -> ApiResult<(
          WHERE s.game_id = $1 AND {inw} AND {counted} AND {secs} >= 30",
         counted = COUNTED_USERS,
     );
-    let players_week: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
+    Ok(sqlx::query_scalar(sqlx::AssertSqlSafe(sql))
         .bind(game_id)
         .bind(w.bounds[0])
         .bind(w.bounds[week::DAYS])
         .fetch_one(db)
-        .await?;
-    Ok((total_s, sessions, players_week))
+        .await?)
 }
 
 async fn top_players(
@@ -791,14 +840,19 @@ async fn page_payload(
     ensure_fresh(st, &game.id, game.steam_appid, &game.name).await;
     let (this_w, _) = windows(st);
     let min = min_players(st);
-    let n = distinct_all_time(&st.db, game_id).await?;
-    let show_stats = n >= min;
+    let all = all_time(&st.db, game_id).await?;
+    let show_stats = all.players >= min;
     let stats = if show_stats {
-        let (total_s, sessions, players_week) = aggregates(&st.db, game_id, &this_w).await?;
+        let players_week = players_this_week(&st.db, game_id, &this_w).await?;
+        let tracked_min = week::minutes(all.tracked_s);
+        let has_imported = all.has_imported;
         json!({
-            "total_seconds": total_s,
-            "total_minutes": week::minutes(total_s),
-            "sessions": sessions,
+            "total_seconds": if has_imported { all.total_min * 60 } else { all.tracked_s },
+            "total_minutes": all.total_min,
+            "tracked_seconds": all.tracked_s,
+            "tracked_minutes": tracked_min,
+            "has_imported": has_imported,
+            "sessions": all.sessions,
             "players_this_week": players_week,
         })
     } else {
@@ -1202,6 +1256,17 @@ pub fn split_list(s: &str) -> Vec<String> {
     out
 }
 
+/// News older than this is left off game pages.
+const NEWS_MAX_AGE_DAYS: i64 = 365;
+
+/// Items without a readable date are kept: their age is unknown.
+fn is_stale_news(item: &Value, now: DateTime<Utc>) -> bool {
+    item["at"]
+        .as_str()
+        .and_then(|at| DateTime::parse_from_rfc3339(at).ok())
+        .is_some_and(|at| at < now - chrono::Duration::days(NEWS_MAX_AGE_DAYS))
+}
+
 async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Option<String>)> {
     let meta = load_meta(&st.db, game_id).await?;
     let custom = meta
@@ -1226,8 +1291,10 @@ async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Optio
     // Cached rows fetched before the English-only filter can still hold
     // Russian (and other) posts, so filter again on the way out.
     // Third-party feeds choose these links: only web addresses become an href.
+    let now = Utc::now();
     let items: Vec<Value> = english_news(items)
         .into_iter()
+        .filter(|it| !is_stale_news(it, now))
         .map(|mut it| {
             if !it["url"].as_str().is_some_and(is_web_link) {
                 it["url"] = json!("");
@@ -1239,12 +1306,13 @@ async fn game_news(st: &AppState, game_id: &str) -> ApiResult<(Vec<Value>, Optio
         return Ok((Vec::new(), None));
     }
     let kind = row.and_then(|r| r.2);
+    // Other feeds get no label: the panel is already headed "News".
     let source = if custom.is_some() {
         Some("News feed".to_string())
     } else if kind.as_deref() == Some("steam") {
         Some("Official news".to_string())
     } else {
-        Some("News".to_string())
+        None
     };
     Ok((items, source))
 }
@@ -2993,5 +3061,16 @@ mod tests {
         let out = english_news(cached);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0]["title"], "Friday Facts #449 - 2.1 Stable");
+    }
+
+    #[test]
+    fn news_older_than_a_year_is_stale() {
+        let now = Utc::now();
+        let ago = |days: i64| json!({"at": (now - chrono::Duration::days(days)).to_rfc3339()});
+        assert!(!is_stale_news(&ago(0), now));
+        assert!(!is_stale_news(&ago(364), now));
+        assert!(is_stale_news(&ago(366), now));
+        assert!(!is_stale_news(&json!({"at": null}), now));
+        assert!(!is_stale_news(&json!({"title": "no date"}), now));
     }
 }
