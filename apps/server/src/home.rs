@@ -263,6 +263,7 @@ pub async fn week_json(
         .map(|(_, g)| json!({ "game_id": g.game_id, "name": name_of(&g.game_id), "seconds": g.seconds, "tenths": g.tenths }));
     let mut board: Vec<Value> = Vec::new();
     for (id, handle, name) in &shown {
+        // hours include 18+ games (the board names no games)
         let s = data.user(*id).seconds();
         if *id != me && s <= 0 {
             continue;
@@ -369,17 +370,20 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     // (tracked play only, crate::week window: imported hours never count in a week)
     // Private profiles still count (it's an anonymous total), but deleted, banned, pending-delete
     // and test accounts don't. No player count is shown, so a tile can't point at one person.
+    let adult_ok = crate::game_flags::sql_visible("s.game_id", "s.user_id", "$3");
     let rows: Vec<(String, i64)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT s.game_id, sum({secs})::bigint
          FROM play_sessions s JOIN users u ON u.id = s.user_id
          WHERE {inw} AND {LIVE_USER}
            AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
+           AND {adult_ok}
          GROUP BY s.game_id
          HAVING sum({secs}) >= 30
          ORDER BY 2 DESC, 1 LIMIT 40"
     )))
     .bind(wa)
     .bind(wb)
+    .bind(viewer)
     .fetch_all(&st.db)
     .await?;
     let rows: Vec<(String, i64)> = rows
@@ -464,6 +468,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     let cids: Vec<Uuid> = cand.iter().map(|c| c.0).collect();
     let mut pres = presence::visible_presence_many(st, &cids).await?;
     presence::hide_hidden_games(st, &mut pres).await?;
+    presence::hide_adult_games(st, viewer, &mut pres).await?;
     let mut live_ids = vec![];
     for (id, _, _) in &cand {
         if let Some(gid) = pres.get(id).and_then(|p| p.game_id.clone()) {
@@ -499,14 +504,15 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         crate::account::sql_shows("games"),
         crate::account::sql_shows("leaderboards")
     );
-    let tops: Vec<(Uuid, String, String, i64, String)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
+    let tops: Vec<(Uuid, String, String, i64, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "WITH w AS (
-            SELECT s.user_id, s.game_id, sum({secs})::bigint AS secs FROM play_sessions s
+            SELECT s.user_id, s.game_id, sum({secs})::bigint AS secs,
+                   bool_and({adult_ok}) AS nameable FROM play_sessions s
             WHERE {inw}
               AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
             GROUP BY 1, 2)
          SELECT u.id, u.handle, u.display_name, sum(w.secs)::bigint AS secs,
-                (array_agg(w.game_id ORDER BY w.secs DESC, w.game_id))[1]
+                (array_agg(w.game_id ORDER BY w.secs DESC, w.game_id) FILTER (WHERE w.nameable))[1]
          FROM w JOIN users u ON u.id = w.user_id
          WHERE {LIVE_USER} AND {share}
            AND ($3::uuid IS NULL OR NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $3) OR (b.blocker = $3 AND b.blocked = u.id)))
@@ -519,7 +525,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     .fetch_all(&st.db)
     .await?;
     let tids: Vec<Uuid> = tops.iter().map(|t| t.0).collect();
-    let tgames: Vec<String> = tops.iter().map(|t| t.4.clone()).collect();
+    let tgames: Vec<String> = tops.iter().filter_map(|t| t.4.clone()).collect();
     let tnamed = names::public_names(st, &tgames).await?;
     let tav = avatars::many(st, &tids).await?;
     let top_players: Vec<Value> = tops
@@ -527,13 +533,13 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         .map(|(id, h, dn, secs, g)| {
             json!({ "handle": h, "display_name": dn, "minutes": crate::week::minutes(*secs),
             "seconds": secs, "tenths": crate::week::tenths(*secs), "avatar": tav.get(id),
-            "top_game": tnamed.get(g) })
+            "top_game": g.as_ref().and_then(|g| tnamed.get(g)) })
         })
         .collect();
 
     // ---- featured profile: the top public player this week, else the public profile
     // with the most lifetime hours. Only people who already appear on the home page.
-    let featured = featured_profile(st, top_players.first()).await?;
+    let featured = featured_profile(st, viewer, top_players.first()).await?;
 
     // ---- news (Admin > News posts; pinned first)
     let news = crate::news::latest(st, 4).await?;
@@ -569,6 +575,7 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
         };
         let mut fp = presence::visible_presence_many(st, &friend_ids).await?;
         presence::hide_hidden_games(st, &mut fp).await?;
+        presence::hide_adult_games(st, Some(v), &mut fp).await?;
         let fonline = fp.values().filter(|p| p.status != "offline").count();
         let fgame = fp
             .values()
@@ -603,7 +610,11 @@ pub async fn build(st: &AppState, viewer: Option<Uuid>, tz: &str) -> ApiResult<V
     }))
 }
 
-async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value> {
+async fn featured_profile(
+    st: &AppState,
+    viewer: Option<Uuid>,
+    top: Option<&Value>,
+) -> ApiResult<Value> {
     let handle = if let Some(h) = top.and_then(|t| t["handle"].as_str()) {
         h.to_string()
     } else {
@@ -644,7 +655,12 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
     };
     let show_loc = crate::account::shows(&privacy, "location");
     let show_game = crate::account::shows(&privacy, "now_playing");
+    // Here the owner gets no exception: the featured card reads the same to them as their
+    // public one did before, less any 18+ game this viewer may not see.
+    // hidden games stay out of everything here; 18+ games this viewer may not be told
+    // about still count in the totals, but are never named
     let hidden = crate::account::hidden_games(st, id).await?;
+    let concealed = crate::game_flags::concealed(st, viewer, id).await?;
     let games: Vec<(String, i64)> = sqlx::query_as(
         "SELECT game_id, display_min FROM user_game_stats
          WHERE user_id = $1 AND display_min > 0 AND NOT (game_id = ANY($2))
@@ -655,9 +671,14 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
     .fetch_all(&st.db)
     .await?;
     let total_min: i64 = games.iter().map(|g| g.1).sum();
-    let ids: Vec<String> = games.iter().take(4).map(|g| g.0.clone()).collect();
+    let nameable: Vec<(String, i64)> = games
+        .iter()
+        .filter(|(gid, _)| !concealed.contains(gid))
+        .cloned()
+        .collect();
+    let ids: Vec<String> = nameable.iter().take(4).map(|g| g.0.clone()).collect();
     let named = names::public_names(st, &ids).await?;
-    let top_games: Vec<Value> = games
+    let top_games: Vec<Value> = nameable
         .iter()
         .take(4)
         .filter(|(gid, _)| named.contains_key(gid))
@@ -666,8 +687,12 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
     let tz = crate::week::zone(st, Some(id), None).await;
     let wk = crate::week::for_user(st, id, &tz, false)
         .await?
-        .shown(|g| !hidden.iter().any(|h| h == g));
-    let mut pv = presence::presence_for_others(st, id).await?;
+        .shown(|_| true);
+    let mut one = HashMap::from([(id, presence::presence_for_others(st, id).await?)]);
+    presence::hide_adult_games(st, viewer, &mut one).await?;
+    let mut pv = one
+        .remove(&id)
+        .unwrap_or_else(presence::PresenceView::offline);
     if !show_game
         || pv
             .game_id
@@ -700,7 +725,7 @@ async fn featured_profile(st: &AppState, top: Option<&Value>) -> ApiResult<Value
         "total_min": total_min,
         "minutes_7d": wk.minutes,
         "tenths_7d": wk.tenths,
-        "games": games.len(),
+        "games": nameable.len(),
         "top_games": top_games,
         "top_game": top.and_then(|t| t["top_game"].as_str()).map(|s| s.to_string())
             .or_else(|| top_games.first().and_then(|g| g["name"].as_str()).map(|s| s.to_string())),

@@ -823,6 +823,9 @@ async fn public_updates(
     .fetch_all(&st.db)
     .await?;
     fill_names(&st, &mut rows).await;
+    // this feed is the same for everyone, so 18+ games are never named in it
+    let adult = crate::game_flags::adult_ids(&st).await?;
+    rows.retain(|r| !r.5.as_deref().is_some_and(|g| adult.contains(g)));
     // Public payload: no actor handles, no hidden flags, no staff-only diffs for detection etc.
     // Manual and added/renamed/icon diffs are names and icons only.
     let entries: Vec<Value> = rows
@@ -929,6 +932,7 @@ async fn build_catalogue_payload(st: &AppState, term: &str) -> ApiResult<Catalog
             })
             .collect::<Vec<_>>(),
         "total": total,
+        "verified": crate::game_flags::verified_ids(st).await?,
     });
     let body = serde_json::to_vec(&payload).map_err(|e| {
         AppError::new(
@@ -1086,7 +1090,7 @@ pub async fn all_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
 }
 
 /// Public `/games` list and search: [`all_catalogue`] with adult/junk titles
-/// removed, unless staff set a force-show override. Hours and profiles are
+/// removed, unless staff set a force-show override (which never applies to 18+ games). Hours and profiles are
 /// unchanged. Presence-hidden rows are already omitted by [`all_catalogue`].
 pub async fn public_catalogue(st: &AppState) -> ApiResult<Vec<CatalogueEntry>> {
     let all = all_catalogue(st).await?;
@@ -1239,13 +1243,24 @@ fn catalogue_rank(g: &CatalogueEntry) -> (u8, u8, u8, &str) {
 async fn filter_public(st: &AppState, all: Vec<CatalogueEntry>) -> ApiResult<Vec<CatalogueEntry>> {
     let store = crate::catalogue_filter::load_store_signals(st).await?;
     let ov = crate::game_overrides::current(st).await?;
+    // 18+ games are never on the public list, even with a force-show override
+    // (staff mark a false positive "not 18+" instead)
+    let adult = crate::game_flags::adult_ids(st).await?;
+    // staff said "not 18+": the name and Steam checks below must not hide it again
+    let not_adult = crate::game_flags::not_adult_ids(st).await?;
     Ok(all
         .into_iter()
+        .filter(|g| !adult.contains(&g.id))
         .filter(|g| {
             let listing = ov.get(&g.id).map(|o| o.listing()).unwrap_or_default();
             let empty = crate::catalogue_filter::StoreSignals::default();
             let facts = store.get(&g.id).unwrap_or(&empty);
-            crate::catalogue_filter::show_on_games_page(&facts.signals(&g.name), listing)
+            let sig = facts.signals(&g.name);
+            if not_adult.contains(&g.id) {
+                crate::catalogue_filter::show_on_games_page_not_adult(&sig, listing)
+            } else {
+                crate::catalogue_filter::show_on_games_page(&sig, listing)
+            }
         })
         .collect())
 }

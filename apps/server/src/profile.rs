@@ -185,7 +185,7 @@ pub async fn public_banner_game(st: &AppState, handle: &str) -> ApiResult<Option
     let Some((id, privacy)) = row else {
         return Ok(None);
     };
-    let hidden = crate::account::hidden_games(st, id).await?;
+    let hidden = crate::game_flags::hidden_for(st, None, id).await?;
     if crate::account::shows(&privacy, "now_playing") {
         let v = presence::presence_for_others(st, id).await?;
         let playing = v.status != "offline" && v.game_name.is_some();
@@ -404,7 +404,12 @@ async fn profile(
     } else {
         vec![]
     };
-    let hidden = if is_self {
+    // the owner's hidden games, and 18+ games this viewer may not be told about:
+    // rows, names, art and presence leave both out
+    let hidden = crate::game_flags::hidden_for(&st, viewer, p.id).await?;
+    // totals leave out only the owner's hidden games: 18+ hours still count for others,
+    // without the game being named
+    let totals_hidden = if is_self {
         vec![]
     } else {
         crate::account::hidden_games(&st, p.id).await?
@@ -449,12 +454,12 @@ async fn profile(
         let user_wk = crate::week::load(&st, w.clone(), &[p.id], is_self.then_some(p.id))
             .await?
             .user(p.id);
-        let wk = user_wk.shown(|g| !hidden.iter().any(|h| h == g));
+        let wk = user_wk.shown(|g| !totals_hidden.iter().any(|h| h == g));
         min_7d = wk.minutes;
         tenths_7d = wk.tenths;
         let mut day_s = [0i64; crate::week::DAYS];
         for (gid, game) in &user_wk.games {
-            if hidden.iter().any(|h| h == gid) {
+            if totals_hidden.iter().any(|h| h == gid) {
                 continue;
             }
             for (slot, secs) in day_s.iter_mut().zip(game.days) {
@@ -489,10 +494,14 @@ async fn profile(
             vec![]
         };
         for g in rows {
-            if hidden.contains(&g.game_id) {
+            if totals_hidden.contains(&g.game_id) {
                 continue;
             }
             total_min += g.display_min;
+            if hidden.contains(&g.game_id) {
+                // an 18+ game this viewer may not be told about: counted, not listed
+                continue;
+            }
             let (g_min_7d, g_tenths_7d) = wk.game(&g.game_id);
             let listed = named.contains_key(&g.game_id);
             if g.display_min == 0 && g_min_7d == 0 {
@@ -594,12 +603,12 @@ async fn profile(
         );
     }
     let achievements = if can_see_games && show("achievements") {
-        crate::achievements::for_user(&st, p.id, &hidden).await?
+        crate::achievements::for_user(&st, p.id, &totals_hidden).await?
     } else {
         Value::Null
     };
     let milestones = if can_see_games && show("achievements") {
-        crate::milestones::for_user(&st, p.id, &hidden).await?
+        crate::milestones::for_user(&st, p.id, &totals_hidden).await?
     } else {
         Value::Null
     };
@@ -674,7 +683,8 @@ async fn profile(
     // Friends grid: the user's own, friends' and public profiles (unless switched off).
     let mut friend_grid = Value::Null;
     if is_self || show_friends {
-        let mut fl = friends::list(&st, p.id).await?;
+        // unfiltered: what may be shown depends on this viewer, not on the profile owner
+        let mut fl = friends::list_unfiltered(&st, p.id).await?;
         fl.friends.retain(|f| !test_handles.contains(&f.handle));
         // Friends who hide their game (or are private to this viewer) show no game here.
         let fids: Vec<String> = fl.friends.iter().map(|f| f.handle.clone()).collect();
@@ -717,6 +727,13 @@ async fn profile(
             .fetch_all(&st.db)
             .await?
         };
+        let friend_users: Vec<(Uuid, String)> =
+            sqlx::query_as("SELECT id, handle FROM users WHERE handle = ANY($1)")
+                .bind(&fids)
+                .fetch_all(&st.db)
+                .await?;
+        let friend_uids: Vec<Uuid> = friend_users.iter().map(|u| u.0).collect();
+        let gate = crate::game_flags::Gate::load(&st, viewer, &friend_uids).await?;
         let mut list: Vec<Value> = fl
             .friends
             .iter()
@@ -729,6 +746,9 @@ async fn profile(
                             && !friend_hidden
                                 .iter()
                                 .any(|(h, id)| *h == f.handle && id == g)
+                            && !friend_users
+                                .iter()
+                                .any(|(id, h)| *h == f.handle && gate.hides(*id, g))
                     });
                 json!({
                     "handle": f.handle,

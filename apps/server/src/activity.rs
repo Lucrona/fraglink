@@ -114,6 +114,8 @@ async fn recent_mode(
     let ids: Vec<Uuid> = people.iter().map(|p| p.0).collect();
     let mut pres = presence::visible_presence_many(st, &ids).await?;
     presence::hide_hidden_games(st, &mut pres).await?;
+    presence::hide_adult_games(st, Some(me), &mut pres).await?;
+    let adult_ok = crate::game_flags::sql_visible("s.game_id", "s.user_id", "$5");
     let hidden: Vec<(Uuid, String)> =
         sqlx::query_as("SELECT user_id, game_id FROM hidden_games WHERE user_id = ANY($1)")
             .bind(&ids)
@@ -154,7 +156,7 @@ async fn recent_mode(
             i32,
             String,
         );
-        let rows: Vec<One> = sqlx::query_as(
+        let rows: Vec<One> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
             "SELECT * FROM (
                SELECT DISTINCT ON (s.user_id, s.game_id, date_trunc('second', s.started_at))
                       u.handle, u.display_name, s.game_id, s.started_at, s.ended_at, s.duration_s,
@@ -163,13 +165,15 @@ async fn recent_mode(
                WHERE s.user_id = ANY($1) AND u.share_activity AND u.deleted_at IS NULL
                  AND s.ended_at >= $2 AND s.duration_s >= 60
                  AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
+                 AND {adult_ok}
                ORDER BY s.user_id, s.game_id, date_trunc('second', s.started_at), s.ended_at DESC
-             ) x ORDER BY x.ended_at DESC LIMIT $3",
-        )
+             ) x ORDER BY x.ended_at DESC LIMIT $3"
+        )))
         .bind(&ids)
         .bind(since)
         .bind(ACTIVITY_LIMIT)
         .bind(tz)
+        .bind(me)
         .fetch_all(&st.db)
         .await?;
         let gids: Vec<String> = rows.iter().map(|r| r.2.clone()).collect();
@@ -206,20 +210,22 @@ async fn recent_mode(
         out.truncate(ACTIVITY_LIMIT as usize);
         return Ok(out);
     }
-    let rows: Vec<SessRow> = sqlx::query_as(
+    let rows: Vec<SessRow> = sqlx::query_as(sqlx::AssertSqlSafe(format!(
         "SELECT u.handle, u.display_name, s.game_id, (s.ended_at AT TIME ZONE $4)::date::text AS day,
                 max(s.ended_at), sum(s.duration_s)::bigint, count(*)
          FROM sessions s JOIN users u ON u.id = s.user_id
          WHERE s.user_id = ANY($1) AND u.share_activity AND u.deleted_at IS NULL
            AND s.ended_at >= $2 AND s.duration_s >= 60
            AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = s.user_id AND h.game_id = s.game_id)
+           AND {adult_ok}
          GROUP BY u.id, u.handle, u.display_name, s.game_id, day
-         ORDER BY max(s.ended_at) DESC LIMIT $3",
-    )
+         ORDER BY max(s.ended_at) DESC LIMIT $3"
+    )))
     .bind(&ids)
     .bind(since)
     .bind(ACTIVITY_LIMIT)
     .bind(tz)
+    .bind(me)
     .fetch_all(&st.db)
     .await?;
     let gids: Vec<String> = rows.iter().filter_map(|r| r.2.clone()).collect();
@@ -274,7 +280,7 @@ pub async fn summary(st: &AppState, me: Uuid, handle: &str, tz: &str) -> ApiResu
         presence::apply_own_name(st, me, &mut v).await?;
         v
     } else {
-        presence::presence_for_others(st, p.id).await?
+        presence::presence_for_viewer(st, p.id, me).await?
     };
     let (mut week, mut d7, mut top) = (None, None, None);
     if shares || p.id == me {
@@ -282,6 +288,8 @@ pub async fn summary(st: &AppState, me: Uuid, handle: &str, tz: &str) -> ApiResu
         // their week in their own saved zone (so everyone sees the number they see on their
         // home page); `tz` (the viewer's browser) only when they saved none
         let tz = crate::week::zone(st, Some(p.id), Some(tz)).await;
+        let concealed = crate::game_flags::concealed(st, Some(me), p.id).await?;
+        // the week's hours include 18+ games; only the top game's name is withheld
         let wk = crate::week::for_user(st, p.id, &tz, p.id == me)
             .await?
             .shown(|_| true);
@@ -291,7 +299,7 @@ pub async fn summary(st: &AppState, me: Uuid, handle: &str, tz: &str) -> ApiResu
             .games
             .iter()
             .enumerate()
-            .filter(|(_, g)| g.seconds > 0)
+            .filter(|(_, g)| g.seconds > 0 && !concealed.iter().any(|c| c == &g.game_id))
             .max_by(|a, b| a.1.seconds.cmp(&b.1.seconds).then(b.0.cmp(&a.0)))
             .map(|(_, g)| g.game_id.clone());
         if let Some(id) = top_id {

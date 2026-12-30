@@ -887,6 +887,9 @@ pub async fn account_info(app: AppHandle) -> CmdResult<serde_json::Value> {
             "share_activity": u["share_activity"], "avatar": u["avatar"],
             "public_profile": u["public_profile"], "show_friends": u["show_friends"],
             "is_minor": u["is_minor"],
+            "show_adult_games": u["show_adult_games"],
+            "show_adult_publicly": u["show_adult_publicly"],
+            "adult_settings": u["adult_settings"],
             "privacy": u["privacy"], "notify_prefs": u["notify_prefs"],
             "mfa": u["mfa"],
             "spotify_url": u["spotify_url"],
@@ -1035,7 +1038,7 @@ pub(crate) fn catalog_now(state: &AppState) -> Vec<catalog::Entry> {
     let mut out = catalog::merge_dupes(out, &e.detector.overrides);
     // staff renames (override rules) win over the bundled signature names
     for g in out.iter_mut() {
-        g.verified |= e.detector.overrides.is_verified(&g.id);
+        g.verified = e.detector.overrides.verified_tick(&g.id, g.verified);
         if let Some(n) = e.override_name(&g.id) {
             if g.source != "manual" && n != g.name {
                 g.name = n.to_string();

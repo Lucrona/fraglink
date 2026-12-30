@@ -57,17 +57,27 @@ async fn detectable_list_is_gzipped_and_cacheable(pool: PgPool) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn overrides_from_the_data_dir_win(pool: PgPool) {
-    // without Admin fix-ups the file goes out exactly as written
+    // without Admin fix-ups the file goes out as written, plus the verified games
     sqlx::query("DELETE FROM detection_aliases")
         .execute(&pool)
         .await
         .unwrap();
+    // the file's contents, without the staff-verified set the server adds
+    fn rules_of(text: &str) -> fraglink_core::overrides::OverrideFile {
+        let mut f: fraglink_core::overrides::OverrideFile = serde_json::from_str(text).unwrap();
+        f.verified.clear();
+        f.staff_verified = None;
+        f
+    }
     let dir = tempfile::tempdir().unwrap();
     let d = dir.path().to_path_buf();
     let app = fraglink_server::router(state_with(pool, |c| c.data_dir = d.clone()));
     let r = send(&app, get("/api/v1/games/overrides", &[])).await;
     assert_eq!(r.status, StatusCode::OK);
-    assert_eq!(r.text, fraglink_core::overrides::BUILTIN_JSON);
+    assert_eq!(
+        rules_of(&r.text),
+        rules_of(fraglink_core::overrides::BUILTIN_JSON)
+    );
     let etag = r.headers[header::ETAG].to_str().unwrap().to_string();
 
     let custom = r#"{"schema":1,"version":"x","rules":[{"id":"wow_forever","name":"World of Warcraft: Forever","exes":["wowf.exe"]}]}"#;
@@ -78,7 +88,7 @@ async fn overrides_from_the_data_dir_win(pool: PgPool) {
     )
     .await;
     assert_eq!(r2.status, StatusCode::OK, "changed file, new etag");
-    assert_eq!(r2.text, custom);
+    assert_eq!(rules_of(&r2.text), rules_of(custom));
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]

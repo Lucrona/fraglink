@@ -277,12 +277,12 @@ async fn accept(st: &AppState, me: &Person, other: &Person) -> ApiResult<()> {
             handle: other.handle.clone(),
         },
     );
-    let p = presence::presence_for_others(st, me.id).await?;
+    let p = presence::presence_for_viewer(st, me.id, other.id).await?;
     st.hub.send(
         other.id,
         ServerMsg::Presence(p.with_handle(&me.handle, false)),
     );
-    let p = presence::presence_for_others(st, other.id).await?;
+    let p = presence::presence_for_viewer(st, other.id, me.id).await?;
     st.hub.send(
         me.id,
         ServerMsg::Presence(p.with_handle(&other.handle, false)),
@@ -410,7 +410,18 @@ pub async fn unblock(st: &AppState, me: &Person, handle: &str) -> ApiResult<()> 
     Ok(())
 }
 
+/// `me`'s friends and requests, as `me` may see them.
 pub async fn list(st: &AppState, me: Uuid) -> ApiResult<FriendsList> {
+    build_list(st, me, true).await
+}
+
+/// [`list`] before the 18+ rule, for a caller showing it to someone other than `me`,
+/// who must apply that viewer's rule itself.
+pub(crate) async fn list_unfiltered(st: &AppState, me: Uuid) -> ApiResult<FriendsList> {
+    build_list(st, me, false).await
+}
+
+async fn build_list(st: &AppState, me: Uuid, for_me: bool) -> ApiResult<FriendsList> {
     type Row = (
         Uuid,
         String,
@@ -437,6 +448,9 @@ pub async fn list(st: &AppState, me: Uuid) -> ApiResult<FriendsList> {
         .collect();
     let mut pres = presence::visible_presence_many(st, &ids).await?;
     presence::hide_hidden_games(st, &mut pres).await?;
+    if for_me {
+        presence::hide_adult_games(st, Some(me), &mut pres).await?;
+    }
     let all: Vec<Uuid> = rows.iter().map(|r| r.0).collect();
     let avs = crate::avatars::many(st, &all).await?;
     let av = |id: &Uuid| {

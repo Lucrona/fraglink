@@ -90,6 +90,23 @@ pub fn show_on_games_page(s: &Signals<'_>, listing: CatalogueListing) -> bool {
     }
 }
 
+/// For a game staff marked "not 18+": the adult checks are skipped, the demo and
+/// junk checks still apply.
+pub fn show_on_games_page_not_adult(s: &Signals<'_>, listing: CatalogueListing) -> bool {
+    match listing {
+        CatalogueListing::Hide => false,
+        CatalogueListing::Show => true,
+        CatalogueListing::Auto => {
+            !(looks_like_demo(s.name)
+                || s.steam_type
+                    .is_some_and(|t| JUNK_STEAM_TYPES.iter().any(|x| x.eq_ignore_ascii_case(t)))
+                || looks_junk(s.name)
+                || s.steam_name.is_some_and(looks_junk)
+                || looks_bogus(s.name))
+        }
+    }
+}
+
 pub fn has_adult_descriptor(ids: &[i32]) -> bool {
     ids.iter()
         .any(|&id| id == STEAM_ADULT_ONLY_SEXUAL || id == STEAM_FREQUENT_NUDITY_OR_SEXUAL)
@@ -115,7 +132,7 @@ fn looks_like_demo(name: &str) -> bool {
         || contains_phrase(name, "デモ版")
 }
 
-fn looks_adult(name: &str) -> bool {
+pub(crate) fn looks_adult(name: &str) -> bool {
     const WORDS: &[&str] = &[
         "hentai", "eroge", "nsfw", "porn", "porno", "nukige", "ecchi", "futa", "oppai", "ntr",
         "r-18", "18+",

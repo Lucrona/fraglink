@@ -119,14 +119,27 @@ pub async fn me_extra(st: &AppState, uid: Uuid) -> ApiResult<Value> {
             .bind(uid)
             .fetch_one(&st.db)
             .await?;
+    let (show_adult_games, show_adult_publicly): (bool, bool) =
+        sqlx::query_as("SELECT show_adult_games, show_adult_publicly FROM users WHERE id = $1")
+            .bind(uid)
+            .fetch_one(&st.db)
+            .await?;
+    let minor = is_minor(st, uid).await?;
+    // only known adults (18+ with a date of birth on file) get the 18+ switches
+    let adult_ok = crate::game_flags::is_known_adult(st, uid).await?;
     Ok(json!({
+        // the 18+ switches: both off until turned on, and never on for under-18s or
+        // accounts with no date of birth
+        "adult_settings": adult_ok,
+        "show_adult_games": show_adult_games && adult_ok,
+        "show_adult_publicly": show_adult_publicly && adult_ok,
         "avatar": avatars::avatar_json(uid, kind.as_deref(), hash.as_deref(), preset),
         "about": about, "location": location, "gaming_style": style, "rig": rig,
         "favorite_genres": favorite_genres, "usually_on": usually_on,
         "voice_chat": voice_chat, "gaming_region": gaming_region,
         "spotify_url": spotify_url, "show_spotify_status": show_spotify_status,
         "public_profile": public, "show_friends": show_friends,
-        "is_minor": is_minor(st, uid).await?,
+        "is_minor": minor,
         "privacy": privacy_view(&privacy),
         "site_url": st.cfg.site_url.trim_end_matches('/'),
         "notify_prefs": notify_defaults(&prefs),
@@ -711,7 +724,9 @@ pub async fn refresh_all_minors(st: &AppState) -> ApiResult<u64> {
 async fn set_minor(st: &AppState, uid: Uuid, minor: bool) -> ApiResult<()> {
     sqlx::query(
         "UPDATE users SET is_minor = $2, minor_set_at = now(),
-                public_profile = CASE WHEN $2 THEN false ELSE public_profile END
+                public_profile = CASE WHEN $2 THEN false ELSE public_profile END,
+                show_adult_games = show_adult_games AND NOT $2,
+                show_adult_publicly = show_adult_publicly AND NOT $2
          WHERE id = $1 AND is_minor <> $2",
     )
     .bind(uid)

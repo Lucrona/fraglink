@@ -921,9 +921,11 @@ async fn leaderboard(
         "u.deleted_at IS NULL AND u.banned_at IS NULL AND NOT (u.suspended_at IS NOT NULL AND (u.suspended_until IS NULL OR u.suspended_until > now())) AND u.delete_after IS NULL AND NOT u.is_test
          AND u.age_review_at IS NULL AND u.public_profile AND {} AND {}
          AND NOT EXISTS (SELECT 1 FROM hidden_games h WHERE h.user_id = u.id AND h.game_id = $1)
-         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $viewer) OR (b.blocker = $viewer AND b.blocked = u.id))",
+         AND NOT EXISTS (SELECT 1 FROM blocks b WHERE (b.blocker = u.id AND b.blocked = $viewer) OR (b.blocker = $viewer AND b.blocked = u.id))
+         AND {}",
         crate::account::sql_shows("games"),
-        crate::account::sql_shows("leaderboards")
+        crate::account::sql_shows("leaderboards"),
+        crate::game_flags::sql_visible("$1", "u.id", "$viewer")
     );
     let rows: Vec<(String, i64, Option<i64>)> = match q.period.as_deref().unwrap_or("7d") {
         "7d" => {
@@ -1023,6 +1025,7 @@ async fn ensure_game(
                 .bind(sig.steam_appids.first().map(|x| *x as i32))
                 .execute(&st.db)
                 .await?;
+            crate::game_flags::refresh_logged(st, std::slice::from_ref(&sig.id)).await;
             return Ok(sig.id.clone());
         }
         return Err(AppError::bad_request(
@@ -1530,6 +1533,10 @@ struct PrivacyReq {
     show_friends: Option<bool>,
     /// Per-feature switches (`account::PRIVACY_KEYS`), true = shown. Only sent keys change.
     privacy: Option<serde_json::Map<String, Value>>,
+    /// See other players' 18+ games (off by default; adults only).
+    show_adult_games: Option<bool>,
+    /// Let others see your 18+ games (off by default; adults only).
+    show_adult_publicly: Option<bool>,
 }
 
 /// Privacy switches; each field is optional (only the ones sent change).
@@ -1554,23 +1561,51 @@ async fn set_privacy(
         }
         patch.insert(k, v);
     }
-    let (share, public, friends, privacy): (bool, bool, bool, Value) = sqlx::query_as(
+    if (r.show_adult_games == Some(true) || r.show_adult_publicly == Some(true))
+        && !crate::game_flags::is_known_adult(&st, a.user.id).await?
+    {
+        return Err(AppError::bad_request(
+            "adults_only",
+            "18+ settings are only for players aged 18 or over.",
+        ));
+    }
+    let (share, public, friends, privacy, adult, adult_public): (
+        bool,
+        bool,
+        bool,
+        Value,
+        bool,
+        bool,
+    ) = sqlx::query_as(
         "UPDATE users SET share_activity = coalesce($2, share_activity),
                 public_profile = coalesce($3, public_profile), show_friends = coalesce($4, show_friends),
-                privacy = privacy || $5
-         WHERE id = $1 RETURNING share_activity, public_profile, show_friends, privacy",
+                privacy = privacy || $5,
+                show_adult_games = coalesce($6, show_adult_games),
+                show_adult_publicly = coalesce($7, show_adult_publicly)
+         WHERE id = $1 RETURNING share_activity, public_profile, show_friends, privacy,
+                show_adult_games, show_adult_publicly",
     )
     .bind(a.user.id)
     .bind(r.share_activity)
     .bind(r.public_profile)
     .bind(r.show_friends)
     .bind(Value::Object(patch))
+    .bind(r.show_adult_games)
+    .bind(r.show_adult_publicly)
     .fetch_one(&st.db)
     .await?;
     crate::sig::forget(&a.user.handle);
+    // live lists: what this player sees, and what their friends see of them
+    if r.show_adult_games.is_some() {
+        crate::presence::resend_friends(&st, a.user.id).await?;
+    }
+    if r.show_adult_publicly.is_some() {
+        crate::presence::push_to_friends(&st, a.user.id, &a.user.handle).await?;
+    }
     Ok(Json(
         json!({ "share_activity": share, "public_profile": public, "show_friends": friends,
-        "privacy": crate::account::privacy_view(&privacy) }),
+        "privacy": crate::account::privacy_view(&privacy),
+        "show_adult_games": adult, "show_adult_publicly": adult_public }),
     ))
 }
 

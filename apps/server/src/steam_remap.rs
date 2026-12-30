@@ -269,6 +269,7 @@ async fn remap_group(
         crate::names::ensure_game_row(st, s).await?;
     }
 
+    let mut adult_carried = false;
     let mut tx = st.db.begin().await?;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtext('fraglink.steam_remap'))")
         .execute(&mut *tx)
@@ -296,7 +297,7 @@ async fn remap_group(
     .await?;
     let rows_before = row_counts(&mut tx, &all).await?;
     for s in sources {
-        crate::admin::move_rows_and_retire(&mut tx, s, target, None).await?;
+        adult_carried |= crate::admin::move_rows_and_retire(&mut tx, s, target, None).await?;
     }
     let rows_after = row_counts(&mut tx, &all).await?;
     if rows_before != rows_after {
@@ -354,5 +355,9 @@ async fn remap_group(
         .await?;
     }
     tx.commit().await?;
+    if adult_carried {
+        // the target is now 18+: live friends lists must stop naming it
+        crate::game_flags::published(st).await;
+    }
     Ok(Ok(()))
 }

@@ -158,14 +158,18 @@ pub async fn ensure_game_row(st: &AppState, id: &str) -> ApiResult<()> {
     let appid = id
         .strip_prefix("steam:")
         .and_then(|a| a.parse::<i32>().ok());
-    sqlx::query(
+    let added = sqlx::query(
         "INSERT INTO games(id, name, steam_appid) VALUES($1, $2, $3) ON CONFLICT (id) DO NOTHING",
     )
     .bind(id)
     .bind(name)
     .bind(appid)
     .execute(&st.db)
-    .await?;
+    .await?
+    .rows_affected();
+    if added > 0 {
+        crate::game_flags::refresh_logged(st, &[id.to_string()]).await;
+    }
     Ok(())
 }
 
@@ -193,8 +197,10 @@ pub fn lookup_steam_name(st: &AppState, id: &str) {
     let st = st.clone();
     let id = id.to_string();
     tokio::spawn(async move {
-        let url = crate::game_pages::steam_appdetails_basic_url(&base, appid);
-        let name = async {
+        // the full entry, not just the name: its content descriptors say whether the
+        // game is 18+, which must be known before the name is shown to anyone
+        let url = crate::game_pages::steam_appdetails_url(&base, appid);
+        let found = async {
             let v: serde_json::Value = reqwest::Client::builder()
                 .timeout(std::time::Duration::from_secs(10))
                 .build()
@@ -220,13 +226,25 @@ pub fn lookup_steam_name(st: &AppState, id: &str) {
                 .filter(|c| !c.is_control())
                 .take(120)
                 .collect();
-            (!n.trim().is_empty()).then(|| n.trim().to_string())
+            (!n.trim().is_empty()).then(|| (n.trim().to_string(), d["data"].clone()))
         }
         .await;
-        let Some(name) = name else {
+        let Some((name, data)) = found else {
             tracing::info!("steam store: no name for app {appid}");
             return;
         };
+        if let Err(e) = crate::game_pages::upsert_details(
+            &st,
+            &id,
+            Some(appid as i32),
+            Some(&data),
+            true,
+            Some("steam"),
+        )
+        .await
+        {
+            tracing::warn!("steam store: saving details for {id} failed: {e}");
+        }
         let r = sqlx::query(
             "INSERT INTO games(id, name, steam_appid, verified) VALUES($1, $2, $3, true)
              ON CONFLICT (id) DO UPDATE SET name = excluded.name, verified = true WHERE NOT games.verified",
@@ -236,6 +254,7 @@ pub fn lookup_steam_name(st: &AppState, id: &str) {
         .bind(appid as i32)
         .execute(&st.db)
         .await;
+        crate::game_flags::refresh_logged(&st, std::slice::from_ref(&id)).await;
         match r {
             Ok(_) => tracing::info!("steam store: {id} is {name:?}"),
             Err(e) => tracing::warn!("steam store: saving {id} failed: {e}"),

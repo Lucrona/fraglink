@@ -78,6 +78,11 @@ pub fn forget(handle: &str) {
         .remove(&handle.to_lowercase());
 }
 
+/// Drop every cached card (a game's flags changed).
+pub fn forget_all() {
+    cache().lock().unwrap_or_else(|e| e.into_inner()).clear();
+}
+
 fn png(b: Vec<u8>) -> Response {
     (
         [
@@ -137,7 +142,10 @@ pub async fn card_for(st: &AppState, handle: &str) -> ApiResult<Option<Card>> {
         return Ok(None);
     };
     let p = presence::presence_for_others(st, uid).await?;
-    let hidden = crate::account::hidden_games(st, uid).await?;
+    // the card is public and cached: always what a signed-out visitor may see
+    let hidden = crate::game_flags::hidden_for(st, None, uid).await?;
+    // totals keep the 18+ hours (only the owner's hidden games are left out)
+    let totals_hidden = crate::account::hidden_games(st, uid).await?;
     let mut playing = false;
     let mut line1 = match p.status.as_str() {
         "online" => "Online".to_string(),
@@ -177,14 +185,14 @@ pub async fn card_for(st: &AppState, handle: &str) -> ApiResult<Option<Card>> {
         let tz = crate::week::zone(st, Some(uid), None).await;
         let w = crate::week::for_user(st, uid, &tz, false)
             .await?
-            .shown(|g| !hidden.iter().any(|h| h == g))
+            .shown(|g| !totals_hidden.iter().any(|h| h == g))
             .minutes;
         let (total,): (i64,) = sqlx::query_as(
             "SELECT coalesce(sum(display_min), 0)::bigint
              FROM user_game_stats WHERE user_id = $1 AND NOT (game_id = ANY($2))",
         )
         .bind(uid)
-        .bind(&hidden)
+        .bind(&totals_hidden)
         .fetch_one(&st.db)
         .await?;
         line2 = if total <= 0 && w <= 0 {

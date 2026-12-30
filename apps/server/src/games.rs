@@ -490,17 +490,8 @@ pub async fn overrides_with_approved(st: &AppState) -> ApiResult<String> {
     let detached = crate::retire::detached_exes(st).await?;
     let merged = crate::detection_aliases::merged(st).await?;
     let fixups = crate::detection_aliases::load(st).await?;
-    if approved.is_empty()
-        && extra.is_empty()
-        && renamed.is_empty()
-        && detached.is_empty()
-        && merged.is_empty()
-        && fixups.is_empty()
-        && hinted.is_empty()
-        && retired.is_empty()
-    {
-        return Ok(s);
-    }
+    // Always re-serialised: apps need the staff-verified set, even when it is empty.
+    let staff_verified = crate::game_flags::verified_ids(st).await?;
     let mut f: overrides::OverrideFile = match serde_json::from_str(&s) {
         Ok(f) => f,
         Err(_) => return Ok(s),
@@ -674,6 +665,10 @@ pub async fn overrides_with_approved(st: &AppState) -> ApiResult<String> {
             .or_else(|| crate::names::list_name(st, id))
             .unwrap_or_else(|| id.to_string())
     });
+    // `verified` is replaced for apps already out; newer ones read `staff_verified` as
+    // the whole answer, so a tick staff removed goes too.
+    f.verified = staff_verified.clone();
+    f.staff_verified = Some(staff_verified);
     Ok(serde_json::to_string_pretty(&f).unwrap_or(s))
 }
 
