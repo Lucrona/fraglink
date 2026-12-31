@@ -60,3 +60,10 @@ test("WoW characters and Milestones keep their live styling inside the retro pro
   assert.match(scoper, /OUTSIDE = ":where\(:not\(\.retro \*\),\.live-in,\.live-in \*\)"/);
   assert.match(scoper, /INSIDE = ":where\(:not\(\.live-in,\.live-in \*\)\)"/);
 });
+
+test("the retro footer starts with the live footer logo", () => {
+  const link = '<a class="fl" href="/" aria-label="Fraglink home"><img src="/assets/logo.svg" alt="Fraglink"></a>';
+  const foot = layout.slice(layout.indexOf('<div class="retro r-foot">'));
+  assert.ok(foot.includes(`<footer><div class="wrap">\n  ${link}\n`));
+  assert.ok(retro.includes("footer .fl img{height:20px;width:auto}"));
+});

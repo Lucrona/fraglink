@@ -1994,6 +1994,9 @@ footer{font-size:13.5px}
 footer{border-top:1px solid var(--pbd);color:#B3B5B8;font-size:13.5px}
 footer a,footer .sp{color:#B3B5B8}
 footer .wrap{padding:20px 0}
+/* the logo, as the live footer (the live rules stop at .retro) */
+footer .fl{display:flex;align-items:center;margin-right:10px}
+footer .fl img{height:20px;width:auto}
 .preview-flag .wrap{padding:4px 0}
 .verify-bar .wrap{padding:7px 0}
 
