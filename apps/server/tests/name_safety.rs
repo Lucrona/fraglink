@@ -20,9 +20,9 @@ async fn nick(app: &axum::Router, t: &str, n: &str) -> common::Resp {
 async fn stale(pool: &PgPool) -> i64 {
     sqlx::query_scalar(
         "SELECT (SELECT count(*) FROM users
-                 WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || handle || chr(10) || display_name)
+                 WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || handle || chr(10) || display_name)
               + (SELECT count(*) FROM handle_redirects
-                 WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || old_handle)",
+                 WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || old_handle)",
     )
     .fetch_one(pool)
     .await

@@ -10,7 +10,7 @@
 //! are dropped, so "bob_1", "Bob.1" and "bob1" are one name, and "vv" reads as "w".
 //! Accents are kept: "Zoë" and "Zoe" stay different.
 //!
-//! Skeletons are stored beside the names (migration 0090). `name_skeletons_src` records
+//! Skeletons are stored beside the names (migration 0092). `name_skeletons_src` records
 //! which names they were worked out from, so a row written by anything else (an older
 //! server, manual SQL) is noticed and worked out again instead of being trusted.
 
@@ -119,7 +119,40 @@ fn merge(form: &str) -> String {
     } else {
         parts
     };
-    kept.replace("vv", "w")
+    kept.replace("vv", "w").chars().map(small_capital).collect()
+}
+
+/// UTS #39 reads some small letters as Latin small capitals rather than the small
+/// letter they look like (Cyrillic small ve becomes small capital B, not "b"). Read
+/// those small capitals as the Latin letter, so a Cyrillic "ve-o-b" and "bob" count
+/// as one name.
+fn small_capital(c: char) -> char {
+    match c {
+        '\u{1D00}' => 'a',
+        '\u{0299}' => 'b',
+        '\u{1D04}' => 'c',
+        '\u{1D05}' => 'd',
+        '\u{1D07}' => 'e',
+        '\u{A730}' => 'f',
+        '\u{0262}' => 'g',
+        '\u{029C}' => 'h',
+        '\u{026A}' => 'i',
+        '\u{1D0B}' | '\u{0138}' => 'k',
+        '\u{029F}' => 'l',
+        '\u{1D0D}' => 'm',
+        '\u{0274}' => 'n',
+        '\u{1D0F}' => 'o',
+        '\u{1D18}' => 'p',
+        '\u{0280}' => 'r',
+        '\u{A731}' => 's',
+        '\u{1D1B}' => 't',
+        '\u{1D1C}' => 'u',
+        '\u{1D20}' => 'v',
+        '\u{1D21}' => 'w',
+        '\u{028F}' => 'y',
+        '\u{1D22}' => 'z',
+        _ => c,
+    }
 }
 
 fn is_separator(c: char) -> bool {
@@ -132,15 +165,15 @@ fn is_separator(c: char) -> bool {
 }
 
 /// What `name_skeletons_src` holds for a user. Must match the SQL in this file and in
-/// migration 0091. Changing how skeletons are worked out means a new leading number
+/// migration 0093. Changing how skeletons are worked out means a new leading number
 /// and new indexes.
 pub fn user_source(handle: &str, display_name: &str) -> String {
-    format!("2\n{handle}\n{display_name}")
+    format!("3\n{handle}\n{display_name}")
 }
 
 /// The same for an old username in `handle_redirects` (stored lower-case).
 pub fn redirect_source(old_handle: &str) -> String {
-    format!("2\n{old_handle}")
+    format!("3\n{old_handle}")
 }
 
 /// The skeletons stored for a user: those of the username and of the nickname.
@@ -197,16 +230,16 @@ pub async fn taken(
     let mut rows = sqlx::query_as::<_, (bool, String, String)>(
         "SELECT true, ''::text, ''::text
          WHERE EXISTS(SELECT 1 FROM users WHERE id <> $1 AND deleted_at IS NULL AND name_skeletons && $2
-                        AND name_skeletons_src = '2' || chr(10) || handle || chr(10) || display_name)
+                        AND name_skeletons_src = '3' || chr(10) || handle || chr(10) || display_name)
             OR EXISTS(SELECT 1 FROM handle_redirects WHERE user_id <> $1 AND name_skeletons && $2
-                        AND name_skeletons_src = '2' || chr(10) || old_handle)
+                        AND name_skeletons_src = '3' || chr(10) || old_handle)
          UNION ALL
          SELECT false, handle, display_name FROM users
-         WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || handle || chr(10) || display_name
+         WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || handle || chr(10) || display_name
            AND id <> $1 AND deleted_at IS NULL
          UNION ALL
          SELECT false, old_handle, old_handle FROM handle_redirects
-         WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || old_handle
+         WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || old_handle
            AND user_id <> $1",
     )
     .bind(user)
@@ -227,7 +260,7 @@ pub async fn backfill(db: &PgPool) -> Result<u64, sqlx::Error> {
     loop {
         let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
             "SELECT id, handle, display_name FROM users
-             WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || handle || chr(10) || display_name
+             WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || handle || chr(10) || display_name
              LIMIT $1",
         )
         .bind(BATCH)
@@ -245,7 +278,7 @@ pub async fn backfill(db: &PgPool) -> Result<u64, sqlx::Error> {
             "UPDATE users u SET name_skeletons = ARRAY(SELECT jsonb_array_elements_text(v.k)),
                                 name_skeletons_src = v.src
              FROM jsonb_to_recordset($1) AS v(id uuid, k jsonb, src text)
-             WHERE u.id = v.id AND v.src = '2' || chr(10) || u.handle || chr(10) || u.display_name",
+             WHERE u.id = v.id AND v.src = '3' || chr(10) || u.handle || chr(10) || u.display_name",
         )
         .bind(Value::Array(batch))
         .execute(db)
@@ -259,7 +292,7 @@ pub async fn backfill(db: &PgPool) -> Result<u64, sqlx::Error> {
     loop {
         let rows: Vec<String> = sqlx::query_scalar(
             "SELECT old_handle FROM handle_redirects
-             WHERE name_skeletons_src IS DISTINCT FROM '2' || chr(10) || old_handle
+             WHERE name_skeletons_src IS DISTINCT FROM '3' || chr(10) || old_handle
              LIMIT $1",
         )
         .bind(BATCH)
@@ -345,6 +378,9 @@ mod tests {
         for (a, b) in [
             ("alice", "ALICE"),
             ("alice", "\u{0430}li\u{0441}\u{0435}"),
+            ("bob", "\u{0432}ob"),
+            ("mike", "mi\u{043A}e"),
+            ("BOB", "\u{0412}OB"),
             ("carol", "c\u{03B1}r\u{03BF}l"),
             ("alice", "aIice"),
             ("alice", "a1ice"),
@@ -375,10 +411,6 @@ mod tests {
             ("Zoë", "Zoe"),
             ("neil", "nell"),
             ("bob1", "bob2"),
-            // limits of the Unicode data: it reads Cyrillic small "в" and "к" as small
-            // capitals, not as "b" and "k"
-            ("bob", "\u{0432}ob"),
-            ("mike", "mi\u{043A}e"),
         ] {
             assert!(!alike(a, b), "{a} / {b}");
         }
