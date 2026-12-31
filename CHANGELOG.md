@@ -34,6 +34,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Refreshed the sign-in and sign-out sounds.
 
 ### Fixes
+- Sign Out, Remove Friend, Block, Disconnect and Remove game now wait for your answer before doing anything.
+- Flat Navy and Flat Grey no longer show a green dot next to (Offline) when you're signed out.
 - Sign-in reliability improvements, including respecting Save Password and Auto-Login right away.
 - Switching accounts no longer mixes up friends lists or signs you out.
 - Cancelling browser sign-in now stops it, even if approved late.
