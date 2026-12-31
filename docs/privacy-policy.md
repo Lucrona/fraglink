@@ -40,14 +40,14 @@ None of this includes anything else about you or your PC.
 While the app is running and connected, it sends our server:
 - **Your status:** online, away or invisible.
 - **The game you're playing right now,** as an id from Fraglink's games list, plus when you started.
-- **For a program you told Fraglink is a game** (one that isn't on our list yet): its program file name (for example `mygame.exe`), so we can review it and add it to the list. Until it's added, everyone else just sees "Playing a game". The name you typed for it stays on your PC.
+- **For a program you told Fraglink is a game** (one that isn't on our list yet): its program file name (for example `mygame.exe`), so we can review it and add it to the list. Until it's added, everyone else just sees "Playing a game". We also receive the name you gave it, as a game suggestion (see below).
 - **A small keep-alive message every 30 seconds,** so we know you're still connected.
 
 From that connection, our server records your **play sessions** (which game, when it started and when it stopped). That's how your hours are counted. **If you're offline or signed out, nothing is recorded,** and the app never uploads time later.
 
 **"Share what I'm playing" off:** the game is still sent and your hours are still recorded. Your friends just don't see what you're playing.
 
-We **never** receive your list of running programs, install folders, file names, or anything about non-game apps.
+We **never** receive your list of running programs, install folders, or anything about non-game apps. The only file names we receive are for programs you've told us are games.
 
 **Game suggestions.** If you answer "Yes" when the app asks "Track this as a game?", or tag a program as a game yourself, whether you're signed in or not, we receive the program's file name and the name you gave it, with no account attached, so we can review it. Your IP address is only used briefly to stop spam and isn't stored with the suggestion. The names also appear in our server log.
 
