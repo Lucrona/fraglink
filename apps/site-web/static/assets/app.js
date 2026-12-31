@@ -1733,8 +1733,7 @@ function homeFriendRows(list) {
 pages.home = async () => {
   fillDownload();
   const u = token() ? me() : null;
-  const out = $("#home-out"), inn = $("#home-in"), retro = $("#home-retro");
-  if (retro) retro.hidden = !!u;
+  const out = $("#home-out"), inn = $("#home-in");
   if (u) { if (out) out.hidden = true; if (inn) inn.hidden = false; }
   else { if (out) out.hidden = false; if (inn) inn.hidden = true; }
   let h;
@@ -1809,8 +1808,6 @@ pages.home = async () => {
       if (meta) meta.outerHTML = gameMetaHtml(mp.find(g => g.game_id === tr.dataset.id) || {});
     };
     rows.forEach(r => { r.addEventListener("mouseenter", () => show(r)); r.addEventListener("click", () => { show(r); const href = gameHref(r.dataset.id, r.dataset.name, r.dataset.slug); if (href) location.href = href; }); });
-    retroHomeOut(h);
-    fillDownload(); // both layouts' buttons
     return;
   }
 
@@ -1944,91 +1941,6 @@ pages.home = async () => {
   watchWeekCard(inn, weekData, weekCard);
 };
 
-/* retro:start */
-/* ---------- signed-out Home on wider screens (retro layout) ---------- */
-function retroHomeOut(h) {
-  if (!$("#h42-rest")) return;
-  latest().then(async l => { if (!l || !l.version) return; const date = await releaseDate(l); $("#h42-ver").textContent = l.version; $("#h42-date").textContent = date ? " · " + date : ""; $("#h42-rel").hidden = false; }).catch(() => {});
-  const s = h.stats;
-  const panel = (title, body, more, cls) => `<section class="panel f2p${cls ? " " + cls : ""}"><h2>${htab(title, more || "")}</h2>${body}</section>`;
-  // ---- crumb + community counters (Admin > Site settings: C1 header counters, C2 right-column stats, C4 bar, off)
-  const dg = (n, c) => `<span class="d${c ? " " + c : ""}">${nf.format(n).split("").map(ch => /\d/.test(ch) ? `<i>${ch}</i>` : `<i class="c">${esc(ch)}</i>`).join("")}</span>`;
-  const cs = h.counts_style || "off";
-  const discCrumb = `<a class="crumb-disc" href="${DISCORD}" rel="noopener"><img src="/assets/discord-symbol-white.svg" alt="">Discord</a>`;
-  let top = `<div class="crumb"><div class="wrap"><span>You are here: <a href="/">Home</a> » Welcome to Fraglink</span><span class="sp"></span>${discCrumb}${cs === "c1" ? `<span class="odo"><span class="l">Registered<br>players</span>${dg(s.registered)}<span class="l">Online<br>now</span>${dg(s.online, "g")}</span>` : ""}</div></div>`;
-  if (cs === "c4") top = `<div class="hbar"><div class="wrap"><span>⚡ <b>${nf.format(s.registered)}</b> registered player${s.registered === 1 ? "" : "s"}</span><span class="on">● <b>${nf.format(s.online)}</b> online now</span><span>🎮 <b>${nf.format(s.in_game)}</b> in game</span></div></div>` + top;
-  $("#f2-top").innerHTML = top;
-  // ---- trending, featured profile (signed out), news, poll + community
-  const mp = h.most_played.slice(0, 4), m0 = (mp[0] && mp[0].minutes) || 1;
-  const trend = mp.length ? panel("Trending games, past 7 days", `<div class="tr">${mp.map((g, i) => `<a class="tile2" href="${gameHref(g.game_id, g.name)}"><div class="art" style="height:132px">${gameArt(g.game_id, g.name)}<span class="rk">#${i + 1}</span><span class="nmx">${esc(g.name)}</span></div><div class="st"><b>${hrsShort(g.minutes)} h</b> past 7 days<span class="hb"><i style="width:${Math.max(2, Math.round(g.minutes / m0 * 100))}%"></i></span></div></a>`).join("")}</div>`, ` <a class="more" href="/games">All games »</a>`, "strip4") : "";
-  const feat = (h.featured && h.featured.handle) ? (() => {
-    const f = h.featured, live = f.presence && f.presence.status !== "offline";
-    const play = live && f.presence.game_name ? `<div class="fp-play">Playing ${esc(f.presence.game_name)}</div>` : "";
-    const when = f.member_since ? `member since ${fullDate.format(new Date(f.member_since))}` : "";
-    const loc = f.location || (f.country ? countryName(f.country) : "");
-    const listen = live && !f.presence.game_name ? listenText(f.presence) : "";
-    const statusHtml = listen
-      ? listenChip(listen, "status listen")
-      : `<span class="status"><span class="dot ${live ? esc(f.presence.status) : "offline"}"></span>${live ? "Online" : "Offline"}</span>`;
-    const meta = [statusHtml, when, loc && esc(loc)].filter(Boolean).join(" · ");
-    const bg = (f.top_games && f.top_games[0] && f.top_games[0].game_id) || "";
-    const nick = f.display_name || f.handle;
-    return panel("Featured profile", `<div class="featp"${bg ? ` style="background-image:url(${gartUrl(bg)})"` : ""}><div class="fp-l"><div class="fp-who">${avatar(f.avatar, 72)}<div>
-      <h3><a href="/u/${encodeURIComponent(f.handle)}">${esc(nick)}</a> <small>@${esc(f.handle)}</small></h3>
-      <div class="fp-st">${meta}</div>
-      ${play}
-      <div class="fp-go"><a class="btn" href="/u/${encodeURIComponent(f.handle)}">View ${esc(nick)}'s profile »</a></div>
-    </div></div></div><div class="fp-r"><div class="fp-card"><div class="fp-kpis"><div><span>Total hours</span><b>${nf.format(Math.round((f.total_min || 0) / 60))}</b></div><div><span>Past 7 days</span><b>${f.tenths_7d != null ? (f.tenths_7d / 10).toFixed(1) : hrsShort(f.minutes_7d)}</b></div><div><span>Games</span><b>${nf.format(f.games || 0)}</b></div></div>
-      ${(f.top_games || []).map(g => `<div class="fp-g">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="n">${hrsShort(g.minutes)} h</span></div>`).join("")}</div>
-      <div class="mut" style="margin-top:8px;font-size:11px">Profiles are public unless the player chooses otherwise.</div></div></div>`, ` <a class="more" href="/games">More profiles »</a>`);
-  })() : "";
-  const tops = (h.top_players && h.top_players.length) ? panel("Top players, past 7 days",`<table class="topl2"><tbody>${h.top_players.slice(0, 8).map((r, i) => `<tr><td class="rk">${i + 1}</td><td class="who"><a href="/u/${encodeURIComponent(r.handle)}">${avatar(r.avatar, 22)}<span>${esc(r.display_name || r.handle)}</span></a></td><td class="gm">${r.top_game ? esc(r.top_game) : ""}</td><td class="n">${h1(r.tenths)}</td></tr>`).join("")}</tbody></table><div class="per" style="padding:6px 10px;font-size:11px;color:var(--dim)">Hours, past 7 days. Only players who opted in to Top players show up here. Sign up to join »</div>`, ` <a class="more" href="/games">Leaderboards »</a>`) : "";
-  const how = "";
-  const news = h.news.length ? panel("Latest news", h.news.slice(0, 3).map(n => `<div class="ni${n.image ? " has-img" : ""}">${n.image ? `<a class="nimg" href="${esc(n.url)}" tabindex="-1"><img ${newsSrc(n.image)} alt="" loading="lazy"></a>` : ""}<div><h4><a href="${esc(n.url)}">${esc(cleanNewsTitle(n.title))}</a></h4><div class="d">${fullDate.format(new Date(n.at))}</div>${n.summary ? `<p class="sum">${esc(cleanSummary(n.summary))}</p>` : ""}<a class="rm" href="${esc(n.url)}">Read more »</a></div></div>`).join(""), ` <a class="more" href="/news">More news »</a>`) : "";
-  const pollP = panel("Quick poll", `<div class="poll2" id="poll42"><span class="dimt">Loading…</span></div>`);
-  const commP = panel("Community", `<div class="comm2"><div class="discord-box"><div class="dl"><img src="/assets/discord-symbol-white.svg" alt=""></div><div><a href="${DISCORD}" rel="noopener">Fraglink on Discord</a><small>Chat, feedback and release news</small></div></div><div class="more-links"><a href="/news">» News</a><br><a href="/download">» Download the app</a></div></div>`);
-  let rest = feat + `<div class="land-two"><div>${trend}</div><div>${tops}</div></div>` + `<div class="land-two"><div>${news}</div><div>${pollP}</div></div>`;
-  if (cs === "c2") {
-    const weekH = Math.round((s.minutes_7d || 0) / 60);
-    const hourLab = (s.minutes_7d || 0) >= 60 && weekH === 1 ? "Hour tracked, past 7 days" : "Hours tracked, past 7 days";
-    const c2 = panel("Community stats", `<table class="t2"><tbody>
-      <tr><td>${s.registered === 1 ? "Registered player" : "Registered players"}</td><td class="n">${nf.format(s.registered || 0)}</td></tr>
-      <tr><td><span class="dot online"></span>Online now</td><td class="n">${nf.format(s.online || 0)}</td></tr>
-      <tr><td>${s.in_game === 1 ? "Playing a game now" : "Playing games now"}</td><td class="n">${nf.format(s.in_game || 0)}</td></tr>
-      <tr><td>${hourLab}</td><td class="n">${hrsShort(s.minutes_7d)}</td></tr>
-    </tbody></table>`, "", "cst");
-    rest = `<div class="c2-body"><div class="c2-main">${trend}${how}${news}</div><div class="c2-side">${c2}${pollP}${commP}</div></div>`;
-  }
-  $("#h42-rest").innerHTML = rest;
-  loadPoll42();
-  // ---- bottom strip (Admin switch "Home page stats strip"): community total
-  if (h.stats_strip !== false && (s.minutes_total || 0) >= 60) {
-    $("#f2-strip").innerHTML = `<div class="fstat"><div class="wrap">Our members have tracked <b>${nf.format(Math.round(s.minutes_total / 60))}</b> hours</div></div>`;
-  }
-}
-/* The date the changelog gives this release, else the manifest's. */
-async function releaseDate(l) {
-  let src = l.date || "";
-  try {
-    const hit = ((await changelog()).entries || []).find(e => e.area === "App" && (e.version === l.version || e.version === l.raw));
-    if (hit && hit.date) src = hit.date;
-  } catch (e) {}
-  return src ? shortDay(src) : "";
-}
-async function loadPoll42() {
-  const box = document.getElementById("poll42"); if (!box) return;
-  let d; try { d = await api("/poll"); } catch (e) { d = null; }
-  const p = d && d.poll, sec = box.closest(".f2p");
-  if (!p) { sec.remove(); return; }
-  const can = d.signed_in && !p.closed;
-  box.innerHTML = `<b class="q">${esc(p.question)}</b>${p.options.map(o => `<div class="opt"><label><input type="radio" name="fp" value="${o.id}" ${p.my_vote === o.id ? "checked" : ""} ${can ? "" : "disabled"}> ${esc(o.label)}</label><div class="bar"><i style="width:${o.pct}%"></i></div><span>${o.pct}%</span></div>`).join("")}
-    <div class="go">${can ? `<a href="#" id="fp-vote">${p.my_vote ? "Change vote" : "Vote"}</a>` : p.closed ? `<span class="dimt">Poll closed</span>` : `<a href="/login?next=/">Sign in to vote</a>`}</div>`;
-  const vb = document.getElementById("fp-vote");
-  if (vb) vb.onclick = async e => { e.preventDefault();
-    const c = box.querySelector("input[name=fp]:checked"); if (!c || vb.dataset.busy) return; vb.dataset.busy = 1;
-    try { await api("/poll/vote", { method: "POST", body: { option_id: Number(c.value) } }); loadPoll42(); } catch (x) { delete vb.dataset.busy; alert(x.message); } };
-}
-/* retro:end */
 /* Every [data-game-count] keeps its HTML fallback unless a count arrives. */
 function showGameCount(n) {
   if (n == null || n === "") return;
@@ -2214,8 +2126,6 @@ pages.games = async () => {
 };
 
 pages.players = async () => {
-  // the retro layout has a breadcrumb here; the phone layout doesn't
-  if (!matchMedia("(max-width:768px)").matches) window.flCrumb([["Players", "/players"]]);
   const form = $("#players-find");
   if (form) form.addEventListener("submit", e => {
     e.preventDefault();
@@ -2313,7 +2223,6 @@ pages.game = async () => {
     return;
   }
   document.title = d.name + " · Fraglink";
-  window.flCrumb([[d.name]]);
   const srcs = [];
   if (d.game_id) srcs.push("/api/v1/game-art/" + encodeURIComponent(d.game_id) + ".jpg");
   if (d.steam_appid) srcs.push("/api/v1/art/" + d.steam_appid + ".jpg");
@@ -2594,7 +2503,7 @@ function crestSvg(kind, emblem, i) {
   const pal = { gold: ["#f6d98a", "#c9962f", "#7a5410"], silver: ["#eef2f6", "#9aa7b5", "#4d5866"], platinum: ["#eef2f6", "#9aa7b5", "#4d5866"], bronze: ["#e0b07a", "#b87333", "#6a3e14"], orange: ["#f7c27a", "#d9822b", "#7a4310"], ruby: ["#f0a0a8", "#b4233a", "#5c101c"], cobalt: ["#9ec4f0", "#3d6ea8", "#1a3358"] };
   const [a, b, c] = pal[kind] || pal.gold;
   const marks = {
-    B: `<text x="24" y="33" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1a06" font-family="Georgia,serif">B</text>`,
+    B: `<text x="24" y="33" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1a06" font-family="Space Grotesk,sans-serif">B</text>`,
     clock: `<circle cx="24" cy="28" r="8" fill="none" stroke="#2a1a06" stroke-width="1.8"/><path d="M24 23.5v5l3.2 2" fill="none" stroke="#2a1a06" stroke-width="1.8" stroke-linecap="round"/>`,
     grid: `<rect x="17" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="17" y="29" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="29" width="6" height="6" rx="1" fill="#2a1a06"/>`,
     cal: `<rect x="16.5" y="20" width="15" height="14" rx="1.5" fill="none" stroke="#2a1a06" stroke-width="1.6"/><path d="M16.5 24.5h15M20 18.5v3.5M28 18.5v3.5" stroke="#2a1a06" stroke-width="1.6" stroke-linecap="round"/><path d="M20.2 29.2l2.2 2.2 5-5" fill="none" stroke="#2a1a06" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
@@ -2774,7 +2683,7 @@ pages.profile = async () => {
     const box = $("[data-wowcards]", root);
     if (!box) return;
     const rows = wowRows(flav).slice().sort((a, b) => (a.featured || 9) - (b.featured || 9));
-    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, !retroView())).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
+    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   };
   // The server refreshes stale cards in the background; keep pulling while it
@@ -2806,7 +2715,6 @@ pages.profile = async () => {
   const manage = p.relation === "self" ? `<a href="/settings#wow">Manage</a>` : "";
   if (msPage) {
     document.title = "Milestones · " + (p.display_name || p.handle);
-    window.flCrumb([[p.display_name || p.handle, "/u/" + encodeURIComponent(p.handle)], ["Milestones"]]);
     if (!p.milestones) {
       root.innerHTML = `<div class="wrap"><p>This player isn't sharing milestones.</p><p><a href="/u/${encodeURIComponent(p.handle)}">Back to profile</a></p></div>`;
       return;
@@ -2863,7 +2771,6 @@ pages.profile = async () => {
   }
   if (wowAll) {
     document.title = "WoW characters · " + (p.display_name || p.handle);
-    window.flCrumb([[p.display_name || p.handle, "/u/" + encodeURIComponent(p.handle)], ["WoW characters"]]);
     if (wowShow === "none" || wowOpen === "none") {
       root.innerHTML = retroOnWide(`<div class="wrap wow-page"><a href="/u/${encodeURIComponent(p.handle)}">← ${esc(p.display_name || p.handle)}</a><h1>WoW characters</h1><p class="empty">No WoW characters on this profile.</p>${manage ? `<p class="wow-foot">${manage}</p>` : ""}</div>`);
       return;
@@ -2881,7 +2788,6 @@ pages.profile = async () => {
   const ids = [].concat((p.games || []).map(g => g.game_id), (p.recent || []).map(r => r.game_id), pres && pres.game_id ? [pres.game_id] : [], (p.friends || []).map(f => f.game_id), ((p.milestones && p.milestones.items) || []).map(m => m.game_id));
   await loadIcons(ids);
   document.title = (p.display_name || p.handle) + " · Fraglink";
-  window.flCrumb([[p.display_name || p.handle]]);
   const self = p.relation === "self";
   const live = pres && pres.status !== "offline" && pres.game_name;
   const listedGames = (p.games || []).filter(g => g.listed !== false);
@@ -3084,13 +2990,15 @@ pages.profile = async () => {
     $$("[data-wflav]", root).forEach(x => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
     const box = $("[data-wowcards]", root); if (!box) return;
     const rows = wowRows(b.dataset.wflav).slice().sort((a, c) => (a.featured || 9) - (c.featured || 9));
-    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, !retroView())).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
+    box.innerHTML = rows.slice(0, wowPreviewCap()).map(c => wowCard(c, true, true)).join("") || `<p class="empty" style="padding:8px 0">No ${b.dataset.wflav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`;
     WOWAV.fill(box, p.handle);
   });
   const days = weekDays(p);
   const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 110)}</div><div class="dl7">${days.map(d => `<span class="${dayStamp(d) ? "today" : ""}">${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`, "week") : "";
   const pane = ["games", "activity", "friends", "media"].includes(subPath) ? subPath : "overview";
 /* retro:start */
+  /* A live section inside the retro layout: styled by the live CSS, not retro.css (css_scope.py). */
+  const liveIn = html => html ? `<div class="live-in">${html}</div>` : "";
   /* The lower half on wider screens: the retro panels, in the retro order. */
   const retroLower = () => {
     const sec = (title, body, right, cls, id) => `<section class="panel sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><h2>${htab(title, right ? `<span class="more">${right}</span>` : "")}</h2>${body}</section>`;
@@ -3113,25 +3021,6 @@ pages.profile = async () => {
         <dl class="kv">${kv("Style", p.gaming_style ? esc(p.gaming_style) : "")}${main ? kv("Main game", gameLink(main.game_id, main.name)) : ""}${kv("Member since", p.member_since ? fullDate.format(new Date(p.member_since)) : "")}</dl>
       </div></div>${p.about ? `<div class="about"><h3>About me</h3><p>${esc(p.about)}</p></div>` : ""}${gpref}`);
     const gamesPanel = sec("Games", gamesArgs[0].replace(">Played in the past 7 days</button>", ">Past 7 days</button>"), ...gamesArgs.slice(1));
-    // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
-    let wowc = "";
-    const WC = (p.wow_characters || []).filter(c => !c.hidden);
-    if (wowShow !== "none" && WC.length) {
-      const ordered = flav => wowRows(flav).slice().sort((a, b) => (a.featured || 9) - (b.featured || 9));
-      const grid = flav => { const rows = ordered(flav); return `<div class="wcs" data-wowcards>${rows.slice(0, 6).map(c => wowCard(c, true, false)).join("") || `<p class="empty" style="padding:8px 0">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`}</div><p class="wow-foot">${self ? `<a href="/settings#wow">Manage</a><span>·</span>` : ""}<a href="/u/${encodeURIComponent(p.handle)}/wow">View all</a></p>`; };
-      const tog = wowToggle ? `<div class="seg" role="tablist" aria-label="Which roster to show"><button type="button" data-wflav="wow" aria-pressed="${wowOpen === "wow"}">Retail</button><button type="button" data-wflav="wow_forever" aria-pressed="${wowOpen === "wow_forever"}">Forever</button></div>` : "";
-      wowc = sec("WoW characters", grid(wowOpen), tog);
-    }
-
-    // Milestones: real join date, hours, library and streaks from the server.
-    let ach = "";
-    const M = p.milestones;
-    if (M && Array.isArray(M.items) && M.items.length) {
-      const total = M.total || 46, earned = M.earned || M.items.length, pct = total ? Math.round(earned * 100 / total) : 0;
-      const href = `/u/${encodeURIComponent(p.handle)}/milestones`;
-      ach = sec("Milestones", `<div class="ms-grid">${M.items.slice(0, 6).map((it, i) => `<div class="ms-tile"><div class="msi">${msCrest(it, i)}</div><div><b>${esc(it.title)}</b><small>${esc(it.line || "")}</small><em>${esc(it.detail || "")}</em></div></div>`).join("")}</div><div class="ms-sum"><div class="ms-sum-l">${earned} of ${total} milestones earned<div class="bar"><i style="width:${pct}%"></i></div></div><a href="${href}">See what's next »</a></div>`, `<a href="${href}">All milestones (${earned} / ${total}) »</a>`);
-    }
-
     // Mini activity: last 3 days, events + per-game daily totals
     const items = [];
     (p.events || []).forEach(e => {
@@ -3180,7 +3069,7 @@ pages.profile = async () => {
     const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
     const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
       : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
-    return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${wowc}${ach}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
+    return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${liveIn(wowc)}${liveIn(ach)}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
   };
   const wireRetroLower = () => {
     const frMore = $("[data-frmore]", root);
@@ -3864,6 +3753,12 @@ pages.settings = async () => {
   render();
 };
 
+/* Bars under the header: after the preview strip, or (legal pages have none) in its place. */
+function addTopBar(el) {
+  const flag = $(".preview-flag");
+  if (flag) flag.after(el); else $("#rbars").append(el);
+}
+
 /* ---------- unconfirmed email banner (doesn't block anything) ---------- */
 function verifyBar() {
   const u = me();
@@ -3875,8 +3770,7 @@ function verifyBar() {
     if (e.target.matches("[data-vb-x]")) { sessionStorage.setItem("fl_vb_closed", "1"); d.remove(); }
     if (e.target.matches("[data-vb-send]")) { try { await api("/me/verify/resend", { method: "POST" }); e.target.textContent = "Sent. Can't find it? Check junk or spam."; } catch (x) { e.target.textContent = x.message; } }
   });
-  const above = $(".preview-flag");
-  if (above) above.after(d); else $("#ycrumb").before(d);
+  addTopBar(d);
 }
 
 /* ---------- site banner (staff announcements) ---------- */
@@ -3891,8 +3785,7 @@ async function banner() {
     const link = a.link ? ` <a href="${esc(a.link)}"${a.link.startsWith("http") ? ' rel="noopener"' : ""}>More</a>` : "";
     d.innerHTML = `<div class="wrap"><span>${esc(a.message)}${link}</span><button type="button" aria-label="Dismiss">×</button></div>`;
     $("button", d).addEventListener("click", () => { sessionStorage.setItem("fl_ann_closed", String(a.id)); d.remove(); });
-    const flag = $(".preview-flag");
-    if (flag) flag.after(d); else $("#ycrumb").before(d);
+    addTopBar(d);
     // gone right when it ends (same as the app), not only on the next page load
     if (a.ends_at) setTimeout(() => d.remove(), Math.max(0, Math.min(Date.parse(a.ends_at) - Date.now(), 2147483000)));
   } catch (e) { /* no banner */ }
@@ -3911,7 +3804,6 @@ pages.news = async () => {
     try {
       const d = await api("/news/" + encodeURIComponent(slug)), p = d.post;
       document.title = p.title + " · Fraglink";
-      window.flCrumb([[p.title]]);
       if (p.slug !== slug) history.replaceState(null, "", p.url);
       root.className = "wrap-read";
       root.innerHTML = `<p class="crumb"><a href="/news">‹ All news</a></p><article class="panel post">${p.image ? `<img class="post-img" ${newsSrc(p.image)} alt="" fetchpriority="high">` : ""}<div class="body">
@@ -3970,20 +3862,6 @@ function applyFeatures() {
   return true;
 }
 
-/* ---------- shared "You are here" breadcrumb (every page except home, which has its own bar) ---------- */
-const CRUMBS = { download: [["Download", "/download"]], games: [["Games", "/games"]], game: [["Games", "/games"]], forgot: [["Sign in", "/login"], ["Forgot password"]], friends: [["Friends", "/friends"]],
-  login: [["Sign in"]], news: [["News", "/news"]], privacy: [["Privacy Policy"]], reset: [["Sign in", "/login"], ["New password"]],
-  settings: [["Account Settings", "/settings"]], signup: [["Create an account"]], terms: [["Terms of Use"]], profile: [["Profile"]],
-  verify: [["Confirm your email"]], wowupload: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"], ["Upload /played"]], bnetverify: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"], ["Verify characters"]], bnet: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"]], faq: [["FAQ", "/faq"]], changelog: [["Changelog", "/changelog"]], contact: [["Contact", "/contact"]], status: [["Status", "/status"]], media: [["Media", "/media"]], admin: [["Admin", "/admin"]], notfound: [["Page not found"]] };
-function setCrumb(parts) {
-  const nav = document.getElementById("ycrumb"); if (!nav || !parts) return;
-  const all = [["Home", "/"], ...parts];
-  nav.firstElementChild.innerHTML = `<span class="yl">You are here:</span> <ol>${all.map((p, i) => { const last = i === all.length - 1;
-    return `<li${last ? ' aria-current="page"' : ""}>${p[1] && !last ? `<a href="${esc(p[1])}" title="${esc(p[0])}">${esc(p[0])}</a>` : `<span title="${esc(p[0])}">${esc(p[0])}</span>`}</li>`; }).join("")}</ol>`;
-  nav.hidden = false;
-}
-window.flCrumb = extra => setCrumb([...(CRUMBS[document.body.dataset.page] || []), ...extra]);
-
 /* ---------- first data requests ---------- */
 const homePath = () => "/home?tz=" + encodeURIComponent(TZ);
 const profilePath = handle => "/users/" + encodeURIComponent(handle) + "/profile?limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ);
@@ -4015,7 +3893,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   const year = new Date().getFullYear();
   $$("#year, [data-year]").forEach(y => { y.textContent = year; });
   banner();
-  setCrumb(CRUMBS[document.body.dataset.page]);
   const f = pages[document.body.dataset.page];
   // Submit buttons in the page HTML start disabled (data-wait) until the page's handlers exist.
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
@@ -4045,7 +3922,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     });
   }
-  if (qs("deleted")) { const d = new Date(qs("deleted")); const el = document.createElement("div"); el.className = "verify-bar delete-bar"; el.innerHTML = `<div class="wrap">Your account is scheduled for deletion${isNaN(d) ? "" : " on " + fullDate.format(d)}. Sign in again before then to keep it.</div>`; ($(".preview-flag") || $(".top")).after(el); }
+  if (qs("deleted")) { const d = new Date(qs("deleted")); const el = document.createElement("div"); el.className = "verify-bar delete-bar"; el.innerHTML = `<div class="wrap">Your account is scheduled for deletion${isNaN(d) ? "" : " on " + fullDate.format(d)}. Sign in again before then to keep it.</div>`; addTopBar(el); }
 });
 
 

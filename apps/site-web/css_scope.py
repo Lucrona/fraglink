@@ -6,8 +6,10 @@ Phones load the live site.css and option-d.css untouched. Wider screens load:
 """
 import re
 
-# zero specificity, so the live cascade is unchanged
-OUTSIDE = ":where(:not(.retro *))"
+# Zero specificity, so both cascades are unchanged. A `.live-in` block inside `.retro` opts back
+# into the live CSS.
+OUTSIDE = ":where(:not(.retro *),.live-in,.live-in *)"
+INSIDE = ":where(:not(.live-in,.live-in *))"
 
 
 def _split(text, sep):
@@ -72,15 +74,19 @@ def _walk(css, rule):
     return "\n".join(out)
 
 
-def _outside(sel):
+def _append(sel, where):
     # a pseudo-element must stay last
     m = re.search(r"::|:(?=(?:before|after|first-line|first-letter)\b)", sel)
     at = m.start() if m else len(sel)
-    return (sel[:at] or "*") + ("*" if sel[:at].endswith((" ", ">", "+", "~")) else "") + OUTSIDE + sel[at:]
+    return (sel[:at] or "*") + ("*" if sel[:at].endswith((" ", ">", "+", "~")) else "") + where + sel[at:]
+
+
+def _outside(sel):
+    return _append(sel, OUTSIDE)
 
 
 def exclude(css):
-    """The live rules, matching nothing inside `.retro`."""
+    """The live rules, matching nothing inside `.retro` (except in `.live-in`)."""
     return _walk(css, lambda sels, body: ",".join(map(_outside, sels)) + "{" + body + "}")
 
 
@@ -105,5 +111,5 @@ def scope(css):
             return ".retro{" + ";".join(keep) + "}" if keep else ""
         if sels == ["main"]:
             return ""
-        return ",".join(map(_inside, sels)) + "{" + body + "}"
+        return ",".join(_append(s, INSIDE) for sel in sels for s in _split(_inside(sel), ",")) + "{" + body + "}"
     return _walk(css, rule)
