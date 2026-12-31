@@ -666,7 +666,7 @@ html[class*=theme-flat] body.skin-dark .xf-row { height: 38px; line-height: 38px
 html[class*=theme-flat] body.skin-dark .xf-row:hover { background: var(--fhov); }
 html[class*=theme-flat] body.skin-dark .xf-row.sel { background: var(--fsel); }
 html[class*=theme-flat] body.skin-dark .xf-row.off { opacity: .45; }
-html[class*=theme-flat] body.skin-dark .xf-row .c-name { position: relative; padding-left: 44px; box-sizing: border-box; font-weight: 600; color: var(--ftx); }
+html[class*=theme-flat] body.skin-dark .xf-row .c-name { position: relative; padding-left: 42px; box-sizing: border-box; font-weight: 600; color: var(--ftx); }
 html[class*=theme-flat] body.skin-dark .xf-row .c-status { color: var(--fmut); padding-left: 6px; box-sizing: border-box; }
 html[class*=theme-flat] body.skin-dark .xf-row .c-info { color: var(--facc2); font-size: 12px; padding-left: 6px; box-sizing: border-box; }
 html[class*=theme-flat] body.skin-dark .xf-row.sel .c-status, html[class*=theme-flat] body.skin-dark .xf-row.sel .c-info { color: #fff; }
@@ -772,7 +772,9 @@ html[class*=theme-flat] body.skin-dark .lg-lbl { display: block; font: 700 11px/
 html[class*=theme-flat] body.skin-dark .lg input:not([type=checkbox]) { height: 34px; padding: 0 10px; font-size: 14px; background: var(--f0); border: 0; border-radius: 3px; }
 html[class*=theme-flat] body.skin-dark .lg a, html[class*=theme-flat] body.skin-dark .lg .lnk { color: var(--facc2); }
 html[class*=theme-flat] body.skin-dark .lg-dim { color: var(--fmut); }
-html[class*=theme-flat] body.skin-dark .xf-grid .c-name { width: 38%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-status { width: 30%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-info { width: 32%; }
+html[class*=theme-flat] body.skin-dark .xf-grid .c-name { width: 47%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-status { width: 25%; } html[class*=theme-flat] body.skin-dark .xf-grid .c-info { width: 28%; }
+/* "Game Info" is the last heading: let it run into the head's right padding instead of cutting off */
+html[class*=theme-flat] body.skin-dark .xf-head .c-info, html[class*=theme-flat] body.skin-dark .xf-head .c-info .hl { overflow: visible; }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu > span { color: var(--fmut) !important; font: 13px/17px var(--flat-font); padding: 3px 9px; border-radius: 5px; }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu:hover > span, html[class*=theme-flat] body.skin-dark #menubar .xf-menu.open > span { color: var(--ftx) !important; background: var(--f3); }
 html[class*=theme-flat] body.skin-dark #menubar .xf-menu > span u { text-decoration: none; }
