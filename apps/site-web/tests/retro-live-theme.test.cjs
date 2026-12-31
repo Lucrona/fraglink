@@ -67,3 +67,14 @@ test("the retro footer starts with the live footer logo", () => {
   assert.ok(foot.includes(`<footer><div class="wrap">\n  ${link}\n`));
   assert.ok(retro.includes("footer .fl img{height:20px;width:auto}"));
 });
+
+test("the footer links are centred between the logo and the copyright", () => {
+  const foot = layout.slice(layout.indexOf('<div class="retro r-foot">'));
+  const nav = foot.match(/<nav class="fnav" aria-label="Footer">([\s\S]*?)<\/nav>\s*<span class="sp">/);
+  assert.ok(nav, "links are grouped between the logo and the copyright");
+  assert.deepEqual([...nav[1].matchAll(/>([^<]+)<\/a>/g)].map(m => m[1]),
+    ["Download", "FAQ", "Games", "Changelog", "Status", "Media", "Privacy", "Terms", "Discord", "Contact"]);
+  assert.ok(retro.includes("footer .wrap{display:grid;grid-template-columns:1fr auto 1fr;"));
+  assert.ok(retro.includes("@media (max-width:879px){footer .wrap{grid-template-columns:1fr}"));
+  assert.ok(read("static/assets/option-d.css").includes("footer .wrap{display:grid;grid-template-columns:repeat(3,auto);justify-content:center;"));
+});

@@ -932,8 +932,8 @@ table.ct td.g .gi a,.gl td.g .gi a{white-space:nowrap}
   .act .ai span,.mact .ma-row span{white-space:normal}
   .mprev,.mpcodes,.code,.code input.t{max-width:100%}
   .code{display:grid;grid-template-columns:1fr;gap:8px}
-  footer .wrap{display:grid;grid-template-columns:1fr 1fr;gap:12px 16px;height:auto;padding:20px 0 24px;align-items:start}
-  footer .fl{grid-column:1/-1}
+  footer .wrap{display:grid;grid-template-columns:repeat(3,auto);justify-content:center;justify-items:center;gap:12px 28px;height:auto;padding:20px 0 24px;align-items:start}
+  footer .fl{grid-column:1/-1;margin:0}
   footer .sp{grid-column:1/-1;margin:8px 0 0}
   .homegrid,.pbody{display:flex;flex-direction:column;gap:16px;padding:16px 0 32px}
   .hcol,.col-main,.col-side{gap:16px}
