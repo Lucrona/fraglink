@@ -10,33 +10,7 @@
   const params = new URLSearchParams(location.search);
   const pending = new Map();
   let st = null, catalog = null, gsel = null, detecting = false;
-  const fail = e => alert(String(e && e.message || e));
-
-  /** Neutral two-button confirm; Cancel and Confirm are equally weighted. */
-  function confirmEqual(message) {
-    return new Promise(resolve => {
-      const m = document.createElement('div');
-      m.className = 'confirm-modal';
-      m.innerHTML = `<div class="confirm-box" role="dialog" aria-modal="true" aria-label="Confirm">
-        <p>${esc(message)}</p>
-        <div class="confirm-actions">
-          <button type="button" data-a="cancel">Cancel</button>
-          <button type="button" data-a="ok">Confirm</button>
-        </div>
-      </div>`;
-      const done = ok => { m.remove(); resolve(!!ok); };
-      const onKey = e => { if (e.key === 'Escape') finish(false); };
-      const finish = ok => { document.removeEventListener('keydown', onKey); done(ok); };
-      m.addEventListener('click', e => {
-        const b = e.target.closest('[data-a]');
-        if (b) finish(b.dataset.a === 'ok');
-        else if (e.target === m) finish(false);
-      });
-      document.addEventListener('keydown', onKey);
-      document.body.appendChild(m);
-      m.querySelector('[data-a="cancel"]').focus();
-    });
-  }
+  const fail = e => FLDialog.alert(String(e && e.message || e));
   const SOURCES = { steam: 'Steam', epic: 'Epic', gog: 'GOG', battlenet: 'Battle.net', ea: 'EA app', ubisoft: 'Ubisoft Connect', xbox: 'Xbox', rsi: 'RSI Launcher', scan: 'found in your game folders', windows: 'installed', seen: 'seen running', manual: 'added by you', tracked: 'played before', signature: '', detectable: '' };
   // beta.6: Discord-style tick for games staff confirmed detection for
   const VTICK = '<i class="vtick" title="Fraglink has verified this game&#39;s details and confirmed that playtime tracking works." aria-label="Fraglink has verified this game&#39;s details and confirmed that playtime tracking works." role="img"><svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path fill="#3b82f6" d="M8 0l1.9 1.4 2.3-.2.8 2.2 2 1.2-.6 2.3.6 2.3-2 1.2-.8 2.2-2.3-.2L8 16l-1.9-1.4-2.3.2-.8-2.2-2-1.2.6-2.3L1 6.8l2-1.2.8-2.2 2.3.2z"/><path fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M5 8.2l2 2 4-4.2"/></svg></i>';
@@ -114,7 +88,7 @@
         if (k === 'autostart') await FLB.autostart(v === '1');
         else if (k.startsWith('exclude:')) await FLB.exclude(k.slice(8), v === '1');
         else await FLB.set(k, v);
-      } catch (e) { alert(`Could not save ${k}: ${e}`); return false; }
+      } catch (e) { await FLDialog.alert(`Could not save ${k}: ${e}`); return false; }
     }
     const nt = {};
     if (pending.has('friend_request_toasts')) nt.friend_request_client = pending.get('friend_request_toasts') === '1';
@@ -297,7 +271,7 @@
     const m = $('#pv-msg'), k = c.dataset.pv, top = c.dataset.pvTop;
     // Unchecking Private = going public. Minors get a short, neutral confirm.
     if (top === 'private' && !c.checked && minor) {
-      if (!await confirmEqual('Your profile will be visible to everyone. You can switch back any time.')) {
+      if (!await FLDialog.confirm('Your profile will be visible to everyone. You can switch back any time.')) {
         c.checked = true; return;
       }
     }
@@ -348,7 +322,7 @@
     const p = b.dataset.link || b.dataset.unlink, name = (CONN.find(x => x[0] === p) || [])[1];
     try {
       if (b.dataset.link) { b.disabled = true; await FLB.connectStart(p); m.textContent = `Finish signing in to ${name} in your browser, then come back here.`; setTimeout(() => { b.disabled = false; }, 4000); }
-      else if (b.dataset.unlink) { if (!confirm(`Disconnect ${name}?`)) return; await FLB.connectUnlink(p); m.textContent = `${name} disconnected.`; renderConnections(); }
+      else if (b.dataset.unlink) { if (!await FLDialog.confirm(`Disconnect ${name}?`)) return; await FLB.connectUnlink(p); m.textContent = `${name} disconnected.`; renderConnections(); }
     } catch (x) { b.disabled = false; m.textContent = String(x); }
   });
   // Coming back from the browser: show the new state.
@@ -461,15 +435,15 @@
     'remove-game': async () => {
       const g = catalog && catalog.find(x => x.id === gsel);
       if (!g || !/^manual:/.test(g.id)) return;
-      if (!confirm(`Remove ${g.name} from your games? Fraglink stops tracking it. Your hours are kept.`)) return;
+      if (!await FLDialog.confirm(`Remove ${g.name} from your games? Fraglink stops tracking it. Your hours are kept.`)) return;
       try { await FLB.removeGame(g.id); gsel = null; renderDetected(); catalog = null; await detect(); } catch (e) { fail(e); }
     },
     'man-add': async () => {
       const exe = $('#cands').value, name = $('#man-name').value.trim();
-      if (!exe || !name) { alert('Pick a running program and type the game name.'); return; }
+      if (!exe || !name) { await FLDialog.alert('Pick a running program and type the game name.'); return; }
       try { await FLB.tag(exe, name); $('#man-name').value = ''; $('#manual').hidden = true; renderDetected(); catalog = null; await detect(); } catch (e) { fail(e); }
     },
-    'block-add': async () => { const h = (prompt('Fraglink username to block:') || '').trim(); if (!h) return; try { await FLB.friendBlock(h, true); renderBlocked(); } catch (e) { fail(e); } },
+    'block-add': async () => { const h = ((await FLDialog.prompt('Fraglink username to block:')) || '').trim(); if (!h) return; try { await FLB.friendBlock(h, true); renderBlocked(); } catch (e) { fail(e); } },
     'block-remove': async () => { const h = $('#blocked').value; if (!h) return; try { await FLB.friendBlock(h, false); renderBlocked(); } catch (e) { fail(e); } },
     'pw-change': changePassword,
     'em-change': changeEmail,

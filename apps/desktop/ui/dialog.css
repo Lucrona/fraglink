@@ -1,0 +1,14 @@
+/* Shared in-app dialogs (dialog.js), used by the main window and Options. */
+/* Neutral confirm: Cancel and Confirm equally weighted */
+.confirm-modal{position:fixed;inset:0;z-index:400;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px}
+.confirm-box{width:320px;max-width:100%;max-height:100%;overflow:auto;box-sizing:border-box;background:#1a1c20;border:1px solid #000;border-radius:4px;padding:14px 16px;box-shadow:0 8px 28px #000a;color:#c9ced6}
+.confirm-box p{margin:0 0 14px;line-height:1.4;font-size:12px;overflow-wrap:anywhere}
+.confirm-actions{display:flex;gap:8px;justify-content:flex-end}
+.confirm-actions button{min-width:80px}
+.confirm-input{display:block;width:100%;box-sizing:border-box;margin:0 0 14px}
+
+/* The main window is body.skin-dark, not body.dark, so the Options theme rules don't reach it. */
+html.theme-charcoal body.skin-dark .confirm-box{background:var(--s-head);border:1px solid var(--s-line2);border-radius:2px;color:var(--s-tx)}
+html.theme-charcoal body.skin-dark .confirm-input{background:var(--s-field);border:1px solid var(--s-line2);color:var(--s-tx)}
+html.theme-flat-navy body.skin-dark .confirm-box{background:#0d192d}
+html.theme-flat-grey body.skin-dark .confirm-box{background:#26272a}

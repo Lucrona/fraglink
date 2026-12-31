@@ -1368,8 +1368,8 @@
     'invite': () => notice('Invite via Email', 'Inviting friends by email arrives with the Fraglink website. For now, send them the download link and your username.'),
     'friend-accept': a => FLB.friendRespond(a.dataset.handle, true).then(refreshFriends).catch(toastErr),
     'friend-decline': a => FLB.friendRespond(a.dataset.handle, false).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr),
-    'friend-remove': a => { if (a.dataset.confirm && !confirm(`Remove ${a.dataset.handle} from your friends?`)) return; FLB.friendRemove(a.dataset.handle).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
-    'friend-block': a => { if (!confirm(`Block ${a.dataset.handle}? They won't be able to send you requests or see your status. They aren't told.`)) return; FLB.friendBlock(a.dataset.handle, true).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
+    'friend-remove': async a => { if (a.dataset.confirm && !await FLDialog.confirm(`Remove ${a.dataset.handle} from your friends?`)) return; FLB.friendRemove(a.dataset.handle).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
+    'friend-block': async a => { if (!await FLDialog.confirm(`Block ${a.dataset.handle}? They won't be able to send you requests or see your status. They aren't told.`)) return; FLB.friendBlock(a.dataset.handle, true).then(() => { state.sel = null; refreshFriends(); }).catch(toastErr); },
     'friend-mute': a => FLB.friendMute(a.dataset.handle, a.dataset.mute === '1').then(refreshFriends).catch(toastErr),
     // My Profile (bottom bar): your own profile page on the website, like Tools > My Stats
     'my-profile': () => { const u = realMode() && LIVE.friends.me; if (TAURI && FLB.openWebsite) FLB.openWebsite(u ? 'u/' + u : 'login').catch(toastErr); else notice('My Profile', LATER); },
@@ -1384,7 +1384,7 @@
     'clear-sel': () => { state.sel = null; render(); },
     'download': () => notice('Download', 'You are already running Fraglink.'),
     'always-on-top': () => { const v = !setOn('always_on_top', false); saveSetting('always_on_top', v ? '1' : '0'); syncMenus(); },
-    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!confirm('Sign out of your Fraglink account on this PC? Your hours won\'t count and your friends won\'t show until you sign in again.')) return; try { await FLB.syncSignOut(); resetLogin(); } catch (e) { toastErr(e); } refreshFriends(); },
+    'sign-out': async () => { if (!realMode()) { openOptions('account'); return; } if (!await FLDialog.confirm('Sign out of your Fraglink account on this PC? Your hours won\'t count and your friends won\'t show until you sign in again.')) return; try { await FLB.syncSignOut(); resetLogin(); } catch (e) { toastErr(e); } refreshFriends(); },
     'toggle-offline': () => { saveSetting('show_offline', setOn('show_offline') ? '0' : '1'); syncMenus(); render(); },
     'toggle-fof': () => { saveSetting('show_fof', setOn('show_fof') ? '0' : '1'); syncMenus(); render(); },
     'show-groups': () => { saveSetting('hidden_groups', '[]'); render(); },
@@ -1608,7 +1608,7 @@
   function joinUrl(f) { return f.kind === 'playing' && /^[\d.]+:\d+$/.test(f.server || '') ? 'steam://connect/' + f.server : f.join || ''; }
   async function removeFriend(k, block) {
     const f = friendsNow().find(x => (x.handle || x.id) === k), n = f ? f.name : k;
-    if (!confirm(block ? `Block ${n}? They won't be able to send you requests or see your status. They aren't told.` : `Remove ${n} from your friends list?`)) return;
+    if (!await FLDialog.confirm(block ? `Block ${n}? They won't be able to send you requests or see your status. They aren't told.` : `Remove ${n} from your friends list?`)) return;
     if (f && !f.real) { FRIENDS = FRIENDS.filter(x => x !== f); state.sel = null; render(); return; }
     try { await (block ? FLB.friendBlock(k, true) : FLB.friendRemove(k)); state.sel = null; refreshFriends(); } catch (e) { toastErr(e); }
   }
@@ -1636,7 +1636,7 @@
     const btn = $('#status-btn'), np = LIVE.glance && LIVE.glance.now_playing, custom = SET().custom_status || '';
     const customOn = SET().custom_on === '1' && custom;
     btn.disabled = signedOut();
-    if (btn.disabled) { btn.querySelector('span').innerHTML = '<b class="st-txt">Offline</b>'; btn.dataset.user = '(Offline)'; $('#username').textContent = '(Offline)'; if ($('#px-user')) $('#px-user').textContent = '(Offline)'; return; }
+    if (btn.disabled) { btn.querySelector('span').innerHTML = '<b class="st-txt">Offline</b>'; btn.dataset.user = '(Offline)'; btn.dataset.st = 'offline'; $('#username').textContent = '(Offline)'; if ($('#px-user')) $('#px-user').textContent = '(Offline)'; return; }
     const auto = myStatus === 'online' && autoAway, game = np && setOn('share_game') ? np.name : '';
     const myListen = (() => { const L = LIVE.friends && LIVE.friends.listening_to; if (!L || !L.track || game || myStatus === 'invisible' || SET().show_spotify_status === '0') return ''; return L.artist && L.artist !== 'Unknown artist' ? `${L.track} — ${L.artist}` : L.track; })();
     const txt = auto ? (game ? game + ' (Away)' : 'Away') : myStatus === 'away' ? 'Away' : myStatus === 'invisible' ? 'Invisible' : customOn ? custom : game ? game : myListen ? ('Listening to ' + myListen) : 'Online';
