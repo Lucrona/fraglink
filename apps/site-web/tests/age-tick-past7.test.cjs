@@ -5,18 +5,16 @@ const path = require("node:path");
 
 const read = (...p) => fs.readFileSync(path.join(__dirname, "..", ...p), "utf8");
 const app = read("static", "assets", "app.js");
-const css = read("static", "assets", "option-d.css");
 const desktop = (f) => fs.readFileSync(path.join(__dirname, "..", "..", "desktop", "ui", f), "utf8");
 const TIP = "Fraglink has verified this game's details and confirmed that playtime tracking works.";
 
-test("Past 7 days column shows only in the Past 7 days view", () => {
-  assert.match(app, /<th class="n mp-week">Past 7 days<\/th>/);
-  assert.match(app, /<td class="n mp-week">\$\{p\.overall/);
-  assert.ok(css.includes('.mp-table:not([data-mp-mode="week"]) .mp-week{display:none}'));
+test("profile games table keeps a Past 7 days column and filter", () => {
+  assert.match(app, /\["week", "Past 7 days", "n"\]/);
+  assert.match(app, /data-gf="week">Past 7 days</);
 });
 
 test("verified tick: same wording on the site and in the app", () => {
-  assert.ok(app.includes(TIP));
+  assert.ok(app.includes(TIP.replace("'", "&#39;")));
   assert.match(app, /\$\{d\.verified \? VTICK : ""\}/);
   assert.ok(desktop("options.js").includes(TIP.replace("'", "&#39;")));
   assert.ok(!desktop("options.js").includes("Verified by Fraglink"));

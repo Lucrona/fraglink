@@ -25,10 +25,9 @@ function avatarHelpers() {
   return vm.runInNewContext(src + '; ({ avatar, friendListAvatar, homeFriendAvatar, PRESET_GLYPHS })');
 }
 
-test('signed-in home Friends card has All, Online and In game filters', () => {
-  assert.match(app, /data-ff="all"/);
-  assert.match(app, /data-ff="online"/);
-  assert.match(app, /data-ff="game"/);
+test('signed-in home Friends panel lists online friends with a legend', () => {
+  assert.match(app, /Friends online \(\$\{n\}\)/);
+  for (const k of ['In game', 'Online', 'Away', 'Offline']) assert.ok(app.includes(`</i>${k}</span>`), k);
   assert.match(app, /\/friends\/page\?limit=30/);
   assert.match(app, /listenText\(p\)/);
 });
@@ -54,7 +53,7 @@ test('the /friends page renderer shows Spotify listening instead of plain online
   assert.match(block, /class="fr" data-h="/);
   assert.match(block, /friendListAvatar\(f\.avatar, 32, f\.handle, f\.display_name \|\| f\.handle\)/);
   assert.match(block, /listenText\(p\)/);
-  assert.match(block, /listenStatusHtml\(listen\)/);
+  assert.match(block, /listenChip\(listen\)/);
   assert.match(css, /\.listen-st/);
 });
 

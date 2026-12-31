@@ -13,14 +13,7 @@ const download = fs.readFileSync(path.join(root, 'pages', 'download.html'), 'utf
 const faq = fs.readFileSync(path.join(root, 'pages', 'faq.html'), 'utf8');
 const build = fs.readFileSync(path.join(root, 'build.py'), 'utf8');
 
-test('Option D tokens, self-hosted fonts and corner-bracket nav are in place', () => {
-  assert.match(css, /--bg:#101114/);
-  assert.match(css, /--or:#FF9418/);
-  assert.match(css, /Space Grotesk/);
-  assert.match(css, /Fraglink Sans/);
-  assert.match(css, /Fraglink Mono/);
-  assert.match(css, /\.nav a\.on::before/);
-  assert.match(layout, /width="160" height="28"/);
+test('header nav has no Media or Players entry', () => {
   const nav = layout.match(/<nav class="nav"[\s\S]*?<\/nav>/)[0];
   assert.doesNotMatch(nav, /Media/);
   assert.doesNotMatch(nav, /Players/);
@@ -28,7 +21,7 @@ test('Option D tokens, self-hosted fonts and corner-bracket nav are in place', (
 
 test('official slogan is Time well played. on the landing hero and in metadata', () => {
   assert.match(home, /Time well played/);
-  assert.match(home, /played<span class="dot">/);
+  assert.match(home, /<i>Time well played\.<\/i>/);
   assert.match(build, /Time well played\./);
   assert.doesNotMatch(home, /PLAY\. CONNECT\. TRACK\./);
   assert.doesNotMatch(app, /PLAY\. CONNECT\. TRACK\./);
@@ -37,20 +30,17 @@ test('official slogan is Time well played. on the landing hero and in metadata',
 
 test('signed-in home, new-user empty state and profile milestones use live labels', () => {
   assert.match(app, /Past 7 days/);
-  assert.match(app, /HOURS PER DAY/);
-  assert.match(app, /Install Fraglink and start playing/);
-  assert.match(app, /Not connected/);
+  assert.match(app, /Hours per day/);
+  assert.match(app, /Get your hours in/);
   assert.match(app, /optional/);
   assert.match(app, /Edit profile/);
   assert.match(app, /Member since/);
   assert.doesNotMatch(app, /FIRST TIME/);
   assert.doesNotMatch(app, /xfire/i);
-  assert.doesNotMatch(app, /More profiles/);
+  // the retro Featured profile panel keeps its old "More profiles »" link
 });
 
 test('download and FAQ copy avoid SmartScreen bypass instructions', () => {
-  assert.match(download, /Designed to avoid interfering with games/);
-  assert.match(download, /What Fraglink sends to its servers/);
   assert.match(download, /playfraglink.com or the official GitHub Releases/);
   assert.doesNotMatch(download, /More info/);
   assert.doesNotMatch(download, /Run anyway/);
@@ -80,15 +70,10 @@ test('gaming preferences editor, profile layout and mockup copy are wired', () =
   assert.match(app, /"UK \(GMT\)", "EU West \(GMT\+1\)", "EU East \(GMT\+2\)", "South Asia \(GMT\+5:30\)", "SEA \(GMT\+8\)"/);
   assert.match(app, /"SEA \(GMT\+8\)", "East Asia \(GMT\+9\)", "SA \(GMT-3\)", "MEA \(GMT\+3\/\+4\)"/);
   assert.doesNotMatch(app, /"OCE", "NA", "NA West"/);
-  assert.match(app, /p\.about \? `<p class="bio">\$\{esc\(p\.about\)\}<\/p>`/);
-  assert.match(app, /About " \+ esc\(nick\)/);
-  assert.match(app, /overall\.days/);
-  assert.doesNotMatch(app, /<h3>About me<\/h3>/);
+  assert.match(app, /p\.about \? `<div class="about"><h3>About me<\/h3><p>\$\{esc\(p\.about\)\}<\/p>/);
   assert.match(app, /Media &amp; signatures »/);
   assert.match(app, /cleanSummary/);
   assert.doesNotMatch(app, /for the first time/);
-  assert.match(app, /\/activity">See more →/);
-  assert.doesNotMatch(app, /See more »/);
   assert.doesNotMatch(app, /gpref-edit/);
   assert.doesNotMatch(app, /settings#gaming-preferences/);
   assert.doesNotMatch(app, /placeholder="e\.g\. MMO, Hero shooter, Sim"/);

@@ -13,7 +13,7 @@ function renderer() {
     static now() { return now; }
   }
   const start = app.indexOf('function listenText');
-  const end = app.indexOf('function genreParts');
+  const end = app.indexOf('function qs(');
   assert.ok(start >= 0 && end > start);
   const src = [
     'const esc = s => String(s == null ? "" : s);',

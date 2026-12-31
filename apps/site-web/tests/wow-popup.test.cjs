@@ -153,11 +153,11 @@ test('popup header uses class colour, places the crest by the name, and keeps AA
  assert.ok(html.includes('style="--cc:#F48CBA"') || html.includes('style="--cc:#f48cba"'));
 
  const css=readFileSync(__dirname+'/../static/assets/site.css','utf8');
- const bgs=['#1b1d22','#15171b']; // popup header gradient ends
+ const bgs=['#1a2533','#111419']; // popup header gradient ends
  const checks={
-  '.cp-id':'#f1f0ed',
-  '.cp-realm':'#f1f0ed',
-  '.cp-ver':'#f1f0ed',
+  '.cp-id':'#c8ced6',
+  '.cp-realm':'#eef2f6',
+  '.cp-ver':'#b9bec5',
   '.cp-gu':'#a7d08c',
   '.cp-ti':'#c99a62', // var(--label)
  };
@@ -177,7 +177,7 @@ test('popup header uses class colour, places the crest by the name, and keeps AA
    assert.ok(ratio>=4.5,`${sel} ${color} on ${bg} is ${ratio.toFixed(2)}:1`);
   }
  }
- assert.ok(css.includes('.cp-cl{color:var(--cc,#F1F0ED)'));
+ assert.ok(css.includes('.cp-cl{color:var(--cc,#eef2f6)'));
  assert.ok(css.includes('.cp-who .faction-crest'));
  assert.ok(css.includes('drop-shadow'));
  assert.ok(!/cp-who .faction-crest\{[^}]*glow/.test(css));

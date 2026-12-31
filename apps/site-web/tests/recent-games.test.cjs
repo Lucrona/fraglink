@@ -20,5 +20,5 @@ test('recent games stay readable on the signed-in home', () => {
 });
 
 test('games directory rows keep names linked', () => {
-  assert.match(app, /gameLink\(g\.id, g\.name, g\.slug\)/);
+  assert.match(app, /href="\$\{gameHref\(g\[0\], g\[1\], g\[3\]\)\}" title="\$\{esc\(g\[1\]\)\}"/);
 });

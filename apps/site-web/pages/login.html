@@ -1,11 +1,11 @@
 <!-- title: Sign in · Fraglink | page: login -->
-<div class="wrap-auth auth-card"><section class="panel"><h2><span class="tab">Log in</span></h2><div class="body">
+<div class="narrow wrap"><section class="panel"><h2><span class="tab">Sign in</span></h2><div class="body">
   <form class="f" id="login" method="post" action="/api/v1/form-fallback" autocomplete="on">
     <div id="err" class="alert err" hidden></div>
     <label>Username or email<input type="text" name="login" required autocomplete="username" autofocus></label>
     <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
     <div class="cf-turnstile" data-sitekey="__SITEKEY__" data-theme="dark"></div>
-    <div class="row"><button class="btn pri" disabled data-wait>Log in</button><a href="/forgot" style="margin-left:auto">Forgot your password?</a></div>
+    <div class="row"><button class="btn dl" disabled data-wait>Sign in</button><a href="/forgot" style="margin-left:auto">Forgot your password?</a></div>
   </form>
   <form class="f" id="mfa" method="post" action="/api/v1/form-fallback" hidden autocomplete="off">
     <div id="mfa-err" class="alert err" hidden></div>

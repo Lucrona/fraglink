@@ -1,22 +1,17 @@
 <!-- title: Players · Fraglink | page: players | desc: Public Fraglink profiles and players with hours over the past 7 days. -->
-<main class="wrap gpage" id="players">
-  <div class="ghead">
-    <div>
-      <h1>Players</h1>
-      <p>Public profiles with tracked hours over the past 7 days.</p>
-    </div>
-  </div>
-  <section class="card">
-    <div class="ch"><h2>Find a player</h2></div>
+<div class="wrap mid stack" id="players">
+  <section class="head"><div><h1>Players</h1><div class="sub">Public profiles with tracked hours over the past 7 days.</div></div></section>
+  <section class="panel">
+    <h2><span class="tab">Find a player</span></h2>
     <div class="body">
       <form class="f" id="players-find">
-        <label>Username <input class="in" name="q" maxlength="20" autocomplete="off" placeholder="Find a player"></label>
-        <div class="row"><button class="btn pri" type="submit">Open profile</button></div>
+        <label>Username <input type="text" name="q" maxlength="20" autocomplete="off" placeholder="Find a player"></label>
+        <div class="row"><button class="btn" type="submit">Open profile</button></div>
       </form>
     </div>
   </section>
-  <section class="card" style="margin-top:20px">
-    <div class="ch"><h2>Top players · past 7 days</h2></div>
+  <section class="panel">
+    <h2><span class="tab">Top players · past 7 days</span></h2>
     <div data-players-list><p class="empty" style="padding:18px">Loading…</p></div>
   </section>
-</main>
+</div>

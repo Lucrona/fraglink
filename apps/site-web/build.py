@@ -1,16 +1,13 @@
 #!/usr/bin/env python3
 """Build the website into dist/: wrap pages/*.html in layout.html and copy static/.
 Usage: python3 build.py   (no dependencies)"""
-import hashlib, os, re, shutil, sys
+import hashlib, os, re, shutil
 HERE = os.path.dirname(os.path.abspath(__file__))
-sys.path.insert(0, HERE)
-sys.dont_write_bytecode = True
-from skeleton import PROFILE_SKELETON
 DIST = os.path.join(HERE, "dist")
 shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(os.path.join(HERE, "static"), DIST)
 h = hashlib.sha256()
-for f in ("site.css", "option-d.css", "app.js", "admin.js", "hero.js", "skel.js"):
+for f in ("site.css", "app.js", "admin.js"):
     h.update(open(os.path.join(HERE, "static", "assets", f), "rb").read())
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
@@ -33,11 +30,6 @@ def seo_tags(page, title, desc):
     if path is None:  # news.html also serves /news/<post>: no fixed canonical
         return og
     return f'<link rel="canonical" href="{CANON}{path}">\n<meta property="og:url" content="{CANON}{path}">\n' + og
-# One blank row of the games table, repeated for the Games page loading skeleton (one page is 18 rows).
-SKEL_ROW = ('<tr><td class="rk"><span class="sk">00</span></td><td class="g"><div class="gi"><span class="gi ic sk"></span>'
-            '<span class="gname-m"><a class="sk">Game name here</a><span class="gsub-m"><span class="sk">Genre · Windows</span></span></span></div></td>'
-            '<td class="gen"><span class="sk">Genre</span></td><td class="plat"><span class="sk">Windows</span></td>'
-            '<td class="bar"><div class="hb"></div></td><td class="n"><span class="sk">0.0 h</span></td></tr>')
 for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     src = open(os.path.join(HERE, "pages", name)).read()
     m = re.match(r"<!--\s*(.*?)\s*-->\n", src)
@@ -49,7 +41,6 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     out = (layout.replace("{{seo}}", seo_tags(meta.get("page", ""), title, desc)).replace("{{desc}}", desc)
                  .replace("{{title}}", title).replace("{{page}}", meta.get("page", ""))
                  .replace("{{body}}", body.strip()).replace("{{v}}", v)).replace("__SITEKEY__", SITEKEY)
-    out = out.replace("__SKEL_ROWS__", SKEL_ROW * 18).replace("__SKEL_PROFILE__", PROFILE_SKELETON)
     if meta.get("page") in ("privacy", "terms"):  # published legal pages: no "Private preview" strip, even on beta
         out = re.sub(r'<div class="preview-flag">.*?</div></div>\n?', "", out)
     assert "xfire" not in out.lower(), name
