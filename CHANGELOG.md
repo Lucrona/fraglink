@@ -6,10 +6,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Features
+- Your gaming rig has new fields: Second monitor, Microphone, Controller, Chair and Other.
 - Your activity on game pages: your playtime, past 7 days, last played, recent sessions and the friends who play, shown when you are signed in.
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
+- On computers and tablets, the Games table on a profile shows 10 games per page.
 - On computers and tablets the website has a restored classic layout, with the same header and footer on every page.
 - On computers and tablets, panels and headings have a subtle blue look, the header and footer line up with the page, and profile details and game tables are easier to read.
 - The Past 7 days chart is shown on profiles on computers and tablets.

@@ -2497,6 +2497,8 @@ pages.verify = async () => {
 
 /* ----- profile ----- */
 const GPAGE = 15;
+// The Games table in the wide-screen Overview shows fewer rows; phones and the Games tab use GPAGE.
+const RETRO_GPAGE = 10;
 function crestSvg(kind, emblem, i) {
   const id = "cg" + i;
   const pal = { gold: ["#f6d98a", "#c9962f", "#7a5410"], silver: ["#eef2f6", "#9aa7b5", "#4d5866"], platinum: ["#eef2f6", "#9aa7b5", "#4d5866"], bronze: ["#e0b07a", "#b87333", "#6a3e14"], orange: ["#f7c27a", "#d9822b", "#7a4310"], ruby: ["#f0a0a8", "#b4233a", "#5c101c"], cobalt: ["#9ec4f0", "#3d6ea8", "#1a3358"] };
@@ -2874,7 +2876,7 @@ pages.profile = async () => {
   const gprefCard = gpItems.length
     ? sec("Gaming preferences", `<dl class="kv">${gpItems.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl><div class="gpref" hidden><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`, "", "gprefs")
     : self ? sec("Gaming preferences", `<div class="body"><p class="gpref-empty">Add your gaming preferences in Settings</p></div>`, "", "gprefs") : "";
-  let games, gamesRow, gamesArgs;
+  let games, gamesRow, gamesArgs, gamesBody;
   if (!p.history_visible && !p.games_visible) {
     const why = p.relation === "friend" || p.relation === "public" ? `${esc(p.handle)} keeps their play history private.` : `Add ${esc(p.handle)} as a friend to see their games and hours.`;
     gamesArgs = [`<div class="body empty">${why}</div>`];
@@ -2884,13 +2886,14 @@ pages.profile = async () => {
     const w7 = x => x.tenths_7d != null ? (x.tenths_7d > 0 ? h1(x.tenths_7d) : "-") : hours(x.minutes_7d);
     const row = g => `<tr><td><span class="gico">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}</span>${g.listed === false && !self ? `<span class="empty">${esc(g.name)}</span>` : gameLink(g.game_id, g.name)}${g.tier && g.tier !== "tracked" && g.tier !== "imported" ? ` <span class="tier">${esc(g.tier)}</span>` : ""}</td>
       <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm">${live && pres.game_id === g.game_id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(g.last_played_at)}</td></tr>`;
-    const many = (p.games_total || p.games.length) > GPAGE;
-    gamesArgs = [`
+    // One page of the table at a given page size. The profile answer holds GPAGE rows, enough for either.
+    gamesBody = per => `
       <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played in the past 7 days</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
       <table class="gt" style="width:100%;border-collapse:collapse"><thead><tr>${[["name", "Game", ""], ["week", "Past 7 days", "n"], ["total", "Total", "n"], ["recent", "Last played", "n hide-sm"]].map(([k, l, c]) => `<th class="${c} srt${k === "total" ? " on" : ""}" data-gs="${k}" tabindex="0" role="button" aria-sort="${k === "total" ? "descending" : "none"}" title="Sort by ${l.toLowerCase()}">${l}<i>${k === "total" ? " ▾" : ""}</i></th>`).join("")}</tr></thead>
-      <tbody data-gbody>${p.games.map(row).join("")}</tbody>
+      <tbody data-gbody>${p.games.slice(0, per).map(row).join("")}</tbody>
       <tfoot><tr class="tot"><td>Overall hours</td><td class="n">${w7(p.overall)}</td><td class="n">${hours(p.overall.total_min)}</td><td class="hide-sm"></td></tr></tfoot></table>
-      <div data-gpager>${many ? pagerHtml(0, GPAGE, p.games_total) : ""}</div>`, "", "", "games"];
+      <div data-gpager>${(p.games_total || p.games.length) > per ? pagerHtml(0, per, p.games_total) : ""}</div>`;
+    gamesArgs = [gamesBody(GPAGE), "", "", "games"];
     gamesRow = row;
   }
   games = sec("Games", ...gamesArgs);
@@ -2980,8 +2983,7 @@ pages.profile = async () => {
   const friendHead = self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`;
   const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
   const frFull = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends), friendHead, "", "friends") : "";
-  const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
-  const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
+  const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG_FIELDS.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
   wireWowPop();
   root.addEventListener("click", e => {
@@ -3019,7 +3021,7 @@ pages.profile = async () => {
         <dl class="kv">${kv("Name", `${esc(nick)}${nick !== p.handle ? ` <span class="mut">(${esc(p.handle)})</span>` : ""}`)}${kv("Location", loc)}${kv("Age", p.age != null ? String(p.age) : "")}${kv("Gender", p.gender ? esc(p.gender) : "")}${kv("Real name", p.real_name ? esc(p.real_name) : "")}</dl>
         <dl class="kv">${kv("Style", p.gaming_style ? esc(p.gaming_style) : "")}${main ? kv("Main game", gameLink(main.game_id, main.name)) : ""}${kv("Member since", p.member_since ? fullDate.format(new Date(p.member_since)) : "")}</dl>
       </div></div>${p.about ? `<div class="about"><h3>About me</h3><p>${esc(p.about)}</p></div>` : ""}${gpref}`);
-    const gamesPanel = sec("Games", gamesArgs[0].replace(">Played in the past 7 days</button>", ">Past 7 days</button>"), ...gamesArgs.slice(1));
+    const gamesPanel = sec("Games", (gamesBody ? gamesBody(RETRO_GPAGE) : gamesArgs[0]).replace(">Played in the past 7 days</button>", ">Past 7 days</button>"), ...gamesArgs.slice(1));
     // Mini activity: last 3 days, events + per-game daily totals
     const items = [];
     (p.events || []).forEach(e => {
@@ -3065,8 +3067,7 @@ pages.profile = async () => {
     /* The server sends every friend: show 12, the rest on request. */
     const FRIEND_CAP = 12;
     const fr = Array.isArray(p.friends) ? sec("Friends", `<div class="body">${p.friends.length ? `<div class="flist">${p.friends.map((f, i) => `<div class="fi"${i >= FRIEND_CAP ? " data-extra hidden" : ""}><a href="/u/${encodeURIComponent(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}</a><div class="who"><a class="nm" href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${friendStatus(f)}</div></div>`).join("")}</div>${p.friends.length > FRIEND_CAP ? `<div class="seemore"><a href="#" data-frmore>Show all ${p.friends.length} »</a></div>` : ""}` : `<span class="empty">No friends yet.</span>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
-    const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
-    const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
+    const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG_FIELDS.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
       : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
     return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${liveIn(weekCard)}${liveIn(wowc)}${liveIn(ach)}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
   };
@@ -3119,9 +3120,10 @@ pages.profile = async () => {
     // column starts in its natural one (Game A→Z, the numbers biggest first, Last played newest).
     const st = { offset: 0, sort: "total", dir: "desc", q: "", filter: "all" };
     let asked = 0;
+    const per = retroView() ? RETRO_GPAGE : GPAGE; // matches the table just drawn
     const load = async keepPos => {
       const n = ++asked;
-      const qs = new URLSearchParams({ show: "games", limit: GPAGE, offset: st.offset, sort: st.sort, dir: st.dir, tz: TZ });
+      const qs = new URLSearchParams({ show: "games", limit: per, offset: st.offset, sort: st.sort, dir: st.dir, tz: TZ });
       if (st.q) qs.set("q", st.q);
       if (st.filter === "week") qs.set("filter", "week");
       gbody.style.opacity = .5;
@@ -3129,8 +3131,10 @@ pages.profile = async () => {
         const r = await api("/users/" + encodeURIComponent(p.handle) + "/profile?" + qs, { keepSession: true });
         await loadIcons(r.games.map(g => g.game_id));
         if (n !== asked || !gbody.isConnected) return;
+        // A pager clicked while the list was changing can point past the end: show the last page.
+        if (!r.games.length && r.total && st.offset >= r.total) { st.offset = Math.floor((r.total - 1) / per) * per; return load(keepPos); }
         gbody.innerHTML = r.games.map(gamesRow).join("") || `<tr><td colspan="4" class="empty">No games match.</td></tr>`;
-        gpg.innerHTML = r.total > GPAGE ? pagerHtml(st.offset, GPAGE, r.total, st.q) : "";
+        gpg.innerHTML = r.total > per ? pagerHtml(st.offset, per, r.total, st.q) : "";
         const gc = $("[data-gcount]", root); if (gc) gc.textContent = `${r.total} game${r.total === 1 ? "" : "s"} shown`;
         if (keepPos) { const t = gbody.closest("section"); if (t.getBoundingClientRect().top < 0) t.scrollIntoView({ block: "start" }); }
       } catch (x) { if (n !== asked) return; gpg.textContent = x.message; }
@@ -3331,7 +3335,7 @@ pages.friends = async () => {
 };
 
 /* ----- settings (tabs) ----- */
-const RIG_FIELDS = [["manufacturer", "Manufacturer", "e.g. Custom build, Alienware"], ["cpu", "Processor", "e.g. Ryzen 7 7800X3D"], ["gpu", "Video card", "e.g. RTX 4070"], ["memory", "Memory", "e.g. 32 GB DDR5"], ["storage", "Storage", "e.g. 2 TB NVMe"], ["motherboard", "Motherboard", ""], ["monitor", "Monitor", "e.g. 27\" 1440p 165 Hz"], ["headset", "Headset", ""], ["keyboard", "Keyboard", ""], ["mouse", "Mouse", ""], ["mousepad", "Mouse pad", ""], ["case", "Case", ""], ["os", "Operating system", "e.g. Windows 11"]];
+const RIG_FIELDS = [["manufacturer", "Manufacturer", "e.g. Custom build, Alienware"], ["cpu", "Processor", "e.g. Ryzen 7 7800X3D"], ["gpu", "Video card", "e.g. RTX 4070"], ["memory", "Memory", "e.g. 32 GB DDR5"], ["storage", "Storage", "e.g. 2 TB NVMe"], ["motherboard", "Motherboard", ""], ["monitor", "Monitor", "e.g. 27\" 1440p 165 Hz"], ["monitor2", "Second monitor", ""], ["headset", "Headset", ""], ["microphone", "Microphone", ""], ["keyboard", "Keyboard", ""], ["mouse", "Mouse", ""], ["mousepad", "Mouse pad", ""], ["controller", "Controller", ""], ["chair", "Chair", ""], ["case", "Case", ""], ["os", "Operating system", "e.g. Windows 11"], ["other", "Other", "Anything else in your setup"]];
 const STYLES = ["Casual", "Weekend warrior", "Competitive", "Completionist", "MMO addict", "Sniper only", "Support main", "Speedrunner", "Explorer", "Clueless"];
 const GENRES = ["MMO", "FPS", "Hero shooter", "RPG", "ARPG", "Strategy", "Sim", "Survival", "MOBA", "Co-op", "Racing", "Sports", "Sandbox", "Fighting", "Horror", "Indie"];
 const USUALLY_ON = ["Weeknights", "Weekends", "Evenings & weekends", "Mornings", "Afternoons", "Late nights", "Anytime"];
