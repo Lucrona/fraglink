@@ -24,12 +24,17 @@ pub const RIG_FIELDS: &[&str] = &[
     "storage",
     "motherboard",
     "monitor",
+    "monitor2",
     "headset",
+    "microphone",
     "keyboard",
     "mouse",
     "mousepad",
-    "os",
+    "controller",
+    "chair",
     "case",
+    "os",
+    "other",
 ];
 pub const GAMING_STYLES: &[&str] = &[
     "Casual",
@@ -446,6 +451,56 @@ fn clean(s: Option<String>, max: usize) -> Option<String> {
     .filter(|v| !v.is_empty())
 }
 
+/// Characters that draw nothing or reorder text: zero-width, bidi controls, soft hyphen,
+/// word joiner, BOM, invisible fillers and tag characters.
+fn is_invisible(c: char) -> bool {
+    matches!(
+        c,
+        '\u{ad}'
+            | '\u{34f}'
+            | '\u{61c}'
+            | '\u{115f}'
+            | '\u{1160}'
+            | '\u{17b4}'
+            | '\u{17b5}'
+            | '\u{180b}'..='\u{180f}'
+            | '\u{200b}'..='\u{200f}'
+            | '\u{2028}'..='\u{202e}'
+            | '\u{2060}'..='\u{206f}'
+            | '\u{3164}'
+            | '\u{feff}'
+            | '\u{ffa0}'
+            | '\u{fff9}'..='\u{fffb}'
+            | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}'
+            | '\u{e0000}'..='\u{e007f}'
+    )
+}
+
+/// The rig keys a save mentions, and the values to store for them. A key that isn't sent is
+/// left as stored, so clients that don't know a newer field can't wipe it. A key sent empty
+/// (or not as text) is in the first list only, which clears it.
+fn rig_changes(sent: Option<&Map<String, Value>>) -> (Vec<String>, Map<String, Value>) {
+    let mut keys = Vec::new();
+    let mut values = Map::new();
+    let Some(m) = sent else {
+        return (keys, values);
+    };
+    for k in RIG_FIELDS {
+        let Some(v) = m.get(*k) else {
+            continue;
+        };
+        keys.push(k.to_string());
+        let text = v
+            .as_str()
+            .map(|v| v.chars().filter(|c| !is_invisible(*c)).collect::<String>());
+        if let Some(v) = clean(text, 60) {
+            values.insert(k.to_string(), json!(v));
+        }
+    }
+    (keys, values)
+}
+
 async fn save_profile(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -463,22 +518,18 @@ async fn save_profile(
             ));
         }
     }
-    let mut rig = Map::new();
-    if let Some(m) = r.rig {
-        for k in RIG_FIELDS {
-            if let Some(v) = clean(m.get(*k).and_then(Value::as_str).map(String::from), 60) {
-                rig.insert(k.to_string(), json!(v));
-            }
-        }
-    }
+    let (rig_keys, rig_values) = rig_changes(r.rig.as_ref());
+    // The rig is merged inside the UPDATE, so concurrent saves can't undo each other's keys.
     sqlx::query(
-        "UPDATE users SET about = $2, location = $3, gaming_style = $4, rig = $5 WHERE id = $1",
+        "UPDATE users SET about = $2, location = $3, gaming_style = $4,
+                rig = (rig - $5::text[]) || $6 WHERE id = $1",
     )
     .bind(a.user.id)
     .bind(clean(r.about, 300))
     .bind(clean(r.location, 40))
     .bind(&style)
-    .bind(Value::Object(rig))
+    .bind(&rig_keys)
+    .bind(Value::Object(rig_values))
     .execute(&st.db)
     .await?;
     let txt = |v: &Value| v.as_str().map(String::from);
