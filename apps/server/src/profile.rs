@@ -8,7 +8,7 @@
 
 use crate::auth::{AuthUser, MaybeUser};
 use crate::error::{ApiResult, AppError};
-use crate::{api, friends, names, presence, AppState};
+use crate::{api, friends, name_safety, names, presence, AppState};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
@@ -54,14 +54,24 @@ pub const NICK_CHANGES_PER_DAY: i64 = 3;
 
 /// Whether a nickname looks like a staff title or the service ("Fraglink Support", "[MOD] x").
 pub fn looks_official(name: &str) -> bool {
-    let lower = name.to_lowercase();
+    reads_official(&name.to_lowercase(), str::to_string)
+        || name_safety::readable_forms(name).iter().any(|form| {
+            // spell the titles the way lookalike replacement does ("admin" → "adrnin")
+            reads_official(form, |w| name_safety::readable_forms(w)[1].clone())
+        })
+}
+
+fn reads_official(lower: &str, spell: impl Fn(&str) -> String) -> bool {
     let compact: String = lower.chars().filter(|c| c.is_alphanumeric()).collect();
-    if compact.contains("fraglink") || compact.contains("admin") || compact.contains("moderator") {
+    if ["fraglink", "admin", "moderator"]
+        .iter()
+        .any(|t| compact.contains(&spell(t)))
+    {
         return true;
     }
     lower
         .split(|c: char| !c.is_alphanumeric())
-        .any(|w| RESERVED.contains(&w))
+        .any(|w| RESERVED.iter().any(|r| w == spell(r)))
 }
 
 /// Clean a requested nickname: no control characters, trimmed, runs of spaces collapsed.
@@ -75,8 +85,9 @@ pub fn clean_nickname(raw: &str) -> String {
 }
 
 /// Change your nickname (the name people see; 1-32 characters; empty = your username).
-/// At most 3 changes a day; it can't be someone else's username or nickname, or look
-/// like staff. The previous nickname goes to the history ("Previously known as").
+/// At most 3 changes a day; it can't hold hidden characters, be or look like someone
+/// else's username or nickname, or look like staff. The previous nickname goes to the
+/// history ("Previously known as"). A nickname you already have is never re-checked.
 async fn set_display_name(
     State(st): State<AppState>,
     headers: HeaderMap,
@@ -91,9 +102,18 @@ async fn set_display_name(
         20,
         std::time::Duration::from_secs(900),
     )?;
+    // Everything is read and written in one transaction with the user's row locked, so
+    // concurrent requests can't get past the daily limit, and a staff username change
+    // can't happen underneath. Lock order: this row, then the name locks.
+    let mut tx = st.db.begin().await?;
+    let (handle, current, role): (String, String, Option<String>) =
+        sqlx::query_as("SELECT handle, display_name, role FROM users WHERE id = $1 FOR UPDATE")
+            .bind(a.user.id)
+            .fetch_one(&mut *tx)
+            .await?;
     let name = clean_nickname(&r.display_name);
     let name = if name.is_empty() {
-        a.user.handle.clone()
+        handle.clone()
     } else {
         name
     };
@@ -103,34 +123,52 @@ async fn set_display_name(
             "Nicknames are up to 32 characters.",
         ));
     }
-    let (current, role): (String, Option<String>) =
-        sqlx::query_as("SELECT display_name, role FROM users WHERE id = $1")
-            .bind(a.user.id)
-            .fetch_one(&st.db)
-            .await?;
     if current == name {
         return Ok(Json(
             json!({ "display_name": name, "changes_left": Value::Null }),
         ));
     }
-    let own_handle = name.eq_ignore_ascii_case(&a.user.handle);
+    if name_safety::has_hidden_chars(&name) {
+        return Err(AppError::bad_request(
+            "invalid_display_name",
+            "Nicknames can't contain hidden or direction-changing characters.",
+        ));
+    }
+    let own_handle = name.eq_ignore_ascii_case(&handle);
     if !own_handle && role.is_none() && looks_official(&name) {
         return Err(AppError::bad_request(
             "reserved_name",
             "Nicknames can't look like a staff title or Fraglink itself.",
         ));
     }
-    if !own_handle {
-        let taken: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM users WHERE id <> $1 AND deleted_at IS NULL
-                             AND (lower(handle) = lower($2) OR lower(display_name) = lower($2)))
-                 OR EXISTS(SELECT 1 FROM handle_redirects WHERE user_id <> $1 AND old_handle = lower($2))",
-        )
-        .bind(a.user.id)
-        .bind(&name)
-        .fetch_one(&st.db)
-        .await?;
-        if taken {
+    let recent: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM name_history WHERE user_id = $1 AND changed_at > now() - interval '24 hours'",
+    )
+    .bind(a.user.id)
+    .fetch_one(&mut *tx)
+    .await?;
+    let mut keys = name_safety::skeletons(&name);
+    if own_handle {
+        // your username is always yours; only a new reading added by capitals is checked
+        let own = name_safety::skeletons(&handle);
+        keys.retain(|k| !own.contains(k));
+    }
+    // The lock on the skeletons stops two accounts taking lookalike names at once.
+    if !keys.is_empty() {
+        name_safety::lock(&mut tx, &keys).await?;
+        let mut taken = false;
+        if !own_handle {
+            taken = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM users WHERE id <> $1 AND deleted_at IS NULL
+                                 AND (lower(handle) = lower($2) OR lower(display_name) = lower($2)))
+                     OR EXISTS(SELECT 1 FROM handle_redirects WHERE user_id <> $1 AND old_handle = lower($2))",
+            )
+            .bind(a.user.id)
+            .bind(&name)
+            .fetch_one(&mut *tx)
+            .await?;
+        }
+        if taken || name_safety::taken(&mut tx, a.user.id, &keys).await? {
             return Err(AppError::new(
                 StatusCode::CONFLICT,
                 "name_taken",
@@ -138,12 +176,6 @@ async fn set_display_name(
             ));
         }
     }
-    let recent: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM name_history WHERE user_id = $1 AND changed_at > now() - interval '24 hours'",
-    )
-    .bind(a.user.id)
-    .fetch_one(&st.db)
-    .await?;
     if recent >= NICK_CHANGES_PER_DAY {
         return Err(AppError::new(
             StatusCode::TOO_MANY_REQUESTS,
@@ -151,7 +183,6 @@ async fn set_display_name(
             "You can change your nickname 3 times a day. Try again tomorrow.",
         ));
     }
-    let mut tx = st.db.begin().await?;
     sqlx::query("INSERT INTO name_history(user_id, name) VALUES($1, $2)")
         .bind(a.user.id)
         .bind(&current)
@@ -162,8 +193,9 @@ async fn set_display_name(
         .bind(&name)
         .execute(&mut *tx)
         .await?;
+    name_safety::refresh(&mut tx, a.user.id).await?;
     tx.commit().await?;
-    crate::sig::forget(&a.user.handle);
+    crate::sig::forget(&handle);
     Ok(Json(json!({
         "display_name": name,
         "changes_left": (NICK_CHANGES_PER_DAY - recent - 1).max(0),

@@ -12,7 +12,7 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, StatusCode};
 use base64::Engine;
-use rand::RngCore;
+use rand::{Rng, RngCore};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::time::{Duration, Instant};
@@ -32,7 +32,15 @@ pub fn hash_password(password: &str) -> anyhow::Result<String> {
         .map_err(|e| anyhow::anyhow!("argon2: {e}"))
 }
 
+/// The longest password that can be set (in characters).
+const MAX_PASSWORD_CHARS: usize = 128;
+
+/// Every password check goes through here. Anything longer than can be set is simply
+/// wrong, and never reaches Argon2.
 pub fn verify_password(password: &str, hash: &str) -> bool {
+    if password.chars().nth(MAX_PASSWORD_CHARS).is_some() {
+        return false;
+    }
     PasswordHash::new(hash)
         .map(|h| {
             Argon2::default()
@@ -70,7 +78,8 @@ pub fn new_user_code() -> String {
         if i == 4 {
             s.push('-');
         }
-        s.push(ALPHA[(rng.next_u32() as usize) % ALPHA.len()] as char);
+        // gen_range rejects and redraws, so every symbol is equally likely
+        s.push(ALPHA[rng.gen_range(0..ALPHA.len())] as char);
     }
     s
 }
@@ -487,10 +496,16 @@ pub async fn create_user(
     } else {
         serde_json::json!({"age": false})
     };
+    // One transaction with the same name locks as nickname and username changes, so a
+    // lookalike can't be taken while this account is being made.
+    let keys = crate::name_safety::skeletons(&user.handle);
+    let mut tx = state.db.begin().await?;
+    crate::name_safety::lock(&mut tx, &keys).await?;
     let r = sqlx::query(
         "INSERT INTO users(id, email, handle, display_name, password_hash, age_confirmed_at,
-                           birth_date, is_minor, minor_set_at, public_profile, privacy)
-         VALUES($1, $2, $3, $4, $5, now(), $6, $7, CASE WHEN $7 THEN now() END, NOT $7, $8)",
+                           birth_date, is_minor, minor_set_at, public_profile, privacy,
+                           name_skeletons, name_skeletons_src)
+         VALUES($1, $2, $3, $4, $5, now(), $6, $7, CASE WHEN $7 THEN now() END, NOT $7, $8, $9, $10)",
     )
     .bind(user.id)
     .bind(&user.email)
@@ -500,17 +515,34 @@ pub async fn create_user(
     .bind(birth_date)
     .bind(minor)
     .bind(privacy)
-    .execute(&state.db)
+    .bind(&keys)
+    .bind(crate::name_safety::user_source(
+        &user.handle,
+        &user.display_name,
+    ))
+    .execute(&mut *tx)
     .await;
     match r {
-        Ok(_) => Ok(user),
-        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => Err(AppError::new(
+        Ok(_) => {}
+        Err(sqlx::Error::Database(e)) if e.is_unique_violation() => {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "taken",
+                "That email or handle is already registered.",
+            ))
+        }
+        Err(e) => return Err(e.into()),
+    }
+    // checked after the insert, so an exact duplicate keeps its own message above
+    if crate::name_safety::taken(&mut tx, user.id, &keys).await? {
+        return Err(AppError::new(
             StatusCode::CONFLICT,
             "taken",
-            "That email or handle is already registered.",
-        )),
-        Err(e) => Err(e.into()),
+            "That username is too similar to one that's already taken. Try another.",
+        ));
     }
+    tx.commit().await?;
+    Ok(user)
 }
 
 fn too_many_failures(state: &AppState, key: &str) -> bool {
@@ -733,6 +765,34 @@ mod tests {
         assert_eq!(&c[4..5], "-");
         assert_eq!(normalize_user_code(" bcdf ghjk "), "BCDF-GHJK");
         assert_eq!(normalize_user_code("bcdf-ghjk"), "BCDF-GHJK");
+    }
+
+    #[test]
+    fn user_codes_use_the_whole_alphabet_evenly() {
+        let mut seen = std::collections::HashMap::new();
+        for _ in 0..20_000 {
+            for c in new_user_code().chars().filter(|c| *c != '-') {
+                *seen.entry(c).or_insert(0u32) += 1;
+            }
+        }
+        assert_eq!(seen.len(), 28);
+        assert!(seen
+            .keys()
+            .all(|c| "BCDFGHJKLMNPQRSTVWXZ23456789".contains(*c)));
+        // 160,000 symbols: about 5,714 each, give or take far less than 10%
+        assert!(
+            seen.values().all(|n| (5_143..=6_286).contains(n)),
+            "{seen:?}"
+        );
+    }
+
+    #[test]
+    fn long_passwords_are_refused_before_hashing() {
+        let longest = "é".repeat(128);
+        assert!(verify_password(&longest, &hash_password(&longest).unwrap()));
+        // even against its own hash
+        let over = "é".repeat(129);
+        assert!(!verify_password(&over, &hash_password(&over).unwrap()));
     }
 
     #[test]

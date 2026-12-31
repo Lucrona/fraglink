@@ -40,6 +40,15 @@ async fn main() -> anyhow::Result<()> {
     ));
     // An artwork fetch that was running when the last process stopped carries on.
     fraglink_server::art_backfill::resume_on_boot(&state).await;
+    // Lookalike skeletons for names saved before they were stored.
+    let names_db = state.db.clone();
+    tokio::spawn(async move {
+        match fraglink_server::name_safety::backfill(&names_db).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(rows = n, "filled in name skeletons"),
+            Err(e) => tracing::warn!(error = ?e, "could not fill in name skeletons"),
+        }
+    });
     tokio::spawn(fraglink_server::account::purge_loop(state.clone()));
     tokio::spawn(fraglink_server::alerts::run(state.clone()));
     tokio::spawn(fraglink_server::hq_history::run(state.clone()));

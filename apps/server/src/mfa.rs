@@ -97,7 +97,7 @@ fn new_backup_code() -> String {
     const A: &[u8] = b"abcdefghjkmnpqrstuvwxyz23456789";
     let mut r = rand::thread_rng();
     let s: String = (0..10)
-        .map(|_| A[(r.next_u32() as usize) % A.len()] as char)
+        .map(|_| A[rand::Rng::gen_range(&mut r, 0..A.len())] as char)
         .collect();
     format!("{}-{}", &s[..5], &s[5..])
 }

@@ -2080,18 +2080,53 @@ async fn change_handle(
         ));
     }
     let mut tx = st.db.begin().await?;
+    // lock order: the account's row, then the name locks (as for a nickname change)
+    let old: String = sqlx::query_scalar("SELECT handle FROM users WHERE id = $1 FOR UPDATE")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?;
+    // Nobody else's name may look like the new one. Readings the account already holds
+    // as its username, now or before, stay its own.
+    let held: Vec<String> =
+        sqlx::query_scalar("SELECT old_handle FROM handle_redirects WHERE user_id = $1")
+            .bind(id)
+            .fetch_all(&mut *tx)
+            .await?;
+    let mut keys = crate::name_safety::skeletons(&new);
+    for name in held.iter().chain([&old]) {
+        let own = crate::name_safety::skeletons(name);
+        keys.retain(|k| !own.contains(k));
+    }
+    if !keys.is_empty() {
+        crate::name_safety::lock(&mut tx, &keys).await?;
+        if crate::name_safety::taken(&mut tx, id, &keys).await? {
+            return Err(AppError::new(
+                StatusCode::CONFLICT,
+                "taken",
+                "That username looks too much like another account's name.",
+            ));
+        }
+    }
     // taking back one of your own old names: it stops being a redirect
     sqlx::query("DELETE FROM handle_redirects WHERE old_handle = lower($1)")
         .bind(&new)
         .execute(&mut *tx)
         .await?;
     if !old.eq_ignore_ascii_case(&new) {
+        // skeletons from the name as it was written: capitals can look like other letters
         sqlx::query(
-            "INSERT INTO handle_redirects(old_handle, user_id) VALUES(lower($1), $2)
-             ON CONFLICT (old_handle) DO UPDATE SET user_id = EXCLUDED.user_id, created_at = now()",
+            "INSERT INTO handle_redirects(old_handle, user_id, name_skeletons, name_skeletons_src)
+             VALUES(lower($1), $2, $3, $4)
+             ON CONFLICT (old_handle) DO UPDATE SET user_id = EXCLUDED.user_id, created_at = now(),
+                 name_skeletons = EXCLUDED.name_skeletons,
+                 name_skeletons_src = EXCLUDED.name_skeletons_src",
         )
         .bind(&old)
         .bind(id)
+        .bind(crate::name_safety::skeletons(&old))
+        .bind(crate::name_safety::redirect_source(
+            &old.to_ascii_lowercase(),
+        ))
         .execute(&mut *tx)
         .await?;
     }
@@ -2100,6 +2135,7 @@ async fn change_handle(
         .bind(&new)
         .execute(&mut *tx)
         .await?;
+    crate::name_safety::refresh(&mut tx, id).await?;
     tx.commit().await?;
     crate::sig::forget(&old);
     audit(
