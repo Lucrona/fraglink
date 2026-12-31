@@ -8,6 +8,24 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: "${{
+    github.actor == 'Lucrona' &&
+    github.triggering_actor == 'Lucrona' &&
+    (
+      (github.event_name == 'issues' &&
+       github.event.label.name == 'ready' &&
+       github.event.issue.state == 'open') ||
+      (github.event_name == 'issue_comment' &&
+       github.event.comment.user.login == 'Lucrona' &&
+       github.event.comment.author_association == 'OWNER' &&
+       github.event.issue.state == 'open' &&
+       contains(github.event.comment.body, '@claude'))
+    ) &&
+    format('claude-ready-{0}', github.event.issue.number) ||
+    format('claude-ready-skip-{0}', github.run_id) }}"
+  cancel-in-progress: false
+
 jobs:
   code:
     name: Implement issue
@@ -38,9 +56,6 @@ jobs:
       issue: ${{ steps.prep.outputs.issue }}
       pr: ${{ steps.prep.outputs.pr }}
       artifact: claude-changes-${{ github.run_attempt }}
-    concurrency:
-      group: claude-ready-${{ github.event.issue.number }}
-      cancel-in-progress: false
     services:
       postgres:
         image: postgres:17
