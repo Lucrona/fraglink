@@ -82,7 +82,9 @@ def _append(sel, where):
 
 
 def _outside(sel):
-    return _append(sel, OUTSIDE)
+    # `.pv3` is also the retro profile's own wrapper, so the old live `.pv3` rules must not
+    # follow it into a `.live-in` block.
+    return _append(sel, ":where(:not(.retro *))" if re.search(r"\.pv3(?![\w-])", sel) else OUTSIDE)
 
 
 def exclude(css):
