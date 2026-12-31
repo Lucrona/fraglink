@@ -506,7 +506,7 @@ table.gt th.bar{font-weight:500}
 .rig2 div:nth-child(odd){border-right:1px solid var(--line)}
 .rig2 div:nth-last-child(-n+2){border-bottom:0}
 .rig2 dt{color:var(--mu2);font-size:13px}
-.rig2 dd{color:#E4E4E2}
+.rig2 dd{color:#E4E4E2;min-width:0;overflow-wrap:anywhere}
 .pbody{padding-bottom:20px}
 .fr .st.off{color:#8E9094}
 .signedin .yw{margin-top:20px}

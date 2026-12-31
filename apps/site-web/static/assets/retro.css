@@ -411,7 +411,7 @@ input.t,select.t,textarea.t{background:#0b1118;border:1px solid #2d4560;color:#d
 .fg .av{margin:0 auto 3px}
 .act .gi,.act img.ic20{width:20px;height:20px}
 .act .tm{margin-left:auto;color:#7fc4ff;white-space:nowrap}
-dl.rig{display:grid;grid-template-columns:110px 1fr;gap:4px 10px;margin:0}dl.rig dd{margin:0;color:#dfe7ef}
+dl.rig{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 10px;margin:0}dl.rig dd{margin:0;color:#dfe7ef;overflow-wrap:anywhere}
 .verify-bar{background:linear-gradient(#5a4316,#3e2e0e);border-bottom:1px solid #000;color:#f6e3bf;font-size:13.5px}
 .verify-bar .wrap{display:flex;gap:12px;align-items:center;padding:7px 16px}.verify-bar a,.verify-bar button{color:#ffd88a;background:none;border:0;cursor:pointer;font:inherit;text-decoration:underline;padding:0}
 .delete-bar{background:linear-gradient(#5a1d1d,#3e1010);color:#f6c9c9}
