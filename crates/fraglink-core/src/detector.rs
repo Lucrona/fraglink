@@ -821,14 +821,6 @@ mod tests {
                 "wow_classic",
                 "World of Warcraft Classic",
             ),
-            // the Forever beta's WowB.exe is never Forever (retired; Blizzard may reuse it)
-            (
-                "_classic_beta_",
-                "WowB.exe",
-                "exe:wowb.exe",
-                "Unlisted game",
-            ),
-            ("_forever_", "WowB.exe", "exe:wowb.exe", "Unlisted game"),
             // Forever's real client: retail's exe name in its own folder
             (
                 "_forever_",
@@ -849,6 +841,25 @@ mod tests {
                 (id.to_string(), name.to_string()),
                 "{dir}"
             );
+        }
+        // the retired Forever beta's program is not a game (Blizzard may reuse the name):
+        // not detected, offered for tagging like any unknown program, and the user's tag
+        // counts
+        for (dir, exe) in [
+            ("_classic_beta_", "WowB.exe"),
+            ("_forever_", "WowB.exe"),
+            ("_forever_", "WowB-64.exe"),
+        ] {
+            let procs = [p(1, exe, Some(&format!(r"{wow}\{dir}\{exe}")))];
+            assert!(d.detect(&procs, None).is_empty(), "{dir} {exe}");
+            assert_eq!(d.candidates(&procs).len(), 1, "{dir} {exe}");
+            let mut tagged = d.clone();
+            tagged
+                .tags
+                .insert(exe.to_lowercase(), ("manual:beta".into(), "Beta".into()));
+            let found = tagged.detect(&procs, None);
+            assert_eq!(found[0].game_id, "manual:beta");
+            assert_eq!(found[0].source, DetectSource::Manual);
         }
         // World of Warcraft Public Test (WowT.exe) is not tracked
         assert!(d
