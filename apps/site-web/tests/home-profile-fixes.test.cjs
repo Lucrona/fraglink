@@ -60,7 +60,7 @@ test('profile recent activity is capped on the overview with See more, and miles
   assert.match(app, /\/activity">See more →/);
   assert.doesNotMatch(app, /See more »/);
   assert.match(app, /geoEmblem/);
-  assert.match(app, /LOCKED · NEXT UP/);
+  assert.match(app, /Locked · next up/);
   assert.match(app, /✓ EARNED/);
   assert.match(app, /hero-status/);
   assert.match(app, /\/milestones/);

@@ -38,7 +38,7 @@ test('official slogan is Time well played. on the landing hero and in metadata',
 
 test('signed-in home, new-user empty state and profile milestones use live labels', () => {
   assert.match(app, /Past 7 days/);
-  assert.match(app, /HOURS PER DAY/);
+  assert.match(app, /Hours per day/);
   assert.match(app, /Install Fraglink and start playing/);
   assert.match(app, /Not connected/);
   assert.match(app, /optional/);

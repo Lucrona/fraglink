@@ -1631,11 +1631,11 @@ function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
       </div></div>
       <div class="side">
         ${appStat}
-      </div>` : `<div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
+      </div>` : `<div class="mid"><div class="lbl"><b>Hours per day</b><span>Past 7 days</span></div>
         <div class="bars">${barsHtml(days, 70)}</div>
         <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span class="${dayStamp(d) ? "today" : ""}">${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
       </div>
-      <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
+      <div class="side"><div class="lbl"><b>Most played · past 7 days</b><span>You</span></div>
         ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
         ${appStat}
       </div>`;
@@ -2294,7 +2294,6 @@ pages.game = async () => {
     <div class="gp-art">${art}</div>
     <div>
       <h1>${esc(d.name)}${d.verified ? VTICK : ""}</h1>
-      <div class="sub">Hours on Fraglink, who's playing, info and news.</div>
       ${about}
       ${store}
     </div>
@@ -2743,7 +2742,7 @@ pages.profile = async () => {
         else if (st === "all") {
           const earnedRows = rows.filter(it => it.earned);
           const lockedRows = rows.filter(it => !it.earned).sort((a, b) => (b.closest ? 1 : 0) - (a.closest ? 1 : 0));
-          box.innerHTML = `${earnedRows.length ? `<h2 class="ms-sec">EARNED</h2><div class="ms-cat">${earnedRows.map(card).join("")}</div>` : ""}${lockedRows.length ? `<h2 class="ms-sec">LOCKED · NEXT UP</h2><div class="ms-cat">${lockedRows.map(card).join("")}</div>` : ""}`;
+          box.innerHTML = `${earnedRows.length ? `<h2 class="ms-sec">Earned</h2><div class="ms-cat">${earnedRows.map(card).join("")}</div>` : ""}${lockedRows.length ? `<h2 class="ms-sec">Locked · next up</h2><div class="ms-cat">${lockedRows.map(card).join("")}</div>` : ""}`;
         } else box.innerHTML = `<div class="ms-cat">${rows.map(card).join("")}</div>`;
       }
       $$("[data-cat]", root).forEach(b => b.classList.toggle("on", b.dataset.cat === cat));
@@ -3069,7 +3068,7 @@ pages.profile = async () => {
     const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
     const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
       : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
-    return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${liveIn(wowc)}${liveIn(ach)}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
+    return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${liveIn(weekCard)}${liveIn(wowc)}${liveIn(ach)}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
   };
   const wireRetroLower = () => {
     const frMore = $("[data-frmore]", root);
