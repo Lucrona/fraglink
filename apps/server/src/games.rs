@@ -193,6 +193,14 @@ fn bundled() -> Option<Built> {
         .read_to_end(&mut json)
         .ok()?;
     let db = DetectableDb::from_json(&json).ok()?;
+    // written back from the parsed list, so apps already out never get the programs
+    // it leaves out (see `overrides::is_never_auto`)
+    let json = serde_json::to_vec(&detectable::DetectableFile {
+        v: detectable::SCHEMA,
+        updated: db.updated.clone(),
+        games: db.games().to_vec(),
+    })
+    .ok()?;
     built_from_json(json, db.len(), db.updated.clone(), None).ok()
 }
 
@@ -665,6 +673,8 @@ pub async fn overrides_with_approved(st: &AppState) -> ApiResult<String> {
             .or_else(|| crate::names::list_name(st, id))
             .unwrap_or_else(|| id.to_string())
     });
+    // last, so nothing above can publish a rule for them
+    overrides::strip_never_auto(&mut f.rules);
     // `verified` is replaced for apps already out; newer ones read `staff_verified` as
     // the whole answer, so a tick staff removed goes too.
     f.verified = staff_verified.clone();

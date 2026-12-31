@@ -99,8 +99,8 @@ fn found_exe_hinted(folder: Option<&str>, names: &[String], hints: &[String]) ->
 }
 
 /// A remembered exe belongs to this game when detection would give it this game
-/// (Forever's `_forever_\Wow.exe` is not retail's, a `WowB.exe` anywhere is
-/// Forever's); exes the signatures don't know fall back to the flavour folders.
+/// (Forever's `_forever_\Wow.exe` is not retail's); exes the signatures don't know
+/// fall back to the flavour folders.
 fn owns_exe(sigs: &SignatureDb, g: &crate::signatures::GameSig, p: &str) -> bool {
     let name = p.rsplit(['\\', '/']).next().unwrap_or(p);
     match sigs.match_process(name, Some(p)) {
@@ -519,7 +519,10 @@ mod tests {
         let retail = format!(r"{root}\_retail_\Wow.exe");
         assert!(owns_exe(&sigs, fe, &forever) && !owns_exe(&sigs, wow, &forever));
         assert!(owns_exe(&sigs, wow, &retail) && !owns_exe(&sigs, fe, &retail));
-        // the retired beta's WowB.exe is no longer Forever's
+        // the retired beta's WowB.exe is nobody's: the signatures don't know it
+        assert!(sigs
+            .match_process("WowB.exe", Some(&format!(r"{root}\_forever_\WowB.exe")))
+            .is_none());
         assert!(!owns_exe(
             &sigs,
             fe,

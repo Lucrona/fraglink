@@ -11,6 +11,7 @@
 //! `/` (e.g. `_retail_/wow.exe`) matches when the path ends with it. The longest
 //! (most specific) matching pattern wins.
 
+use crate::overrides::is_never_auto;
 use crate::signatures::{normalize_path, SignatureDb};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -111,6 +112,10 @@ pub fn is_test_build(name: &str) -> bool {
 impl DetectableDb {
     pub fn from_file(mut f: DetectableFile) -> Self {
         f.games.retain(|g| !is_test_build(&g.name));
+        // the entry keeps its name; it just can't be matched by these programs
+        for g in &mut f.games {
+            g.exes.retain(|e| !is_never_auto(e));
+        }
         let mut by_exe: HashMap<String, Vec<(u32, String)>> = HashMap::new();
         let mut by_steam: HashMap<u32, u32> = HashMap::new();
         let mut steam_count: HashMap<u32, u32> = HashMap::new();
@@ -385,6 +390,9 @@ pub fn build_from_discord(
                 }
             }
         }
+        // dropped here too (after the id is settled), so apps already out get a list
+        // without them; a game left with no program stays for its name and icon
+        exes.retain(|e| !is_never_auto(e));
         games.push(DGame {
             id: a.id,
             slug,
@@ -527,14 +535,16 @@ mod tests {
             .as_deref(),
             Some("World of Warcraft")
         );
+        // Discord lists WowB.exe as Forever; Fraglink never matches it
         assert_eq!(
             m(
                 "WowB.exe",
                 r"E:\Battle.net Games\World of Warcraft\_classic_beta_\WowB.exe"
-            )
-            .as_deref(),
-            Some("World of Warcraft: Forever")
+            ),
+            None
         );
+        let forever = d.by_slug("world_of_warcraft_forever").expect("entry kept");
+        assert!(forever.exes.is_empty());
         assert_eq!(
             m(
                 "StarCitizen.exe",
@@ -606,6 +616,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(wow.game.slug, "wow");
+        assert!(b
+            .match_process(
+                "WowB.exe",
+                Some(r"E:\Battle.net Games\World of Warcraft\_classic_beta_\WowB.exe"),
+            )
+            .is_none());
     }
 
     #[test]

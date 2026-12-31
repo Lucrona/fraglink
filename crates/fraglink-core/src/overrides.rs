@@ -13,6 +13,30 @@ use serde::{Deserialize, Serialize};
 
 pub const BUILTIN_JSON: &str = include_str!("../../../packages/signatures/overrides.json");
 
+/// Programs Fraglink never recognises by itself: the retired WoW Forever beta's. It is
+/// never World of Warcraft: Forever (Blizzard may reuse the names) and it is not a game
+/// until the user says so, so its file name is not sent on its own. Applied to every
+/// override file and to Discord's list; the user's own tags are not affected.
+const NEVER_AUTO_EXES: &[&str] = &["wowb.exe", "wowb-64.exe"];
+
+/// Whether an exe name, path pattern or `exe:` id names one of [`NEVER_AUTO_EXES`].
+pub fn is_never_auto(exe: &str) -> bool {
+    let e = exe.trim().to_lowercase();
+    let e = e.strip_prefix("exe:").unwrap_or(&e);
+    let name = e.rsplit(['/', '\\']).next().unwrap_or(e);
+    NEVER_AUTO_EXES.contains(&name)
+}
+
+/// Take [`NEVER_AUTO_EXES`] out of the rules: their own `exe:` entries, their names in
+/// any other rule, and rules left with no program. Used on what the server publishes and
+/// on every file an app loads (a cached server copy can still carry the old rules).
+pub fn strip_never_auto(rules: &mut Vec<Rule>) {
+    rules.retain_mut(|r| {
+        r.exes.retain(|e| !is_never_auto(e));
+        !r.exes.is_empty() && !(r.id.starts_with("exe:") && is_never_auto(&r.id))
+    });
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Rule {
     /// Fraglink game id (stable: stats hang off it).
@@ -104,6 +128,7 @@ impl Overrides {
             r.paths = r.paths.iter().map(|p| normalize_path(p.trim())).collect();
             rules.push(r);
         }
+        strip_never_auto(&mut rules);
         let aliases = f
             .aliases
             .into_iter()
@@ -198,14 +223,32 @@ mod tests {
         ] {
             assert!(o.match_process(exe, Some(p)).is_none(), "{p}");
         }
-        // the retired Forever beta's program is its own unlisted entry, wherever it runs
+        // no rule for the retired Forever beta's program, wherever it runs
         for p in [
             r"E:\Battle.net Games\World of Warcraft\_classic_beta_\WowB.exe",
             r"E:\Battle.net Games\World of Warcraft\_forever_\WowB-64.exe",
         ] {
             let exe = p.rsplit('\\').next().unwrap();
-            assert_eq!(id(exe, p), Some(("exe:wowb.exe".into(), None)), "{p}");
+            assert_eq!(id(exe, p), None, "{p}");
         }
+    }
+
+    /// A cached copy of an older server file still has these rules: they are dropped.
+    #[test]
+    fn retired_beta_rules_are_dropped_from_any_file() {
+        let o = Overrides::from_json(
+            r#"{"schema":1,"version":"t","rules":[
+              {"id":"exe:wowb.exe","name":"Unlisted game","exes":["WowB-64.exe"]},
+              {"id":"exe:wowb.exe","name":"Unlisted game","exes":["other.exe"]},
+              {"id":"wow_forever","name":"F","exes":["_forever_/wowb.exe"]},
+              {"id":"a","name":"A","exes":["wowb.exe","a.exe"]}]}"#,
+        )
+        .unwrap();
+        assert_eq!(o.rules().len(), 1);
+        assert_eq!(
+            (o.rules()[0].id.as_str(), o.rules()[0].exes.len()),
+            ("a", 1)
+        );
     }
 
     /// The Admin > Detection path rule the server sends (`_forever_/wow.exe`): checked
