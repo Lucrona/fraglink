@@ -375,6 +375,10 @@ mod tests {
             ("Zoë", "Zoe"),
             ("neil", "nell"),
             ("bob1", "bob2"),
+            // limits of the Unicode data: it reads Cyrillic small "в" and "к" as small
+            // capitals, not as "b" and "k"
+            ("bob", "\u{0432}ob"),
+            ("mike", "mi\u{043A}e"),
         ] {
             assert!(!alike(a, b), "{a} / {b}");
         }
