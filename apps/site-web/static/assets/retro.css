@@ -369,7 +369,7 @@ table.gt tr:nth-child(even) td{background:#ffffff05}.tot td{font-weight:700;colo
 
 .tabs{display:flex;gap:3px;margin:14px 0 0;padding-left:6px}.tabs a{padding:7px 14px;border:1px solid #2d4560;border-bottom:0;border-radius:5px 5px 0 0;background:linear-gradient(#26384d,#18263a);color:#b9c8d8;font-weight:600;font-size:13.5px}
 .tabs a.on{background:linear-gradient(#4f8bc9,#2d63a0 50%,#245893 51%,#3a74b3);color:#fff}
-.frm{display:grid;grid-template-columns:170px 1fr;border-top:1px solid #202c3a}.frm>*{padding:8px 10px;border-bottom:1px solid #202c3a}.frm>label{color:#f0b060;text-align:right;font-weight:600}
+.frm{display:grid;grid-template-columns:170px 1fr;border-top:1px solid #202c3a}.frm>*{padding:8px 10px;border-bottom:1px solid #202c3a}.frm>label{color:var(--mu);text-align:right;font-weight:500}
 .frm>div:nth-of-type(odd),.frm>label:nth-of-type(odd){background:#ffffff04}
 input.t,select.t,textarea.t{background:#0b1118;border:1px solid #2d4560;color:#dfe7ef;border-radius:3px;padding:6px 8px;font:inherit;width:320px}textarea.t{height:56px;width:420px}
 .sub{color:var(--dim);font-size:13.5px;margin-top:3px}
@@ -1875,9 +1875,10 @@ td,table.gt td,table.pg td,table.gl td,.cp-tb td,table.achs td,.topl2 td,.t2 td,
 tbody tr:nth-child(odd) td,table.achs tr:nth-child(odd) td{background:var(--panel)}
 tbody tr:nth-child(even) td,table.gt tr:nth-child(even) td,.t2 tr:nth-child(even) td,.f2 .act:nth-child(even),.bn-row:nth-child(even),.bn-ch:nth-child(even){background:var(--bar)}
 tbody tr:hover td,table.gl tbody tr.r:hover td,.flrow:hover,.pgr:hover,.nws a.nw:hover,.nlist a.nrow:hover,.trend2 a.tg:hover,.home42 .feed .act.grp:hover{background:var(--elev)}
-tfoot td,.f2 .day,.tools,details.hist summary,.frm>div:nth-of-type(odd),.frm>label:nth-of-type(odd){background:var(--bar);color:var(--tx)}
+tfoot td,.f2 .day,.tools,details.hist summary,.frm>div:nth-of-type(odd){background:var(--bar);color:var(--tx)}
+.frm>label:nth-of-type(odd){background:var(--bar)}
 .home42 .t2 tr.me td,.home42 .lb42 .t2 tr.me td,table.gl tr.open td,tr.exp>td,.ag-sel{background:var(--elev)!important}
-.day,.home42 .feed .day,.frm>label,.ya-h,.gpref h3,.pv3 .about h3,.ms-sec,.sm-card .k{color:var(--mu2)}
+.day,.home42 .feed .day,.ya-h,.gpref h3,.pv3 .about h3,.ms-sec,.sm-card .k{color:var(--mu2)}
 
 /* buttons and forms (retro shapes, live colours) */
 .btn,.glass,.pg button,.chip,.cl-tabs button,.cl-pager a,.ms-filters button,.g-try button,.car-b,.seg button,.seg.wow-version-switch button{background:var(--panel);border-color:var(--line2);color:var(--tx);text-shadow:none;box-shadow:none}
