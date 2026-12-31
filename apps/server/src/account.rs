@@ -477,6 +477,11 @@ fn is_invisible(c: char) -> bool {
     )
 }
 
+/// Glyphs that take space in the string but draw nothing on their own.
+fn is_blank_glyph(c: char) -> bool {
+    matches!(c, '\u{2800}' | '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}')
+}
+
 /// The rig keys a save mentions, and the values to store for them. A key that isn't sent is
 /// left as stored, so clients that don't know a newer field can't wipe it. A key sent empty
 /// (or not as text) is in the first list only, which clears it.
@@ -495,7 +500,11 @@ fn rig_changes(sent: Option<&Map<String, Value>>) -> (Vec<String>, Map<String, V
             .as_str()
             .map(|v| v.chars().filter(|c| !is_invisible(*c)).collect::<String>());
         if let Some(v) = clean(text, 60) {
-            values.insert(k.to_string(), json!(v));
+            // A value made only of blank glyphs (Braille blank, variation selectors)
+            // draws nothing, so treat it as empty and clear the field.
+            if v.chars().any(|c| !c.is_whitespace() && !is_blank_glyph(c)) {
+                values.insert(k.to_string(), json!(v));
+            }
         }
     }
     (keys, values)

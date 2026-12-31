@@ -123,3 +123,27 @@ async fn concurrent_saves_keep_each_others_keys(pool: PgPool) {
                "microphone": "microphone"})
     );
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn visually_blank_rig_values_are_cleared(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let a = signup(&app, "rig5@example.com", "rige").await;
+    save(
+        &app,
+        &a,
+        json!({"rig": {"cpu": "Ryzen", "chair": "Seat", "other": "Desk"}}),
+    )
+    .await;
+    let rig = save(
+        &app,
+        &a,
+        json!({"rig": {
+            "cpu": "⠀⠀",
+            "chair": "️",
+            "other": "Desk ️",
+            "microphone": "⠀SM7B"
+        }}),
+    )
+    .await;
+    assert_eq!(rig, json!({"other": "Desk ️", "microphone": "⠀SM7B"}));
+}
