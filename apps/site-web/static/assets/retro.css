@@ -2062,6 +2062,9 @@ tfoot td,details.hist summary,.frm>div:nth-of-type(odd),.frm>label:nth-of-type(o
 
 /* narrowest desktop header: the player search gives up width so the account menu stays inside the page */
 @media (max-width:800px){.top .right .search{width:120px}}
+/* signed in, long names and the friend request badge need more: the username gives way first, then the search */
+@media (max-width:930px){.top .right{min-width:0}.top .right .find{flex:0 1 auto;min-width:100px}.top .right .find .search{max-width:100%}.top .right .who-menu{display:flex;justify-content:flex-end;flex:0 1000 auto;min-width:102px}.top .right .userpill{max-width:100%}.top .right .userpill>:not([title]){flex:none}.top .right .userpill span[title]{min-width:28px}}
+@media (max-width:830px){.top .wrap:has(.find) .nav a{padding:0 4px}.top .right .find .search{padding:0 8px}}
 
 /* focus rings as live: orange on text fields, grey on text areas and the date of birth lists */
 .f input:focus,.f select:focus,.search:focus,input.in:focus,input.t:focus{outline:none;border-color:rgba(255,255,255,.28);box-shadow:0 0 0 2px rgba(255,148,24,.28)}

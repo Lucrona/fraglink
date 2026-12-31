@@ -36,6 +36,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- On narrower computer and tablet windows, the header no longer spills off the side of the page when you are signed in.
 - Saving About or Gaming preferences no longer overwrites newer gaming rig changes.
 - Resizing the window no longer clears your search, filter or page on a profile's Games tab.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.

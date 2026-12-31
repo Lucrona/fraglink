@@ -13,6 +13,13 @@ test("the desktop header keeps the player search down to the phone layout", () =
   assert.match(retro, /@media \(max-width:800px\)\{\.top \.right \.search\{width:120px\}\}/);
 });
 
+test("the signed-in desktop header can shrink instead of widening the page", () => {
+  for (const rule of [".top .right{min-width:0}", ".top .right .find{flex:0 1 auto;min-width:100px}",
+    ".top .right .who-menu{display:flex;justify-content:flex-end;flex:0 1000 auto;min-width:102px}",
+    ".top .right .userpill>:not([title]){flex:none}",
+    "@media (max-width:830px){.top .wrap:has(.find) .nav a{padding:0 4px}"]) assert.ok(retro.includes(rule), rule);
+});
+
 test("desktop Connections puts the buttons on the right, as live", () => {
   for (const rule of [".conn{display:grid;grid-template-columns:40px minmax(0,1fr) auto;",
     ".conn-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}"]) {
