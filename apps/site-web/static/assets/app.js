@@ -1359,6 +1359,32 @@ function watchYourWeek(u, h, html) {
   timer = setInterval(() => { refresh(WEEK_EVENT_GAP_MS); }, WEEK_POLL_MS);
   weekWatchStop = stop;
 }
+/* Signed-in Home with no Your week panel yet (a new account with no hours, or /home/week failed):
+   keep checking, and redraw Home once the panel can appear. */
+function watchHomeUntilWeek(u, newUser, wk) {
+  if (weekWatchStop) weekWatchStop();
+  const owner = token();
+  let timer = 0, stopped = false, busy = false;
+  const stop = () => { stopped = true; clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
+  const check = async () => {
+    if (stopped || busy) return;
+    if (token() !== owner || !$("#h42-in")) { stop(); return; }
+    if (document.visibilityState !== "visible") return;
+    busy = true;
+    try {
+      const [w, p] = await Promise.all([
+        api("/home/week?tz=" + encodeURIComponent(TZ)).catch(() => null),
+        newUser ? api("/users/" + encodeURIComponent(u.handle) + "/profile?limit=8&tz=" + encodeURIComponent(TZ)).catch(() => null) : Promise.resolve(null)]);
+      if (stopped || token() !== owner || !$("#h42-in")) { stop(); return; }
+      const tracked = p && p.overall && p.overall.total_min;
+      if (w && (!newUser && !wk || newUser && tracked)) { stop(); pages.home(); }
+    } finally { busy = false; }
+  };
+  const onVisible = () => { check(); };
+  document.addEventListener("visibilitychange", onVisible);
+  timer = setInterval(check, WEEK_POLL_MS);
+  weekWatchStop = stop;
+}
 /* In a game, online, away, the rest; then by name. Used for the first paint and live updates. */
 function homeFriendOrder(list) {
   const rank = f => { const p = f.presence; return !p || p.status === "offline" ? 3 : p.game_name ? 0 : p.status === "away" ? 2 : 1; };
@@ -1539,6 +1565,7 @@ pages.home = async () => {
       if (document.fonts) document.fonts.ready.then(fitAct42); }
     const wkEl = $("#wk42"); if (wkEl) wkTips(wkEl);
     if (weekHtml) watchYourWeek(u, h, weekHtml);
+    else if (u) watchHomeUntilWeek(u, newUser, wk);
     let friendPaint = 0;
     if (fl) onFriendsLive(async live => {
       const raw = live.list && live.list.friends;
