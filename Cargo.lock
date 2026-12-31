@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "fraglink-core"
-version = "0.3.0-beta.11.4"
+version = "0.3.0-beta.12"
 dependencies = [
  "anyhow",
  "chrono",
@@ -1510,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "fraglink-desktop"
-version = "0.3.0-beta.11.4"
+version = "0.3.0-beta.12"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1537,7 +1537,7 @@ dependencies = [
 
 [[package]]
 name = "fraglink-server"
-version = "0.3.0-beta.11.4"
+version = "0.3.0-beta.12"
 dependencies = [
  "ab_glyph",
  "ammonia",
@@ -1580,7 +1580,7 @@ dependencies = [
 
 [[package]]
 name = "fraglink-sync"
-version = "0.3.0-beta.11.4"
+version = "0.3.0-beta.12"
 dependencies = [
  "base64 0.22.1",
  "fraglink-core",
