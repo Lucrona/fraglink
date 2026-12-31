@@ -10,8 +10,8 @@ const app = fs.readFileSync(path.join(root, 'static/assets/app.js'), 'utf8');
 const admin = fs.readFileSync(path.join(root, 'static/assets/admin.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'static/assets/site.css'), 'utf8');
 
-test('locked nav is Home Games Download FAQ when signed out, and Home Profile Games Download when signed in', () => {
-  assert.match(layout, /<nav class="nav" id="site-nav"><a href="\/">Home<\/a><a href="\/games">Games<\/a><a href="\/download">Download<\/a><a href="\/faq">FAQ<\/a><\/nav>/);
+test('locked nav is Home Download FAQ Games when signed out, and Home Profile Download Games when signed in', () => {
+  assert.match(layout, /<nav class="nav" id="site-nav"><a href="\/">Home<\/a><a href="\/download">Download<\/a><a href="\/faq">FAQ<\/a><a href="\/games">Games<\/a><\/nav>/);
   assert.match(layout, /Sign in/);
   assert.match(layout, /Get Fraglink/);
   assert.doesNotMatch(layout, />Players</);

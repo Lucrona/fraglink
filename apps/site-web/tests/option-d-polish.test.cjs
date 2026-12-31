@@ -11,9 +11,8 @@ const hero = fs.readFileSync(path.join(root, 'static', 'assets', 'hero.js'), 'ut
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
 const download = fs.readFileSync(path.join(root, 'pages', 'download.html'), 'utf8');
 
-test('signed-out hero uses the fraglink fallback, rotation keys, and directional scrim', () => {
-  assert.match(home, /hero-fraglink\.webp/);
-  assert.match(home, /hero\.js/);
+test('retro pages load no hero photos; the unused hero script and styles are still intact', () => {
+  assert.doesNotMatch(home, /hero-fraglink\.webp|hero\.js/);
   assert.match(hero, /fraglink_hero_visited/);
   assert.match(hero, /fraglink_hero_last/);
   assert.match(hero, /w: 30/);
@@ -22,10 +21,8 @@ test('signed-out hero uses the fraglink fallback, rotation keys, and directional
   assert.match(css, /rgba\(13,14,16,\.56\)/);
   assert.match(css, /brightness\(1\.35\) saturate\(0\.82\)/);
   assert.match(css, /\.hero \.warm,\.dlhero \.warm/);
-  assert.match(home, /class="warm"/);
-  assert.match(download, /class="warm"/);
   assert.match(css, /object-position:38% center/);
-  assert.match(download, /hero-fraglink\.webp/);
+  assert.doesNotMatch(download, /hero-fraglink\.webp/);
   assert.doesNotMatch(home, /hero-art-static\.jpg/);
   assert.doesNotMatch(download, /hero-art-static\.jpg/);
   assert.equal(fs.existsSync(path.join(root, 'static', 'assets', 'hero-art-static.jpg')), false);

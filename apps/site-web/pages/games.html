@@ -8,7 +8,9 @@
     <button class="btn" type="button" data-ask-toggle aria-expanded="false" aria-controls="request-game">Request a missing game</button>
   </div>
 
-  <div class="gtools card">
+  <section class="card games-panel">
+  <div class="ch"><h2>Games</h2></div>
+  <div class="gtools">
     <input class="gsearch" type="search" id="games-q" placeholder="Search games…" autocomplete="off" aria-label="Search games">
     <label class="gsel"><span class="k">Genre</span><select id="games-genre" aria-label="Genre"><option value="">All genres</option></select></label>
     <label class="gsel"><span class="k">Sort</span><select id="games-sort" aria-label="Sort">
@@ -20,6 +22,12 @@
       <button type="button" data-view="grid">Grid</button>
     </div>
   </div>
+  </section>
+
+  <section class="card" id="games-top" hidden>
+    <div class="ch"><h2>Most played · past 7 days</h2></div>
+    <div class="r-tiles" data-top></div>
+  </section>
 
   <section class="card glist">
     <!-- Loading skeleton: the real table and pager with blank text. app.js replaces both. -->

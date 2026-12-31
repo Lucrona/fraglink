@@ -6,22 +6,23 @@
 <!--seo--><title>{{title}}</title>
 <meta name="description" content="{{desc}}">
 {{seo}}<!--/seo-->
-<meta name="theme-color" content="#101114">
+<meta name="theme-color" content="#0c0e11">
 <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/assets/favicon-32.png" sizes="32x32" type="image/png">
 <script>if(location.hostname.indexOf("beta.")===0)document.documentElement.classList.add("beta-host")</script>
 <link rel="stylesheet" href="/assets/site.css?v={{v}}">
 <link rel="stylesheet" href="/assets/option-d.css?v={{v}}">
+<link rel="stylesheet" href="/assets/retro.css?v={{v}}">
 <script src="/assets/app.js?v={{v}}" defer></script>
 </head>
 <body data-page="{{page}}">
 <header class="top"><div class="wrap">
-  <a class="logo" href="/" aria-label="Fraglink home"><img src="/assets/logo.svg" alt="Fraglink" width="160" height="28"></a>
+  <a class="logo" href="/" aria-label="Fraglink home"><img src="/assets/logo.svg" alt="Fraglink" width="160" height="28"><span class="beta" aria-label="Beta">BETA</span></a>
   <button class="nav-toggle" type="button" aria-expanded="false" aria-controls="site-drawer" aria-label="Menu">
     <svg class="nav-toggle-ico" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3 5h14v1.6H3zm0 4.2h14v1.6H3zm0 4.2h14V15H3z"/></svg>
     <span>Menu</span>
   </button>
-  <nav class="nav" id="site-nav"><a href="/">Home</a><a href="/games">Games</a><a href="/download">Download</a><a href="/faq">FAQ</a></nav>
+  <nav class="nav" id="site-nav"><a href="/">Home</a><a href="/download">Download</a><a href="/faq">FAQ</a><a href="/games">Games</a></nav>
   <div class="right"><a class="btn" href="/login">Sign in</a><a class="btn pri" href="/download">Get Fraglink</a></div>
 </div></header>
 <div class="nav-backdrop" id="nav-backdrop" hidden></div>
@@ -40,8 +41,7 @@
 {{body}}
 </main>
 <footer><div class="wrap">
-  <a class="fl" href="/" aria-label="Fraglink home"><img src="/assets/logo.svg" alt="Fraglink"></a>
-  <a href="/games">Games</a><a href="/download">Download</a><a href="https://discord.gg/QbaYRtvADj" rel="noopener">Discord</a><a href="/changelog">Changelog</a><a href="/faq">FAQ</a><a href="/privacy">Privacy</a>
+  <a href="/download">Download</a><a href="/faq">FAQ</a><a href="/games">Games</a><a href="/changelog">Changelog</a><a href="/status">Status</a><a href="/media">Media</a><a href="/privacy">Privacy</a><a href="/terms">Terms</a><a href="https://discord.gg/QbaYRtvADj" rel="noopener" data-link="link_discord">Discord</a><a href="/contact">Contact</a>
   <span class="sp">© <span id="year">2026</span> Fraglink</span>
 </div></footer>
 </body>
