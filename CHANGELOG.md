@@ -13,7 +13,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - On computers and tablets the website has a restored classic layout, with the same header and footer on every page.
 - On computers and tablets, panels and headings have a subtle blue look, the header and footer line up with the page, and profile details and game tables are easier to read.
 - The Past 7 days chart is shown on profiles on computers and tablets.
-- Game pages no longer repeat a line of filler text under the title.
 - Game pages show Latest news and Game info side by side, header art is no longer cropped, and the hours figure is labelled Community total.
 - A friend's current game has its icon and links to the game page on the home and profile Friends cards.
 - Report profile and Report profile picture are now in the ··· menu next to Share.
