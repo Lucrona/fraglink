@@ -6,12 +6,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Features
-- New Charcoal theme that matches the website.
 - Your activity on game pages: your playtime, past 7 days, last played, recent sessions and the friends who play, shown when you are signed in.
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
-- Friends who are playing stand out more, and friend requests are amber, in every theme.
 - Game pages show Latest news and Game info side by side, header art is no longer cropped, and the hours figure is labelled Community total.
 - A friend's current game has its icon and links to the game page on the home and profile Friends cards.
 - Report profile and Report profile picture are now in the ··· menu next to Share.
@@ -25,28 +23,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Playtime under an hour shows in minutes, including in Most played and character lists.
 - The website loads faster: smaller fonts and news pictures, and Profile and Games pages hold their layout while loading.
 - Download page release notes are shorter summaries, with a link to the full changelog.
-- Slogan is now "Time well played." on the app banner, About box, splash, installer, README and site copy.
 - Homepage tray-app screenshot now shows the current banner slogan, "Time well played."
 - Landing, homepage and profile layouts are updated.
 - Signed-in homepage: Playing or Listening to sits under the username, recent games shows four titles with a collage for the rest, Friends online is one list through offline friends, and Friends' activity groups repeat sessions.
 - Profile: flush Playing or Listening to line, linked Steam / Battle.net / Discord / Spotify icons, Recent activity up to 12 rows, and a 46-milestone trophy case.
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
-- Refreshed the sign-in and sign-out sounds.
 
 ### Fixes
-- Sign Out, Remove Friend, Block, Disconnect and Remove game now wait for your answer before doing anything.
-- Flat Navy and Flat Grey no longer show a green dot next to (Offline) when you're signed out.
-- Sign-in reliability improvements, including respecting Save Password and Auto-Login right away.
-- The retired World of Warcraft: Forever beta program is no longer tracked on its own. If you want it tracked, you can add it as a game yourself.
-- Switching accounts no longer mixes up friends lists or signs you out.
-- Cancelling browser sign-in now stops it, even if approved late.
-- Tray Sign Out and friend notifications work after closing the main window.
-- Games sharing a program name are tracked separately, and exclusions stick.
-- Your status button now shows the game's icon once it loads.
-- The sign-in, Create Account and two-step forms keep what you typed when there's an error or the app refreshes.
-- If your saved sign-in can't be read on this PC, the app now asks you to sign in again instead of staying on "Connecting to Fraglink…".
-- Flat Navy and Flat Grey show more of the Status column in the friends list.
-- A disabled Apply button in Options now looks disabled in Flat Navy and Flat Grey.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
 - Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.
@@ -75,6 +58,33 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Turning on two-step sign-in signs out your other browsers and apps.
 - Changing your email sends a notice to the old address.
 - Syncing a second WoW account right after the first no longer jumps your hours. The total stays at the hours already counted.
+
+## [0.3.0-beta.12] - 2026-12-31
+
+### Features
+- New Charcoal theme that matches the website.
+
+### Improvements
+- Clearer text and new fonts across all four themes.
+- Refreshed the sign-in and sign-out sounds.
+- Friends who are playing stand out more, and friend requests are amber, in every theme.
+
+### Fixes
+- Sign Out, Remove Friend, Block, Disconnect and Remove game now wait for your answer before doing anything.
+- Flat Navy and Flat Grey no longer show a green dot next to (Offline) when you're signed out.
+- The Games dialog no longer says a manual game is only saved on this PC.
+- Switching accounts no longer mixes up friends lists or signs you out.
+- Sign-in now respects Save Password and Auto-Login right away.
+- Cancelling browser sign-in now stops it, even if approved late.
+- Tray Sign Out and friend notifications work after closing the main window.
+- Games sharing a program name are tracked separately, and exclusions stick.
+- Short friend names in Flat Navy and Flat Grey are no longer cut off.
+- Options › Games shows the full installed-games status instead of cutting it off.
+- The sign-in, Create Account and two-step forms keep what you typed when there's an error or the app refreshes.
+- If your saved sign-in can't be read on this PC, the app now asks you to sign in again instead of staying on "Connecting to Fraglink…".
+- A disabled Apply button in Options now looks disabled in Flat Navy and Flat Grey.
+- Your status button now shows the game's icon once it loads.
+- The retired World of Warcraft: Forever beta program is no longer tracked on its own. If you want it tracked, you can add it as a game yourself.
 
 ## [0.3.0-beta.11.4] - 2026-12-24
 
