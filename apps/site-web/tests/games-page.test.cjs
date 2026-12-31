@@ -6,37 +6,49 @@ const path = require('path');
 const root = path.join(__dirname, '..');
 const layout = fs.readFileSync(path.join(root, 'layout.html'), 'utf8');
 const page = fs.readFileSync(path.join(root, 'pages/games.html'), 'utf8');
-const app = fs.readFileSync(path.join(root, 'static/assets/app.js'), 'utf8');
+/* the live layout: the retro blocks are covered by retro-live-theme.test.cjs */
+const app = fs.readFileSync(path.join(root, 'static/assets/app.js'), 'utf8').replace(/\/\* retro:start \*\/[\s\S]*?\/\* retro:end \*\//g, "");
 const admin = fs.readFileSync(path.join(root, 'static/assets/admin.js'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'static/assets/site.css'), 'utf8');
 
-test('nav is Home Download FAQ Games when signed out, and adds Profile and Friends when signed in', () => {
-  assert.match(layout, /<nav class="nav"><a href="\/">Home<\/a><a href="\/download">Download<\/a><a href="\/faq">FAQ<\/a><a href="\/games">Games<\/a><\/nav>/);
+test('locked nav is Home Games Download FAQ when signed out, and Home Profile Games Download when signed in', () => {
+  assert.match(layout, /<nav class="nav" id="site-nav"><a href="\/">Home<\/a><a href="\/games">Games<\/a><a href="\/download">Download<\/a><a href="\/faq">FAQ<\/a><\/nav>/);
   assert.match(layout, /Sign in/);
   assert.match(layout, /Get Fraglink/);
   assert.doesNotMatch(layout, />Players</);
-  const hdr = app.slice(app.indexOf('function renderHeader'), app.indexOf('async function logout'));
+  const start = app.indexOf('function navItems');
+  const hdr = app.slice(start, app.indexOf('async function logout'));
   assert.match(hdr, /\["profile", "\/u\/" \+ encodeURIComponent\(u\.handle\), "Profile"\]/);
-  assert.match(hdr, /\["friends", "\/friends", "Friends"\]/);
+  assert.match(hdr, /\["faq", "\/faq", "FAQ"\]/);
   assert.match(hdr, /Find a player/);
+  assert.match(hdr, /<a href="\/faq">FAQ<\/a>/);
+  assert.doesNotMatch(hdr, /\["friends", "\/friends", "Friends"\]/);
 });
 
-test('games page has search with suggestions and a missing-game request', () => {
+test('games directory defaults to list view with search, genre, sort, pagination and a missing-game request', () => {
   assert.match(page, /page: games/);
   assert.match(page, /id="games-q"/);
-  assert.match(page, /id="games-suggest"/);
-  assert.match(page, /Missing a game\?/);
+  assert.match(page, /id="games-genre"/);
+  assert.match(page, /id="games-sort"/);
+  assert.match(page, /data-view="list"/);
+  assert.match(page, /data-view="grid"/);
+  assert.match(page, /Request a missing game/);
   assert.match(page, /id="games-req"/);
   assert.match(page, /cf-turnstile/);
+  assert.match(page, /data-pager/);
   assert.match(app, /pages\.games = async/);
   assert.match(app, /\/games\/catalogue/);
   assert.match(app, /\/games\/tab/);
   const home = app.slice(app.indexOf('pages.home = async'), app.indexOf('pages.games = async'));
-  // the home page never waits on the large catalogue
+  assert.match(home, /h\.game_count/);
+  assert.match(home, /\/games\/count/);
+  assert.doesNotMatch(home, /await fetch\(API \+ "\/games\/catalogue"\)/);
   assert.doesNotMatch(home, /\/games\/catalogue/);
-  assert.match(app, /Most played, past 7 days/);
+  assert.match(app, /Most played · past 7 days/);
+  assert.match(app, /cold = rows\.filter/);
   assert.match(app, /\/games\/requests/);
-  assert.match(css, /\.g-results/);
+  assert.match(css, /\.gpage/);
+  assert.match(css, /\.viewtog/);
 });
 
 test('admin games page has a change log and a requests queue', () => {

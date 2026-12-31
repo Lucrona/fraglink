@@ -8,6 +8,8 @@ const root = path.join(__dirname, '..');
 const read = f => fs.readFileSync(path.join(root, f), 'utf8');
 const app = read('static/assets/app.js');
 const site = read('static/assets/site.css');
+const optd = read('static/assets/option-d.css');
+const home = read('pages/index.html');
 
 const between = (from, to) => {
   const a = app.indexOf(from), b = app.indexOf(to, a);
@@ -64,7 +66,9 @@ test('1: tracked-only games have no imported line and show minutes under an hour
   assert.doesNotMatch(html, /Includes imported|0\.1 h/);
 });
 
-test('2: release dates do not slip a day', () => {
+test('2: every homepage game count updates, and release dates do not slip a day', () => {
+  assert.match(home, /class="lead">Track your playtime across <span data-game-count>10,000\+<\/span> PC games/);
+  assert.equal(home.replace(/<[^>]*data-game-count[^>]*>10,000\+<\//g, '').includes('10,000+'), false);
   const src = between('const sepMonth', '/* Friends\' activity rows');
   const day = (zone, saved, value) => {
     const ctx = { ZONE: zone, SAVED0: saved, Intl, Date };
@@ -85,7 +89,7 @@ test('no page hard-codes the games count outside data-game-count', () => {
     const rest = read('pages/' + f).replace(/<(\w+) data-game-count>10,000\+<\/\1>/g, '');
     assert.doesNotMatch(rest, /\b10[,. ]?000\b|\b10k\b|ten thousand/i, f);
   }
-  assert.match(read('pages/download.html'), /<span data-game-count>10,000\+<\/span> supported games/);
+  assert.match(read('pages/download.html'), /across <span data-game-count>10,000\+<\/span> PC games/);
 });
 
 test('the download page fills the live games count and keeps the fallback if the API fails', async () => {
@@ -116,7 +120,7 @@ test('the download page fills the live games count and keeps the fallback if the
 test('3: game art sits uncropped in a 16:9 frame at every width', () => {
   assert.match(site, /\.gp-art\{[^}]*max-width:320px[^}]*aspect-ratio:16\/9[^}]*overflow:hidden/);
   assert.match(site, /\.gp-art img\{width:100%;height:100%;max-height:none;[^}]*object-fit:contain/);
-  for (const css of [site]) {
+  for (const css of [site, optd]) {
     for (const rule of css.match(/[^{}]*\.gp-art[^{}]*\{[^}]*\}/g) || []) assert.doesNotMatch(rule, /object-fit:cover|height:\d+px/);
   }
 });
@@ -143,6 +147,18 @@ test('4: Show more appears only when the description is cut off', async () => {
   assert.equal(long.more.hidden, true, 'rechecked on resize');
 });
 
+test('5: phones get one pager and untruncated genre text', () => {
+  assert.match(optd, /\.pager \.pginfo-d,\.pager \.pgs-d\{display:none\}/);
+  const rule = optd.match(/\.gsub-m\{display:block[^}]*\}/)[0];
+  assert.match(rule, /white-space:normal;overflow:visible;text-overflow:clip;line-height:1\.35/);
+  assert.match(optd, /\.gname-m a\{min-width:0/);
+  const src = between('const genre = g.genre', 'return `<tr><td class="rk">');
+  const sub = g => vm.runInNewContext(`(g => { ${src} return sub; })`)(g);
+  assert.equal(sub({ genre: 'RPG', plat: 'Windows' }), 'RPG');
+  assert.equal(sub({ genre: 'RPG', plat: 'Linux' }), 'RPG · Linux');
+  assert.equal(sub({ genre: '—', plat: 'Windows' }), 'Windows');
+});
+
 test('6: the News panel never repeats "News" as its source', async () => {
   const news = [{ title: 'Patch', url: '', at: null }];
   for (const src of ['News', ' news ', null]) {
@@ -152,16 +168,23 @@ test('6: the News panel never repeats "News" as its source', async () => {
   assert.match((await renderGame(game({ news, news_source: 'Official news' }))).html, /<span class="more">Official news<\/span>/);
 });
 
+test('7: Games list and grid names and list icons are larger', () => {
+  assert.match(optd, /table\.gl td\.g a,\.gname-m a\{font-size:14px;font-weight:600\}/);
+  assert.match(optd, /table\.gl td\.g \.gi img\.ic,table\.gl td\.g \.gi > \.gi\{width:28px;height:28px/);
+  assert.match(optd, /table\.gl td\.g img\{width:28px !important;height:28px !important\}/);
+  assert.match(site, /\.gcard b\{display:block;font-size:14px;font-weight:600\}/);
+});
+
 test('8: the Playing line links icon and name together, escaped, without nesting', () => {
   const ctx = {
     esc, encodeURIComponent,
     icon: () => '<img src="i.png" alt="">',
-    listenText: () => '', listenChip: () => '', playMins: () => '47 min',
+    listenText: () => '', listenStatusHtml: () => '', playMins: () => '47 min',
   };
   vm.createContext(ctx);
   vm.runInContext([
     app.match(/^const isUnlisted.*$/m)[0],
-    between('function presenceLine', 'function qs('),
+    between('function presenceLine', 'function genreParts'),
     between('function slugifyGame', 'function gameLink'),
   ].join('\n'), ctx);
   const line = p => ctx.presenceLine({ status: 'online', session_started_at: 'x', ...p }, true).html;
@@ -172,5 +195,6 @@ test('8: the Playing line links icon and name together, escaped, without nesting
   // Only the home card and the profile header use it, and neither wraps it in a link.
   assert.equal((app.match(/presenceLine\(/g) || []).length, 3);
   assert.doesNotMatch(app, /<a\b[^>]*>(?:(?!<\/a>)[^`])*\$\{[^}]*(?:presenceHtml|line\.html)/);
-  assert.match(site, /a\.pres-game\{text-decoration:underline/);
+  assert.match(optd, /a\.pres-game:hover \.st-txt\{text-decoration:underline\}/);
+  assert.match(optd, /a\.pres-game:focus-visible\{outline:2px solid var\(--or\);outline-offset:2px/);
 });

@@ -1,14 +1,25 @@
 #!/usr/bin/env python3
 """Build the website into dist/: wrap pages/*.html in layout.html and copy static/.
 Usage: python3 build.py   (no dependencies)"""
-import hashlib, os, re, shutil
+import hashlib, os, re, shutil, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+sys.dont_write_bytecode = True
+from skeleton import PROFILE_SKELETON
+from css_scope import exclude, scope
 DIST = os.path.join(HERE, "dist")
 shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(os.path.join(HERE, "static"), DIST)
+def asset(name):
+    return open(os.path.join(DIST, "assets", name), encoding="utf-8").read()
+# Wider than the phone layout: see css_scope.py. Phones load site.css and option-d.css as they are.
+for name, text in (("desk.css", exclude(asset("site.css")) + "\n" + exclude(asset("option-d.css"))),
+                   ("retro-desk.css", scope(asset("retro.css")))):
+    open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write(text)
+# everything a page loads, as built
 h = hashlib.sha256()
-for f in ("site.css", "app.js", "admin.js"):
-    h.update(open(os.path.join(HERE, "static", "assets", f), "rb").read())
+for f in ("split.css", "site.css", "option-d.css", "desk.css", "retro-desk.css", "app.js", "admin.js", "hero.js", "skel.js"):
+    h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
 # Cloudflare Turnstile site key (public). Widget "Fraglink website": playfraglink.com + beta.
@@ -18,6 +29,7 @@ CANON = "https://playfraglink.com"
 DESC = "Time well played. Fraglink is a small Windows tray app that tracks your hours in every game, whatever launcher it's on."
 # pages search engines may index -> their one canonical address (also in the server's sitemap)
 INDEXABLE = {"home": "/", "download": "/download", "news": None, "privacy": "/privacy", "terms": "/terms", "faq": "/faq", "games": "/games", "changelog": "/changelog", "contact": "/contact", "status": "/status", "media": "/media"}
+LIVE_PAGES = {"home", "profile", "games", "game", "download"}
 OG_IMG = CANON + "/assets/og-card.png"
 def seo_tags(page, title, desc):
     og = (f'<meta property="og:type" content="website">\n<meta property="og:site_name" content="Fraglink">\n'
@@ -30,6 +42,11 @@ def seo_tags(page, title, desc):
     if path is None:  # news.html also serves /news/<post>: no fixed canonical
         return og
     return f'<link rel="canonical" href="{CANON}{path}">\n<meta property="og:url" content="{CANON}{path}">\n' + og
+# One blank row of the games table, repeated for the Games page loading skeleton (one page is 18 rows).
+SKEL_ROW = ('<tr><td class="rk"><span class="sk">00</span></td><td class="g"><div class="gi"><span class="gi ic sk"></span>'
+            '<span class="gname-m"><a class="sk">Game name here</a><span class="gsub-m"><span class="sk">Genre · Windows</span></span></span></div></td>'
+            '<td class="gen"><span class="sk">Genre</span></td><td class="plat"><span class="sk">Windows</span></td>'
+            '<td class="bar"><div class="hb"></div></td><td class="n"><span class="sk">0.0 h</span></td></tr>')
 for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     src = open(os.path.join(HERE, "pages", name)).read()
     m = re.match(r"<!--\s*(.*?)\s*-->\n", src)
@@ -37,10 +54,15 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     meta = {k.strip(): v_.strip() for k, v_ in meta.items()}
     body = src[m.end():] if m else src
     title, desc = meta.get("title", "Fraglink"), meta.get("desc", DESC)
+    # Retro layout on wider screens for every page that isn't the live one there. Home and
+    # Profile mix the two and mark their own retro parts.
+    if meta.get("page") not in LIVE_PAGES:
+        body = f'<div class="retro">\n{body.strip()}\n</div>'
     assert '"' not in title + desc and "<" not in title + desc, name
     out = (layout.replace("{{seo}}", seo_tags(meta.get("page", ""), title, desc)).replace("{{desc}}", desc)
                  .replace("{{title}}", title).replace("{{page}}", meta.get("page", ""))
                  .replace("{{body}}", body.strip()).replace("{{v}}", v)).replace("__SITEKEY__", SITEKEY)
+    out = out.replace("__SKEL_ROWS__", SKEL_ROW * 18).replace("__SKEL_PROFILE__", PROFILE_SKELETON)
     if meta.get("page") in ("privacy", "terms"):  # published legal pages: no "Private preview" strip, even on beta
         out = re.sub(r'<div class="preview-flag">.*?</div></div>\n?', "", out)
     assert "xfire" not in out.lower(), name

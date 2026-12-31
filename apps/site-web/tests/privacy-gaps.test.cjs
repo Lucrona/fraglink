@@ -18,7 +18,6 @@ test('profile milestones follow the achievements payload', () => {
   assert.match(app, /Show my achievements/);
   assert.match(app, /if \(!p\.milestones\)/);
   assert.match(app, /This player isn't sharing milestones/);
-  // the profile panel and its links only exist when the server sent milestones
-  assert.match(app, /const M = p\.milestones;\n  if \(M && Array\.isArray\(M\.items\) && M\.items\.length\) \{/);
-  assert.equal((app.match(/\$\{encodeURIComponent\(p\.handle\)\}\/milestones`/g) || []).length, 1);
+  assert.match(app, /\$\{p\.milestones \? `<a href="\/u\/\$\{encodeURIComponent\(p\.handle\)\}\/milestones"/);
+  assert.match(app, /\$\{ms \? `<section class="card"><div class="ch"><h2>Milestones<\/h2>/);
 });

@@ -1,0 +1,5 @@
+/* Which parts show at which width: the live layout on phones, the retro one on wider screens.
+   The breakpoint is the live phone one. */
+@media (max-width:768px){.r-head,.r-foot,#home-retro{display:none!important}}
+@media not all and (max-width:768px){header.l-only,footer.f-phone,#home-out{display:none!important}}
+.p-lower{display:contents}
