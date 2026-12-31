@@ -47,3 +47,16 @@ test("the signed-in username box matches the live menu", () => {
   assert.match(header, /<button type="button" data-logout>Log out<\/button>/);
   assert.match(header, /esc\(u\.display_name \|\| u\.handle\)/);
 });
+
+test("there is no breadcrumb and one signed-out Home at every width", () => {
+  assert.doesNotMatch(layout + app + read("pages/index.html"), /You are here|ycrumb|flCrumb|home-retro/);
+  assert.doesNotMatch(read("static/assets/split.css"), /home-out/);
+});
+
+test("WoW characters and Milestones keep their live styling inside the retro profile", () => {
+  assert.match(app, /const liveIn = html => html \? `<div class="live-in">/);
+  assert.match(app, /\$\{liveIn\(wowc\)\}\$\{liveIn\(ach\)\}/);
+  const scoper = read("css_scope.py");
+  assert.match(scoper, /OUTSIDE = ":where\(:not\(\.retro \*\),\.live-in,\.live-in \*\)"/);
+  assert.match(scoper, /INSIDE = ":where\(:not\(\.live-in,\.live-in \*\)\)"/);
+});

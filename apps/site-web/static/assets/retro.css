@@ -1968,7 +1968,7 @@ code,kbd,pre,samp{font-family:var(--mono)}
 .nav a{white-space:nowrap}
 .logo{margin-right:10px}
 footer{font-size:13.5px}
-@media (max-width:1180px){.top .search{width:150px}.userpill span[title]{max-width:110px}}
-@media (max-width:980px){.top .wrap{gap:10px}.nav a{padding:0 8px}.logo{margin-right:0}.userpill span[title]{max-width:80px}}
+@media (max-width:1300px){.top .search{width:150px}.userpill span[title]{max-width:110px}}
+@media (max-width:1100px){.top .wrap{gap:10px}.nav a{padding:0 8px}.logo{margin-right:0}.userpill span[title]{max-width:80px}}
 @media (max-width:860px){.logo img{width:132px;height:auto}.nav{gap:0}.nav a{padding:0 6px}}
 .avsizes small{font-size:12.5px}
