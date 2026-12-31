@@ -114,9 +114,9 @@
 
 # ---------------------------------------------------------------------------------------
 # 2. Keep the HQ API closed to the public. Put this in the playfraglink.com block (above
-#    `handle @server`), in the beta block (above `handle /api/*`) and in the `(fraglink)`
-#    snippet used by :80 (above its reverse_proxy). If the live Caddyfile already has
-#    these blocks, keep them as they are. The copy in this repository does not show them.
+#    `handle @server`) and in the beta block (above `handle /api/*`); :80 proxies only
+#    /api/v1/health. If the live Caddyfile already has these blocks, keep them as they are.
+#    The copy in this repository does not show them.
 
 	handle /api/v1/hq/* {
 		respond 404

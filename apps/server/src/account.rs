@@ -733,6 +733,7 @@ async fn set_minor(st: &AppState, uid: Uuid, minor: bool) -> ApiResult<()> {
     .bind(minor)
     .execute(&st.db)
     .await?;
+    crate::home::invalidate_public(st);
     if minor {
         if let Some(h) = sqlx::query_scalar::<_, String>("SELECT handle FROM users WHERE id = $1")
             .bind(uid)
@@ -752,6 +753,7 @@ pub async fn pause_for_age_review(st: &AppState, uid: Uuid) -> ApiResult<()> {
         .bind(uid)
         .execute(&st.db)
         .await?;
+    crate::home::invalidate_public(st);
     sqlx::query(
         "UPDATE auth_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
     )
@@ -940,6 +942,7 @@ async fn hide_game(
             .execute(&st.db)
             .await?;
     }
+    crate::home::invalidate_public(&st);
     crate::presence::push_to_friends(&st, a.user.id, &a.user.handle).await?;
     Ok(Json(json!({ "game_id": id, "hidden": r.hidden })))
 }
@@ -1135,6 +1138,9 @@ pub async fn purge_due(st: &AppState) -> ApiResult<u64> {
     )
     .fetch_all(&st.db)
     .await?;
+    if !ids.is_empty() {
+        crate::home::invalidate_public(st);
+    }
     for id in &ids {
         avatars::remove_files(st, *id);
         tracing::info!(user = %id, "account purged after grace period");

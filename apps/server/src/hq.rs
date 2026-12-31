@@ -92,20 +92,25 @@ pub async fn lift_expired_suspensions(st: &AppState) -> ApiResult<u64> {
     .await?
     .rows_affected();
     if n > 0 {
+        crate::home::invalidate_public(st);
         tracing::info!(accounts = n, "expired suspensions lifted");
     }
     Ok(n)
 }
 
 pub async fn lift_if_expired(st: &AppState, user: Uuid) -> ApiResult<()> {
-    sqlx::query(
+    let n = sqlx::query(
         "UPDATE users SET suspended_at = NULL, suspended_until = NULL, suspend_reason = NULL
          WHERE id = $1 AND suspended_at IS NOT NULL AND suspended_until IS NOT NULL
            AND suspended_until <= now()",
     )
     .bind(user)
     .execute(&st.db)
-    .await?;
+    .await?
+    .rows_affected();
+    if n > 0 {
+        crate::home::invalidate_public(st);
+    }
     Ok(())
 }
 
@@ -1054,6 +1059,9 @@ async fn finish_hq_session(
         .await?;
     }
     tx.commit().await?;
+    if cancelled {
+        crate::home::invalidate_public(st);
+    }
     crate::mfa::new_signin_notice(st, &user, &ctx).await;
     audit_self(
         st,

@@ -113,6 +113,8 @@ pub struct AppState {
     pub realms: Arc<realms::RealmCache>,
     /// Signed-out `GET /api/v1/home` response, short-lived (see `home`).
     pub home_public: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
+    /// Bumped by [`home::invalidate_public`] so an in-flight build is not cached.
+    pub(crate) home_public_gen: Arc<AtomicU64>,
     /// Public `GET /api/v1/games/tab` response, shared for 5 minutes (see `game_pages`).
     pub games_tab: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
     /// Built `GET /api/v1/games/catalogue` body (JSON + gzip + ETag), 5 minutes.
@@ -161,6 +163,7 @@ impl AppState {
             retired: Arc::new(retire::RetireCache::default()),
             realms: Arc::new(realms::RealmCache::default()),
             home_public: Arc::new(std::sync::Mutex::new(None)),
+            home_public_gen: Arc::new(AtomicU64::new(0)),
             games_tab: Arc::new(std::sync::Mutex::new(None)),
             catalogue_cache: Arc::new(Mutex::new(None)),
             catalogue_count: Arc::new(Mutex::new(None)),

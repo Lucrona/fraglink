@@ -444,6 +444,7 @@ async fn web_delete_account(
     {
         return back_err(e.into());
     }
+    crate::home::invalidate_public(&st);
     crate::avatars::remove_files(&st, a.user.id);
     st.hub.kick_revoked(&st.db, a.user.id).await;
     let mut r = Redirect::to("/?msg=Your%20account%20was%20deleted.").into_response();
@@ -458,7 +459,18 @@ struct NextQ {
     err: Option<String>,
 }
 
-fn auth_form(kind: &str, next: &str, err: Option<&str>) -> String {
+/// The bot check, when it's switched on (see [`crate::turnstile`]).
+fn turnstile_widget(st: &AppState) -> String {
+    if st.cfg.turnstile_secret.is_none() {
+        return String::new();
+    }
+    format!(
+        r#"<script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script><div class="cf-turnstile" data-sitekey="{}" data-theme="dark"></div>"#,
+        esc(&st.cfg.turnstile_sitekey)
+    )
+}
+
+fn auth_form(st: &AppState, kind: &str, next: &str, err: Option<&str>) -> String {
     let (title, action, extra, alt) = if kind == "signup" {
         (
             "Create your Fraglink account",
@@ -483,7 +495,7 @@ fn auth_form(kind: &str, next: &str, err: Option<&str>) -> String {
     format!(
         r#"{e}<div class="card"><h1>{title}</h1><form method="post" action="{action}"><input type="hidden" name="next" value="{n}">
 <p><label>Email<br><input name="email" type="email" required autocomplete="email"></label></p>{extra}
-<p><label>Password<br><input name="password" type="password" required minlength="{min}" autocomplete="{ac}"></label></p>{age}<p><button>{title}</button></p></form><p>{alt}</p></div>"#,
+<p><label>Password<br><input name="password" type="password" required minlength="{min}" autocomplete="{ac}"></label></p>{age}{check}<p><button>{title}</button></p></form><p>{alt}</p></div>"#,
         e = err
             .map(|e| format!(r#"<div class="card err">{}</div>"#, esc(e)))
             .unwrap_or_default(),
@@ -493,6 +505,7 @@ fn auth_form(kind: &str, next: &str, err: Option<&str>) -> String {
         } else {
             String::new()
         },
+        check = turnstile_widget(st),
         min = if kind == "signup" { 10 } else { 1 },
         ac = if kind == "signup" {
             "new-password"
@@ -502,18 +515,17 @@ fn auth_form(kind: &str, next: &str, err: Option<&str>) -> String {
     )
 }
 
-async fn signup_page(Query(q): Query<NextQ>) -> Html<String> {
+async fn signup_page(State(st): State<AppState>, Query(q): Query<NextQ>) -> Html<String> {
+    let next = safe_next(q.next.as_deref());
     page(
         "Sign up",
-        &auth_form("signup", &safe_next(q.next.as_deref()), q.err.as_deref()),
+        &auth_form(&st, "signup", &next, q.err.as_deref()),
     )
 }
 
-async fn login_page(Query(q): Query<NextQ>) -> Html<String> {
-    page(
-        "Sign in",
-        &auth_form("login", &safe_next(q.next.as_deref()), q.err.as_deref()),
-    )
+async fn login_page(State(st): State<AppState>, Query(q): Query<NextQ>) -> Html<String> {
+    let next = safe_next(q.next.as_deref());
+    page("Sign in", &auth_form(&st, "login", &next, q.err.as_deref()))
 }
 
 #[derive(Deserialize)]
@@ -527,6 +539,9 @@ struct AuthFormData {
     dob_month: Option<String>,
     #[serde(default)]
     dob_year: Option<String>,
+    /// Added to the form by the Turnstile widget.
+    #[serde(rename = "cf-turnstile-response", default)]
+    cf_turnstile_response: Option<String>,
 }
 
 async fn signup_post(
@@ -544,6 +559,7 @@ async fn signup_post(
     }
     let res = async {
         crate::api::signup_limit(&st, &headers)?;
+        crate::turnstile::check(&st, &headers, f.cf_turnstile_response.as_deref()).await?;
         let birth = auth::parse_birth_date(Some(&dob_ymd(
             f.dob_year.as_deref(),
             f.dob_month.as_deref(),
@@ -557,7 +573,10 @@ async fn signup_post(
             birth,
         )
         .await?;
-        auth::issue_token(&st, u.id, "web", None).await
+        let ctx = crate::geo::ReqCtx::from_headers(&st, &headers);
+        let token = auth::issue_token_ctx(&st, u.id, "web", None, &ctx).await?;
+        crate::account::send_verification(&st, &u).await?;
+        Ok::<_, AppError>(token)
     }
     .await;
     match res {
@@ -582,14 +601,21 @@ async fn login_post(
     }
     let res = async {
         crate::api::login_limit(&st, &headers)?;
+        crate::turnstile::check(&st, &headers, f.cf_turnstile_response.as_deref()).await?;
         let u = auth::check_login(&st, &f.email, &f.password).await?;
-        if crate::mfa::enabled(&st, u.id).await? {
-            return Err(AppError::bad_request(
+        let two_step = || {
+            AppError::bad_request(
                 "mfa_required",
                 "This account uses two-step sign-in. Sign in on the Fraglink website or app instead.",
-            ));
+            )
+        };
+        if crate::mfa::enabled(&st, u.id).await? {
+            return Err(two_step());
         }
-        auth::issue_token(&st, u.id, "web", None).await
+        // same follow-ups as the API: cancels a scheduled deletion, sends the sign-in notice
+        let ctx = crate::geo::ReqCtx::from_headers(&st, &headers);
+        let done = crate::mfa::finish_login(&st, u, "web", None, &ctx).await?;
+        done["token"].as_str().map(String::from).ok_or_else(two_step)
     }
     .await;
     match res {
@@ -647,7 +673,7 @@ async fn pair_page(MaybeUser(u): MaybeUser, Query(q): Query<PairQ>) -> Response 
         &format!(
             r#"<div class="card"><h1>Connect the Fraglink app</h1><p>Signed in as <b>{h}</b>. Check that this code matches the one shown in the Fraglink app, then approve.</p>
 <form method="post" action="/pair"><p><input name="code" class="code" value="{c}" size="10" maxlength="9" required></p><p><button>Approve this device</button></p></form>
-<p><small class="m">Only approve codes you started yourself. The app will then upload the game sessions it tracks (game, start/end, active time). Nothing else leaves your PC.</small></p></div>"#,
+<p><small class="m">Only approve codes you started yourself. Once connected, your hours count while you're signed in and the app is running, and your friends can see what you're playing.</small></p></div>"#,
             h = esc(&a.user.handle),
             c = esc(&code)
         ),
