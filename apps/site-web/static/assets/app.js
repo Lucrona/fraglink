@@ -2897,14 +2897,17 @@ pages.profile = async () => {
     gamesRow = row;
   }
   games = sec("Games", ...gamesArgs);
-  const topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
-  const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
+  let topGames = [], topMax = 1;
   const mpRow = (g, i, week) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${mpSub(g, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / (week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`;
-  const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
+  const mostPlayedCard = () => {
+    topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
+    topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
+    return (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
       <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n mp-week">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
       <tbody>${topGames.map((g, i) => mpRow(g, i, false)).join("")}</tbody>
       <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n mp-week">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
     </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="/u/${encodeURIComponent(p.handle)}/games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`, "mp");
+  };
 
   // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
   let wowc = "";
@@ -2958,10 +2961,8 @@ pages.profile = async () => {
     return html;
   };
   const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
-  const actPreview = activityRows(actCap());
   const actAll = activityRows(null);
-  const actMore = (live ? 1 : 0) + items.length > actCap();
-  const mini = sec("Recent activity", `<div class="act mact">${actPreview || actEmpty}</div>`, actMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
+  const miniCard = () => sec("Recent activity", `<div class="act mact">${activityRows(actCap()) || actEmpty}</div>`, (live ? 1 : 0) + items.length > actCap() ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
   const actFull = sec("Recent activity", `<div class="act mact">${actAll || actEmpty}</div>`, "", "activity");
 
   const friendLine = f => {
@@ -2981,7 +2982,7 @@ pages.profile = async () => {
   const friendCap = () => overviewMobile() ? 5 : 8;
   const friendBody = list => `<div>${list.length ? list.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`;
   const friendHead = self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`;
-  const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
+  const friendsCard = () => Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
   const frFull = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends), friendHead, "", "friends") : "";
   const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG_FIELDS.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
@@ -3090,8 +3091,8 @@ pages.profile = async () => {
   };
 /* retro:end */
   const liveLower = () => `<main class="wrap pbody" data-ptabs>
-    <div class="col-main" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${mostPlayed}${weekCard}${wowc}${ach}</div>
-    <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${mini}${fr}</aside>
+    <div class="col-main" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${mostPlayedCard()}${weekCard}${wowc}${ach}</div>
+    <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${miniCard()}${friendsCard()}</aside>
     <div class="col-main" data-pane="games"${pane !== "games" ? " hidden" : ""}>${games}</div>
     <div class="col-main" data-pane="milestones" hidden>${ach}</div>
     <div class="col-main" data-pane="activity"${pane !== "activity" ? " hidden" : ""}>${actFull}</div>
@@ -3172,13 +3173,14 @@ pages.profile = async () => {
   const onTab = $(".stabs a.on", root);
   if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
   if (wowc) pullFreshWowCards();
-  // Crossing the phone breakpoint swaps the lower half (and its caps); the top stays put.
+  // Crossing the phone breakpoint swaps Overview's lower half (and its caps); the top stays put.
+  // The other tabs look the same at any width, and redrawing would drop their search, sort and page.
   let overviewWasMobile = overviewMobile();
   const onOverviewResize = () => {
     const mobile = overviewMobile();
     if (mobile === overviewWasMobile) return;
     overviewWasMobile = mobile;
-    if (!root.isConnected || !$("[data-lower]", root)) return;
+    if (pane !== "overview" || !root.isConnected || !$("[data-lower]", root)) return;
     drawLower();
     refreshVisibleWow();
   };
@@ -3652,8 +3654,9 @@ pages.settings = async () => {
     try {
       if (k === "name") { const r = await api("/me/display_name", { method: "POST", body: { display_name: v("display_name") } }); u.display_name = r.display_name; keep(); renderHeader(); ok(f, r.changes_left == null ? "Saved." : `Saved. ${r.changes_left} more change${r.changes_left === 1 ? "" : "s"} today.`); }
       else if (k === "about" || k === "rig" || k === "gprefs") {
-        const rig = Object.assign({}, u.rig || {}); if (k === "rig") RIG_FIELDS.forEach(([n]) => { rig[n] = v(n); });
-        const body = { about: k === "about" ? v("about") : u.about, location: k === "about" ? v("location") : u.location, gaming_style: (k === "about" ? v("gaming_style") : u.gaming_style) || null, rig };
+        const body = { about: k === "about" ? v("about") : u.about, location: k === "about" ? v("location") : u.location, gaming_style: (k === "about" ? v("gaming_style") : u.gaming_style) || null };
+        // The server keeps the stored rig when none is sent, so only the rig form sends one.
+        if (k === "rig") body.rig = Object.fromEntries(RIG_FIELDS.map(([n]) => [n, v(n)]));
         if (k === "about") {
           Object.assign(body, { country: v("country"), real_name: v("real_name"), gender: v("gender") });
         }

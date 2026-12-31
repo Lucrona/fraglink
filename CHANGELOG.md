@@ -36,6 +36,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- Saving About or Gaming preferences no longer overwrites newer gaming rig changes.
+- Resizing the window no longer clears your search, filter or page on a profile's Games tab.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
 - Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.

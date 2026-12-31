@@ -235,7 +235,7 @@ footer .sp{margin-left:auto}
 .preview-flag .wrap{padding:4px 16px}
 html.beta-host .preview-flag{display:block} /* the strip only on beta.playfraglink.com */
 
-@media (max-width:980px){ .grid{grid-template-columns:1fr} .top .search{display:none} .feats{grid-template-columns:1fr} }
+@media (max-width:980px){ .grid{grid-template-columns:1fr} .feats{grid-template-columns:1fr} }
 @media (max-width:720px){
   .top .wrap{height:auto;flex-wrap:wrap;gap:8px 10px;padding-top:8px;padding-bottom:0}
   .logo img{height:32px}
@@ -1893,7 +1893,6 @@ tfoot td,.f2 .day,.tools,details.hist summary,.frm>div:nth-of-type(odd){backgrou
 .adm-side a.on{background:var(--elev);color:var(--tx)}
 .search,.in,.f input[type=text],.f input[type=email],.f input[type=password],.f input[type=search],.f select,.f textarea,input.t,select.t,textarea.t,.frm .dob select,.dob select.t,.tzpick select.t,.bn-tools input,.bn-tools select,.bn-add input,.bn-add select,.bn-feat input[type="search"]{background-color:var(--bg2);border-color:var(--line2);color:var(--tx)}
 .f select option{background:var(--bg2);color:var(--tx)}
-.f input:focus,.f select:focus,.f textarea:focus,.search:focus,.in:focus,.frm .dob select:focus{border-color:var(--ln);box-shadow:none}
 .alert,.alert.info{background:var(--bg2);border-color:var(--line2);color:var(--tx)}
 .alert.err{border-color:var(--bad);color:var(--tx)}
 .alert.ok{border-color:var(--online);color:var(--tx)}
@@ -2052,3 +2051,18 @@ tfoot td,details.hist summary,.frm>div:nth-of-type(odd),.frm>label:nth-of-type(o
 .pv3 table.gt th{height:40px;font-family:var(--font);font-size:14px;font-weight:600;letter-spacing:0;text-transform:none}
 .pv3 table.gt th.srt.on{color:var(--or)}
 .pv3 table.gt td a.glink{color:#F1F0ED}
+
+/* Settings > Connections, laid out as live: logo, details, then the buttons on the right */
+.conn{display:grid;grid-template-columns:40px minmax(0,1fr) auto;gap:12px;align-items:start;padding:14px 0;border-bottom:1px solid var(--line)}
+.conn .cl{width:40px;height:40px}
+.conn .cl img,.conn .cl svg{width:28px;height:28px}
+.conn .btn{margin-left:0}
+.conn-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+
+
+/* narrowest desktop header: the player search gives up width so the account menu stays inside the page */
+@media (max-width:800px){.top .right .search{width:120px}}
+
+/* focus rings as live: orange on text fields, grey on text areas and the date of birth lists */
+.f input:focus,.f select:focus,.search:focus,input.in:focus,input.t:focus{outline:none;border-color:rgba(255,255,255,.28);box-shadow:0 0 0 2px rgba(255,148,24,.28)}
+.f textarea:focus,.frm .dob select:focus{outline:none;border-color:rgba(255,255,255,.14);box-shadow:0 0 0 2px rgba(255,255,255,.14)}

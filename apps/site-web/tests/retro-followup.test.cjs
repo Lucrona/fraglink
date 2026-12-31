@@ -1,0 +1,50 @@
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+
+const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
+const app = read("static/assets/app.js");
+const retro = read("static/assets/retro.css");
+const live = read("static/assets/site.css");
+
+test("the desktop header keeps the player search down to the phone layout", () => {
+  assert.doesNotMatch(retro, /\.top \.search\{display:none\}/);
+  assert.match(retro, /@media \(max-width:800px\)\{\.top \.right \.search\{width:120px\}\}/);
+});
+
+test("desktop Connections puts the buttons on the right, as live", () => {
+  for (const rule of [".conn{display:grid;grid-template-columns:40px minmax(0,1fr) auto;",
+    ".conn-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}"]) {
+    assert.ok(live.includes(rule), "live " + rule);
+    assert.ok(retro.includes(rule), "retro " + rule);
+  }
+  assert.ok(retro.includes(".conn .btn{margin-left:0}"));
+});
+
+test("desktop text fields have the live focus ring", () => {
+  const ring = ".f input:focus,.f select:focus,.search:focus,input.in:focus,input.t:focus{outline:none;border-color:rgba(255,255,255,.28);box-shadow:0 0 0 2px rgba(255,148,24,.28)}";
+  assert.ok(live.includes(ring));
+  assert.ok(retro.includes(ring));
+  // after the header search's own border colour, so focus wins
+  assert.ok(retro.indexOf(ring) > retro.indexOf(".top .search{background-color:var(--pn)"));
+});
+
+test("only the rig form sends the rig, so other saves can't overwrite newer rig edits", async () => {
+  const start = app.indexOf('else if (k === "about" || k === "rig" || k === "gprefs") {');
+  const block = app.slice(app.indexOf("{", start) + 1, app.indexOf('else if (k === "tz")', start)).trim().replace(/\}$/, "");
+  const AsyncFunction = (async () => {}).constructor;
+  const save = new AsyncFunction("k", "u", "v", "api", "ok", "f", "RIG_FIELDS", block);
+  for (const form of ["about", "gprefs", "rig"]) {
+    let body;
+    await save(form, { rig: { cpu: "stale" } }, () => "x", async (_, o) => { body = o.body; return {}; }, () => {}, null, [["cpu"], ["gpu"]]);
+    if (form === "rig") assert.deepEqual(body.rig, { cpu: "x", gpu: "x" });
+    else assert.ok(!("rig" in body), form);
+  }
+});
+
+test("resizing redraws only Overview, with caps taken at the new width", () => {
+  assert.match(app, /if \(pane !== "overview" \|\| !root\.isConnected/);
+  const lower = app.slice(app.indexOf("const liveLower = "), app.indexOf("root.innerHTML = `<div class=\"profile\">`"));
+  for (const card of ["mostPlayedCard()", "miniCard()", "friendsCard()"]) assert.ok(lower.includes("${" + card + "}"), card);
+});
