@@ -1,0 +1,21 @@
+/* Subtle blue theme for the live layout on wider screens. Built into desk.css only (build.py),
+   so phones never load it. The retro layout has its own copy at the end of retro.css. */
+:root{--pn:#151A21;--pn-alt:#19202A;--pbd:#303D4D;--phv:#202C39;--phd:linear-gradient(#263444,#18212C)}
+
+/* panels */
+.panel,.card,.steps,.dlsteps .steps,.stats.gp-stats div,.gp-stats-empty,.player,.trend,.art-panel,.nf,.nr,.nc,.yw,.ms-card,.ms-stats div{background-color:var(--pn);border-color:var(--pbd)}
+.ms-card--earned{border-left-color:var(--tier,var(--pbd))}
+.ms-card.closest{border-color:#e0b44a}
+.nf .im,.nr .th{border-color:var(--pbd)}
+.player .r,.art-panel{border-left-color:var(--pbd)}
+
+/* heading bars */
+.panel>h2,.tabpane h3,.bn h3,.bn-sec>h3,.ch,.profile .card .ch,.card.sx>.ch{height:auto;min-height:42px;padding-left:16px;padding-right:16px;background:var(--phd);border-bottom:1px solid var(--pbd);font-family:"Space Grotesk";font-size:16px;font-weight:600;text-transform:none;letter-spacing:0}
+.ch h2,.panel>h2>.tab,.tabpane h3>.tab,.bn h3>.tab,.bn-sec>h3>.tab{font-family:"Space Grotesk";font-size:16px;font-weight:600;letter-spacing:0;text-transform:none}
+
+/* rows */
+tbody tr:hover td,.tt tbody tr:hover td,table.gt tbody tr:hover td,table.gl tbody tr:hover td,table.ct tbody tr:hover td,.qa a:hover{background:var(--phv)}
+table.gt tfoot td,table.ct tfoot td{background:var(--pn-alt)}
+
+/* 20px between columns, 16px between stacked panels */
+.col-main,.col-side,.hcol{gap:16px}

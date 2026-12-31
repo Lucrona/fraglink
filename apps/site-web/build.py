@@ -13,12 +13,13 @@ shutil.copytree(os.path.join(HERE, "static"), DIST)
 def asset(name):
     return open(os.path.join(DIST, "assets", name), encoding="utf-8").read()
 # Wider than the phone layout: see css_scope.py. Phones load site.css and option-d.css as they are.
-for name, text in (("desk.css", exclude(asset("site.css")) + "\n" + exclude(asset("option-d.css"))),
+# desk-theme.css is only for wider screens.
+for name, text in (("desk.css", "\n".join(exclude(asset(f)) for f in ("site.css", "option-d.css", "desk-theme.css"))),
                    ("retro-desk.css", scope(asset("retro.css")))):
     open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write(text)
 # everything a page loads, as built
 h = hashlib.sha256()
-for f in ("split.css", "site.css", "option-d.css", "desk.css", "retro-desk.css", "app.js", "admin.js", "hero.js", "skel.js"):
+for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "app.js", "admin.js", "hero.js", "skel.js"):
     h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()

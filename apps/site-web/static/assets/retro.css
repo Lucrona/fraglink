@@ -1975,3 +1975,71 @@ footer{font-size:13.5px}
 @media (max-width:1100px){.top .wrap{gap:10px}.nav a{padding:0 8px}.logo{margin-right:0}.userpill span[title]{max-width:80px}}
 @media (max-width:860px){.logo img{width:132px;height:auto}.nav{gap:0}.nav a{padding:0 6px}}
 .avsizes small{font-size:12.5px}
+
+/* ========== Subtle blue theme and shared desktop measures ==========
+   The live layout has the same colours in desk-theme.css. */
+:root{--pn:#151A21;--pn-alt:#19202A;--pbd:#303D4D;--phv:#202C39;--phd:linear-gradient(#263444,#18212C)}
+
+/* one 1240px container for header, content and footer; narrow form pages stay centred */
+.wrap,.wrap-ed,.wrap-read,#players,#news.wrap-ed{width:min(1240px,calc(100% - 40px));max-width:none;padding-left:0;padding-right:0}
+.wrap.adm-console{max-width:none}
+.prose p,.prose li{max-width:90ch}
+
+/* header and footer */
+.top,footer{background:linear-gradient(#1C2B3E,#101721);border-color:var(--pbd)}
+.nav a:hover{background:var(--phv)}
+.nav a.on:hover{background:var(--or);color:var(--on-or)}
+.who-menu>button.userpill,.menu,.top .search{background-color:var(--pn);border-color:var(--pbd)}
+.menu a:hover,.menu button:hover{background:var(--phv)}
+footer{border-top:1px solid var(--pbd);color:#B3B5B8;font-size:13.5px}
+footer a,footer .sp{color:#B3B5B8}
+footer .wrap{padding:20px 0}
+.preview-flag .wrap{padding:4px 0}
+.verify-bar .wrap{padding:7px 0}
+
+/* panels */
+.panel,#players .card,.tabpane,.adm-side,.featp,.g-suggest,.conn-pop,.bn-pop,.ms-card,.ms-stats div,.pv3 .panel.sx{background-color:var(--pn);border-color:var(--pbd)}
+.ms-card--earned{border-left-color:var(--tier,var(--pbd))}
+.ms-card.closest{border-color:var(--gold,#E0B44A)}
+
+/* heading bars */
+.panel>h2,.tabpane h3,.bn h3,.bn-sec>h3,#players .card>.ch,.adm-side h3{height:auto;min-height:42px;padding:0;background:var(--phd);border-bottom:1px solid var(--pbd);font-family:var(--head);font-size:16px;font-weight:600;line-height:1.3;text-transform:none;letter-spacing:0;color:var(--tx)}
+.panel>h2>.tab,.tabpane h3>.tab,.bn h3>.tab,.bn-sec>h3>.tab,#players .card>.ch>h2{height:auto;padding:0 16px;background:none;clip-path:none;font-family:var(--head);font-size:16px;font-weight:600;line-height:1.3;color:var(--tx)}
+.adm-side h3{display:flex;align-items:center;padding:0 16px}
+.panel>h2>.more,.panel>h2>.tabs,.panel>h2>.seg,.tabpane h3>.more,.tabpane h3>.bn-view,.bn h3>.bn-view,.bn-sec>h3>.bn-view{height:auto;align-self:center;padding:0 16px 0 8px;font-family:var(--font);font-size:13.5px;line-height:1.3}
+.panel>h2 .more a,.panel>h2 a.more,.pv3 .panel.sx>h2 .more a{color:var(--ln);font-weight:600}
+.panel>h2 .seg{height:28px;margin:0 16px 0 auto;padding:0}
+.panel>h2 .seg button{line-height:26px}
+
+/* rows */
+th,table.gt th,table.pg th,table.gl th,.wu-t th,table.achs th{background:var(--pn-alt)}
+tbody tr:nth-child(odd) td,table.achs tr:nth-child(odd) td{background:var(--pn)}
+tbody tr:nth-child(even) td,table.gt tr:nth-child(even) td,.t2 tr:nth-child(even) td,.bn-row:nth-child(even),.bn-ch:nth-child(even){background:var(--pn-alt)}
+tbody tr:hover td,table.gt tbody tr:hover td,table.gl tbody tr.r:hover td,.flrow:hover,.pgr:hover,.nws a.nw:hover,.nlist a.nrow:hover{background:var(--phv)}
+tfoot td,details.hist summary,.frm>div:nth-of-type(odd),.frm>label:nth-of-type(odd){background:var(--pn-alt)}
+
+/* profile lower half: spacing and readable text */
+.pv3{padding:16px 0 20px;line-height:1.5}
+.pv3 .g2v{column-gap:20px}
+.pv3 .col{gap:14px}
+.pv3 dl.kv,.pv3 dl.rig{line-height:1.5}
+.pv3 dl.kv dt,.pv3 dl.rig dt{font-size:14px;color:#B8C2CE}
+.pv3 dl.kv dd,.pv3 dl.rig dd,.pv3 .about p,.pv3 .gpref-grid .kv dd,.pv3 .details-grid .kv dd{font-size:15px;line-height:1.5;color:#F1F0ED}
+.pv3 .details-grid .kv dt,.pv3 .gpref-grid .kv dt{color:#B8C2CE}
+.pv3 .about h3,.pv3 .gpref h3{font:600 14px/1.5 var(--head);letter-spacing:0;text-transform:none;color:#B8C2CE}
+.pv3 .empty,.pv3 .gpref-empty,.pv3 .mut{font-size:13.5px;color:#A7B1BD}
+.pv3 .mact .ma-row{font-size:15px;line-height:1.5;color:#F1F0ED}
+.pv3 .mact .ma-day,.pv3 .mact .ma-tm{font-size:13px;line-height:1.5;color:#A7B1BD}
+.pv3 .seemore a{font-size:13px}
+.pv3 .flist .nm,.pv3 .flist .gm-st{font-size:15px;line-height:1.5}
+.pv3 .flist .nm{color:#F1F0ED}
+.pv3 .flist .fstate{font-size:13px;line-height:1.5}
+.pv3 .flist .fstate.off{color:#A7B1BD}
+.pv3 .mp .mpt,.pv3 .mpcodes .code b,.pv3 .mpcodes input{font-size:13px;line-height:1.5}
+.pv3 .mp .mpt,.pv3 .mpcodes .code b{color:#A7B1BD}
+
+/* profile Games table */
+.pv3 table.gt td{height:40px;font-family:var(--font);font-size:15px;font-variant-numeric:tabular-nums;color:#F1F0ED}
+.pv3 table.gt th{height:40px;font-family:var(--font);font-size:14px;font-weight:600;letter-spacing:0;text-transform:none}
+.pv3 table.gt th.srt.on{color:var(--or)}
+.pv3 table.gt td a.glink{color:#F1F0ED}
