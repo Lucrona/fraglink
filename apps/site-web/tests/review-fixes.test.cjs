@@ -84,6 +84,39 @@ test('2: every homepage game count updates, and release dates do not slip a day'
   assert.equal(day('America/New_York', null, '2026-12-25'), '25 Dec 2026', 'plain days never shift');
 });
 
+test('no page hard-codes the games count outside data-game-count', () => {
+  for (const f of fs.readdirSync(path.join(root, 'pages'))) {
+    const rest = read('pages/' + f).replace(/<(\w+) data-game-count>10,000\+<\/\1>/g, '');
+    assert.doesNotMatch(rest, /\b10[,. ]?000\b|\b10k\b|ten thousand/i, f);
+  }
+  assert.match(read('pages/download.html'), /across <span data-game-count>10,000\+<\/span> PC games/);
+});
+
+test('the download page fills the live games count and keeps the fallback if the API fails', async () => {
+  const src = between('function showGameCount', 'pages.games = ');
+  const render = async answer => {
+    const count = { textContent: '10,000+' }, asked = [];
+    const ctx = {
+      pages: {}, nf, API: '/api/v1', fillDownload() {},
+      $: () => null,
+      $$: s => s === '[data-game-count]' ? [count] : [],
+      fetch: async url => { asked.push(url); return answer(); },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(src, ctx);
+    await ctx.pages.download();
+    await new Promise(setImmediate);
+    assert.deepEqual(asked, ['/api/v1/games/count']);
+    return count.textContent;
+  };
+  const ok = body => () => ({ ok: true, json: async () => body });
+  assert.equal(await render(ok({ total: 9834 })), '9,834');
+  assert.equal(await render(ok({})), '10,000+');
+  assert.equal(await render(() => ({ ok: false })), '10,000+');
+  assert.equal(await render(() => { throw new Error('offline'); }), '10,000+');
+  assert.equal(await render(() => ({ ok: true, json: async () => { throw new Error('not JSON'); } })), '10,000+');
+});
+
 test('3: game art sits uncropped in a 16:9 frame at every width', () => {
   assert.match(site, /\.gp-art\{[^}]*max-width:320px[^}]*aspect-ratio:16\/9[^}]*overflow:hidden/);
   assert.match(site, /\.gp-art img\{width:100%;height:100%;max-height:none;[^}]*object-fit:contain/);
