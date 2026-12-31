@@ -2962,7 +2962,7 @@ function friendRow(f, opts) {
 pages.friends = async () => {
   if (!requireLogin()) return;
   const root = $("#friends"), msg = $("#msg");
-  const FP = 50, fs = { offset: 0, q: "", show: "all" };
+  const FP = 50, fs = { offset: 0, q: (qs("q") || "").trim().slice(0, 64), show: "all" };
   async function load() {
     let fl, act;
     const qs = new URLSearchParams({ limit: FP, offset: fs.offset, q: fs.q, show: fs.show });
