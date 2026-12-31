@@ -694,11 +694,11 @@ table.newsadm td.t b{display:block}table.newsadm td.t small{color:var(--dim)}tab
 .poll label{display:block;margin:4px 0 1px}.poll .bar{height:7px;border-radius:4px;background:#0b0d10;border:1px solid var(--line2);overflow:hidden}.poll .bar i{display:block;height:100%;background:linear-gradient(#ffd09a,#d9893b)}
 .odo{display:flex;gap:10px;align-items:center}.odo .l{font-size:9px;color:var(--muted);text-transform:uppercase;letter-spacing:.8px;text-align:right;line-height:1.2}
 .odo .d{display:inline-flex;gap:1px;padding:2px;background:#000;border:1px solid #39424e;border-radius:3px;box-shadow:inset 0 1px 3px #000}
-.odo .d i{font:bold 15px/20px "Courier New",monospace;font-style:normal;width:12px;text-align:center;color:#ffb35c;text-shadow:0 0 6px #d9893b;background:linear-gradient(#1a1a1a,#050505 50%,#141414 51%,#060606);border-radius:1px}
+.odo .d i{font:bold 15px/20px var(--mono);font-style:normal;width:12px;text-align:center;color:#ffb35c;text-shadow:0 0 6px #d9893b;background:linear-gradient(#1a1a1a,#050505 50%,#141414 51%,#060606);border-radius:1px}
 .odo .d i.c{width:5px;color:#7a5530;text-shadow:none}.odo .g i{color:#8cf06e;text-shadow:0 0 6px #6fbf5a}
 .hbar{background:linear-gradient(#0b0d10,#14181e);border-bottom:1px solid #000;font-size:11px;color:var(--muted);white-space:nowrap;overflow-x:auto}
 .hbar .wrap{display:flex;align-items:center;padding:4px 16px}.hbar span{padding:0 12px;border-right:1px solid var(--line2)}.hbar span:first-child{padding-left:0}.hbar span:last-child{border:0}
-.hbar b{color:var(--orange);font-family:"Courier New",monospace;font-size:12px}.hbar .on{color:var(--online)}
+.hbar b{color:var(--orange);font-family:var(--mono);font-size:12px}.hbar .on{color:var(--online)}
 .fstat{border-top:1px solid var(--line);background:#0d1014;text-align:center;font-size:12px;color:var(--muted);margin-top:4px}.fstat .wrap{padding:9px 16px}.fstat b{color:var(--orange)}
 @media(max-width:860px){.f2-body{grid-template-columns:1fr}.feat{grid-template-columns:1fr}.tr{grid-template-columns:1fr 1fr}.odo .l{display:none}}
 .f2 .act>span:nth-child(2){flex:1;min-width:0}.f2 .act>span:nth-child(2) img,.f2 .act>span:nth-child(2) .gi{display:inline-block!important;vertical-align:-3px;width:16px!important;height:16px!important;margin:0 2px}

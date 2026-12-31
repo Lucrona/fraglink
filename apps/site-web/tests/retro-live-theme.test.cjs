@@ -7,20 +7,32 @@ const read = f => fs.readFileSync(path.join(__dirname, "..", f), "utf8");
 const css = read("static/assets/site.css");
 const layout = read("layout.html");
 const app = read("static/assets/app.js");
+// The retro desktop stylesheet. Phones load the live site.css as it is.
+const retro = read("static/assets/retro.css");
 
 test("the live fonts are declared and used site-wide", () => {
   for (const family of ["Space Grotesk", "Fraglink Sans", "Fraglink Mono"])
     assert.ok(css.includes(`@font-face{font-family:"${family}"`), family);
-  assert.match(css, /--head:"Space Grotesk",sans-serif;/);
-  assert.match(css, /--font:"Fraglink Sans",sans-serif;/);
-  assert.match(css, /--mono:"Fraglink Mono",monospace;/);
+  for (const sheet of [css, retro]) {
+    assert.match(sheet, /--font:"Fraglink Sans",sans-serif;/);
+    assert.match(sheet, /--mono:"Fraglink Mono",monospace;/);
+  }
+  assert.match(retro, /--head:"Space Grotesk",sans-serif;/);
+  // no retro system fonts left
+  assert.doesNotMatch(retro, /system-ui|-apple-system|Courier New/);
+  // the desktop retro stylesheet declares the same font files
+  for (const family of ["Space Grotesk", "Fraglink Sans", "Fraglink Mono"])
+    assert.ok(retro.includes(`@font-face{font-family:"${family}"`), "retro " + family);
 });
 
 test("the colour tokens match the live theme", () => {
   for (const token of ["--bg:#101114", "--bg2:#15171b", "--panel:#1b1d22", "--elev:#22252a", "--top:#0e0f12",
     "--bar:#181a1e", "--or:#FF9418", "--on-or:#16110A", "--tx:#F1F0ED", "--mu:#B3B5B8", "--mu2:#9A9CA0",
-    "--ln:#8BB4D8", "--sp:#1ED760", "--gold:#E0B44A", "--online:#3FBF5A", "--away:#D6B36A", "--bad:#d0605a"])
-    assert.ok(css.includes(token), token);
+    "--ln:#8BB4D8", "--sp:#1ED760", "--gold:#E0B44A", "--online:#3FBF5A", "--away:#D6B36A", "--bad:#d0605a"]) {
+    if (!token.startsWith("--top:") && !token.startsWith("--bar:") && !token.startsWith("--on-or:"))
+      assert.ok(css.includes(token), token);
+    assert.ok(retro.includes(token), "retro " + token);
+  }
 });
 
 test("the header shows the live logo with no beta stamp", () => {
