@@ -50,6 +50,31 @@ test("only the rig form sends the rig, so other saves can't overwrite newer rig 
   }
 });
 
+test("crossing the phone breakpoint keeps the roster the visitor picked", () => {
+  const between = (a, b) => app.slice(app.indexOf(a), app.indexOf(b, app.indexOf(a)));
+  const src = between("const currentWowFlav = ", "const refreshVisibleWow = ") +
+    between("let overviewWasMobile = ", "if (root._overviewResize)");
+  const run = new Function("root", "$", "$$", "wowOpen", "pane", "overviewMobile", "drawLower", "refreshVisibleWow",
+    src + "return onOverviewResize;");
+  let mobile = false, buttons = [], shown;
+  const draw = () => { // a redraw presses the default roster, Forever
+    buttons = ["wow", "wow_forever"].map(f => ({ dataset: { wflav: f }, pressed: String(f === "wow_forever"),
+      setAttribute(_, v) { this.pressed = v; } }));
+  };
+  const pressed = () => buttons.find(b => b.pressed === "true");
+  const resize = run({ isConnected: true }, q => q === "[data-lower]" ? {} : pressed(), () => buttons,
+    "wow_forever", "overview", () => mobile, draw, () => { shown = pressed().dataset.wflav; });
+  draw();
+  buttons[0].pressed = "true";
+  buttons[1].pressed = "false";
+  for (const width of [true, false]) { // to phone, then back to desktop
+    mobile = width;
+    resize();
+    assert.equal(shown, "wow");
+    assert.deepEqual(buttons.map(b => b.pressed), ["true", "false"]);
+  }
+});
+
 test("resizing redraws only Overview, with caps taken at the new width", () => {
   assert.match(app, /if \(pane !== "overview" \|\| !root\.isConnected/);
   const lower = app.slice(app.indexOf("const liveLower = "), app.indexOf("root.innerHTML = `<div class=\"profile\">`"));

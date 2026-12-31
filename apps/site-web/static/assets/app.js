@@ -3181,7 +3181,9 @@ pages.profile = async () => {
     if (mobile === overviewWasMobile) return;
     overviewWasMobile = mobile;
     if (pane !== "overview" || !root.isConnected || !$("[data-lower]", root)) return;
+    const flav = currentWowFlav(); // the redraw puts the default roster's button back
     drawLower();
+    $$("[data-wflav]", root).forEach(x => x.setAttribute("aria-pressed", x.dataset.wflav === flav ? "true" : "false"));
     refreshVisibleWow();
   };
   if (root._overviewResize) removeEventListener("resize", root._overviewResize);
