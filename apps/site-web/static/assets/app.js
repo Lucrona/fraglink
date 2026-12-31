@@ -654,7 +654,6 @@ async function fillDownload() {
   }
 }
 
-
 /* ---------- live friends (WebSocket with ?token=, 20s poll fallback) ---------- */
 const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [] };
 function onFriendsLive(fn) { LIVE_FRIENDS._onChange.push(fn); }
@@ -1718,12 +1717,8 @@ pages.home = async () => {
     return;
   }
   const news = await loadNewsBundle(h);
-  const showGameCount = n => {
-    if (n == null || n === "") return;
-    $$("[data-game-count]").forEach(el => { el.textContent = nf.format(n); });
-  };
   if (h.game_count != null) showGameCount(h.game_count);
-  else fetch(API + "/games/count").then(r => r.ok ? r.json() : null).then(d => { if (d && d.total != null) showGameCount(d.total); }).catch(() => {});
+  else fetchGameCount();
 
   if (!u) {
     const main = $("#home-out-main");
@@ -1920,8 +1915,18 @@ pages.home = async () => {
   watchWeekCard(inn, weekData, weekCard);
 };
 
+/* Every [data-game-count] keeps its HTML fallback unless a count arrives. */
+function showGameCount(n) {
+  if (n == null || n === "") return;
+  $$("[data-game-count]").forEach(el => { el.textContent = nf.format(n); });
+}
+function fetchGameCount() {
+  fetch(API + "/games/count").then(r => r.ok ? r.json() : null).then(d => { if (d) showGameCount(d.total); }).catch(() => {});
+}
+
 pages.download = async () => {
   fillDownload();
+  fetchGameCount();
   const copyBtn = $("[data-copy-dl]");
   if (copyBtn && !copyBtn._wired) {
     copyBtn._wired = 1;
