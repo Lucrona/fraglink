@@ -1902,6 +1902,9 @@ tfoot td,.f2 .day,.tools,details.hist summary,.frm>div:nth-of-type(odd),.frm>lab
 /* accents */
 .pv3{--gold:#E0B44A}
 .pv3 a,.pv3 .gl,.pv3 a:hover,.pv3 .avlinks .report{color:var(--ln)}
+/* game names are white, as live, not link blue */
+a.glink,.pv3 a.glink,.fr .gm.ingame,.fr .gm.ingame a.glink,.flist .gm-st:not(.listen),.pgr .nm{color:var(--tx)}
+a.glink:hover,.pv3 a.glink:hover,.fr .gm.ingame a.glink:hover{color:#fff;text-decoration:underline}
 .pv3 a.btn,.pv3 .ph .acts a.btn{color:var(--tx)}
 .pv3 a.btn.dl,.pv3 a.btn.pri{color:var(--on-or)}
 .kick,.car-t figcaption,.fstat .fun,.ycrumb li::before,:is(.faq,.faq-page) summary::before{color:var(--mu2)}
