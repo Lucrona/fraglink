@@ -45,16 +45,6 @@ import /etc/caddy/beta-gate.caddy
 	vars @cf_edge fraglink_real_ip {http.request.header.CF-Connecting-IP}
 }
 
-# Used by :80, which clients reach directly: CF-Connecting-IP is client-controlled there.
-(fraglink) {
-	encode gzip
-	import updates_files
-	import stable_installer
-	reverse_proxy 127.0.0.1:8787 {
-		header_up X-Real-IP {remote_host}
-	}
-}
-
 # Website security headers (playfraglink.com and beta). HSTS: one year, this host only, no preload
 # (raise or preload later once it's been fine for a while). CSP: scripts only from us, Cloudflare
 # Turnstile and Wowhead tooltips, plus the one inline script in apps/site-web/layout.html (its
@@ -288,11 +278,23 @@ http://playfraglink.com, http://www.playfraglink.com {
 	redir https://playfraglink.com{uri} permanent
 }
 
-# Plain HTTP on the IP: KEEP. dev.9/dev.10 clients have http://119.42.54.86 baked in
-# (API, websocket, updates). Catches every other HTTP request too, as before.
+# Plain HTTP on the IP (and any other plain-HTTP host) redirects to the website, except:
+# - /updates/*: KEEP. dev.9/dev.10 installs have http://119.42.54.86 baked in and update from here.
+# - /api/v1/health: the uptime monitor's fallback.
+# Clients reach this directly, so X-Real-IP is the peer's address.
 :80 {
-	# the bare IP is for old app builds only, never for search engines
+	# the bare IP is never for search engines
 	header X-Robots-Tag "noindex, nofollow"
-	import fraglink
+	encode gzip
+	import updates_files
+	handle /api/v1/health {
+		reverse_proxy 127.0.0.1:8787 {
+			header_up X-Real-IP {remote_host}
+		}
+	}
+	# inside `handle`: a bare `redir` would run before the blocks above
+	handle {
+		redir https://playfraglink.com{uri} 308
+	}
 	import updates_log updates-ip.log
 }

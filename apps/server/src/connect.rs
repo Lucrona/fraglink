@@ -48,8 +48,6 @@ struct Pending {
     user: Uuid,
     handle: String,
     provider: String,
-    /// Where the link was started from (`limit_ip` form).
-    ip: String,
     at: Instant,
     /// The provider's answer, held while the user confirms (see [`finish`]).
     answer: Option<HashMap<String, String>>,
@@ -185,7 +183,6 @@ async fn start(
                 user: a.user.id,
                 handle: a.user.handle.clone(),
                 provider: provider.clone(),
-                ip: crate::limit_ip(&crate::client_ip(&headers)),
                 at: Instant::now(),
                 answer: None,
             },
@@ -246,12 +243,11 @@ async fn finish(
     if provider == "steam" && q.get("openid.return_to") != Some(&steam_ret) {
         return back(&st, "connect_error=expired");
     }
-    // Is this the person who started it? The same browser (cookie) or, for the desktop
-    // app (which opens a browser that never saw the cookie), the same address. Otherwise
-    // someone may have been sent another account's link, so say whose it is and ask.
+    // Only the browser that started the link (cookie) finishes it directly. Any other one,
+    // such as the browser the desktop app opens, is shown whose account it is and asked.
     let same_browser =
         crate::auth::cookie_value(&headers, STATE_COOKIE).as_deref() == Some(state.as_str());
-    if !same_browser && p.ip != crate::limit_ip(&crate::client_ip(&headers)) {
+    if !same_browser {
         return ask(p, q);
     }
     complete(&st, p.user, &provider, &q).await

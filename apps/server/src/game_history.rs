@@ -527,7 +527,7 @@ pub fn invalidate_catalogue(st: &AppState) {
     st.catalogue_gen.fetch_add(1, Ordering::AcqRel);
     *cache = None;
     *st.catalogue_count.lock().unwrap_or_else(|e| e.into_inner()) = None;
-    *st.home_public.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    crate::home::invalidate_public(st);
     *st.games_tab.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 

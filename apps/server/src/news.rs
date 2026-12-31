@@ -347,9 +347,16 @@ struct PageQ {
     q: Option<String>,
 }
 
+/// Highest page number served; keeps the row offset in range.
+const MAX_PAGE: i64 = 10_000;
+
+fn page_number(requested: Option<i64>) -> i64 {
+    requested.unwrap_or(1).clamp(1, MAX_PAGE)
+}
+
 async fn page(st: &AppState, q: &PageQ, public: bool) -> ApiResult<Value> {
     let per = q.per.unwrap_or(10).clamp(1, 50);
-    let pg = q.page.unwrap_or(1).max(1);
+    let pg = page_number(q.page);
     let search =
         q.q.as_deref()
             .map(str::trim)
@@ -735,6 +742,16 @@ async fn remove(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn page_number_stays_in_range() {
+        use super::{page_number, MAX_PAGE};
+        assert_eq!(page_number(None), 1);
+        assert_eq!(page_number(Some(i64::MIN)), 1);
+        assert_eq!(page_number(Some(0)), 1);
+        assert_eq!(page_number(Some(7)), 7);
+        assert_eq!(page_number(Some(i64::MAX)), MAX_PAGE);
+    }
+
     #[test]
     fn slugs_and_excerpts() {
         assert_eq!(

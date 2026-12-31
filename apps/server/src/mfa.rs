@@ -181,14 +181,18 @@ fn bad_code() -> AppError {
 
 /// A completed sign-in cancels a scheduled account deletion.
 pub(crate) async fn cancel_deletion(st: &AppState, user: Uuid) -> ApiResult<bool> {
-    Ok(sqlx::query(
+    let cancelled = sqlx::query(
         "UPDATE users SET delete_after = NULL WHERE id = $1 AND delete_after IS NOT NULL",
     )
     .bind(user)
     .execute(&st.db)
     .await?
     .rows_affected()
-        > 0)
+        > 0;
+    if cancelled {
+        crate::home::invalidate_public(st);
+    }
+    Ok(cancelled)
 }
 
 /// After a correct password: with MFA on, a short-lived ticket for the second step;

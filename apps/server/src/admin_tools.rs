@@ -1225,6 +1225,7 @@ async fn user_delete(
         .bind(id)
         .execute(&st.db)
         .await?;
+    crate::home::invalidate_public(&st);
     st.hub.kick(id);
     crate::avatars::remove_files(&st, id);
     audit(

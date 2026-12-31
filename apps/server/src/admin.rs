@@ -1988,6 +1988,7 @@ async fn ban(
         })
         .execute(&st.db)
         .await?;
+    crate::home::invalidate_public(&st);
     let n = sign_out_everywhere(&st, id).await?;
     audit(
         &st,
@@ -2131,6 +2132,7 @@ async fn unban(
     .bind(id)
     .fetch_one(&st.db)
     .await?;
+    crate::home::invalidate_public(&st);
     audit(
         &st,
         &s,
@@ -2201,6 +2203,7 @@ async fn suspend(
     })
     .execute(&st.db)
     .await?;
+    crate::home::invalidate_public(&st);
     let n = sign_out_everywhere(&st, id).await?;
     audit(
         &st,
@@ -2235,6 +2238,7 @@ async fn unsuspend(
     let Some((until, reason)) = before else {
         return Err(bad("not_suspended", "This account isn't suspended."));
     };
+    crate::home::invalidate_public(&st);
     audit(
         &st,
         &s,
@@ -2325,6 +2329,7 @@ async fn age_review_clear(
             "This account isn't paused for an age check.",
         ));
     };
+    crate::home::invalidate_public(&st);
     audit(
         &st,
         &s,
@@ -2379,6 +2384,7 @@ async fn set_birth_date(
     .bind(was_minor)
     .execute(&st.db)
     .await?;
+    crate::home::invalidate_public(&st);
     audit(
         &st,
         &s,
@@ -4751,6 +4757,7 @@ async fn set_test(
         .bind(r.value)
         .execute(&st.db)
         .await?;
+    crate::home::invalidate_public(&st);
     audit(
         &st,
         &s,

@@ -18,6 +18,7 @@ use axum::{Json, Router};
 use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant, SystemTime};
 use uuid::Uuid;
 
@@ -133,6 +134,30 @@ pub(crate) async fn had_app(st: &AppState, user: Uuid) -> ApiResult<bool> {
     .await?)
 }
 
+/// Drop the cached signed-out home page. Call it after saving any change to who may appear
+/// there. A build that started before the call is not cached.
+pub fn invalidate_public(st: &AppState) {
+    let mut slot = st.home_public.lock().unwrap_or_else(|e| e.into_inner());
+    st.home_public_gen.fetch_add(1, Ordering::AcqRel);
+    *slot = None;
+}
+
+/// Read before building the signed-out page, then pass to [`store_public`].
+pub fn public_generation(st: &AppState) -> u64 {
+    st.home_public_gen.load(Ordering::Acquire)
+}
+
+/// Cache the signed-out page unless it was invalidated since `started` was read.
+pub fn store_public(st: &AppState, started: u64, v: &Value) -> bool {
+    // the lock is shared with invalidate_public, so the check and the store are one step
+    let mut slot = st.home_public.lock().unwrap_or_else(|e| e.into_inner());
+    if public_generation(st) != started {
+        return false;
+    }
+    *slot = Some((Instant::now(), v.clone()));
+    true
+}
+
 /// Signed out, the page is cached and its "this week" figures use the default timezone
 /// (Australia/Sydney); signed in, they use the viewer's zone ([`crate::week::zone`]: saved,
 /// else `?tz=`, else Sydney), like `/home/week`.
@@ -155,11 +180,11 @@ async fn home(
         }
     }
     // read before building: an edit made meanwhile must not be cached over
-    let started_gen = crate::game_history::catalogue_build_generation(&st);
+    let started_gen = public_generation(&st);
     let tz = crate::week::zone(&st, viewer, viewer.and(q.tz.as_deref())).await;
     let v = build(&st, viewer, &tz).await?;
     if viewer.is_none() {
-        crate::game_history::store_public_if_current(&st, &st.home_public, started_gen, &v);
+        store_public(&st, started_gen, &v);
     }
     Ok(Json(v))
 }

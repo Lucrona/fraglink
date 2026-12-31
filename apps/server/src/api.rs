@@ -398,6 +398,7 @@ async fn delete_me(
     .bind(a.user.id)
     .fetch_one(&st.db)
     .await?;
+    crate::home::invalidate_public(&st);
     sqlx::query(
         "UPDATE auth_tokens SET revoked_at = now() WHERE user_id = $1 AND revoked_at IS NULL",
     )
@@ -1594,6 +1595,7 @@ async fn set_privacy(
     .bind(r.show_adult_publicly)
     .fetch_one(&st.db)
     .await?;
+    crate::home::invalidate_public(&st);
     crate::sig::forget(&a.user.handle);
     // live lists: what this player sees, and what their friends see of them
     if r.show_adult_games.is_some() {

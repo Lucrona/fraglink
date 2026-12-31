@@ -48,6 +48,9 @@ pub struct Config {
     pub steam_store_url: Option<String>,
     /// `TURNSTILE_SECRET`: Cloudflare Turnstile secret. Unset = no bot check (local, tests).
     pub turnstile_secret: Option<String>,
+    /// `FRAGLINK_TURNSTILE_SITEKEY`: public Turnstile site key for the server's sign-in and
+    /// sign-up forms (default: the website's, as in `apps/site-web/build.py`).
+    pub turnstile_sitekey: String,
     /// `TURNSTILE_VERIFY_URL` (default Cloudflare's siteverify).
     pub turnstile_verify_url: String,
     /// `FRAGLINK_MAIL=on` sends email (with a provider key, see `mailer`); anything else only logs it.
@@ -120,6 +123,8 @@ pub struct Config {
     pub github_api_base: String,
 }
 
+const DEFAULT_TURNSTILE_SITEKEY: &str = "0x4AAAAAAFUF0sKGuaUYzQ8H";
+
 /// `/office/<something>/`, safe to put in a `Set-Cookie` header.
 fn valid_hq_cookie_path(p: &str) -> bool {
     p.len() > "/office//".len()
@@ -185,6 +190,8 @@ impl Config {
                 None => Some("https://store.steampowered.com".into()),
             },
             turnstile_secret: var("TURNSTILE_SECRET"),
+            turnstile_sitekey: var("FRAGLINK_TURNSTILE_SITEKEY")
+                .unwrap_or_else(|| DEFAULT_TURNSTILE_SITEKEY.into()),
             turnstile_verify_url: var("TURNSTILE_VERIFY_URL").unwrap_or_else(|| {
                 "https://challenges.cloudflare.com/turnstile/v0/siteverify".into()
             }),
@@ -312,6 +319,7 @@ impl Config {
             detectable_url: "http://127.0.0.1:9/detectable".into(),
             steam_store_url: None,
             turnstile_secret: None,
+            turnstile_sitekey: DEFAULT_TURNSTILE_SITEKEY.into(),
             turnstile_verify_url: "http://127.0.0.1:9/siteverify".into(),
             mail_enabled: false,
             steam_art_cdn: "http://127.0.0.1:9/apps".into(),

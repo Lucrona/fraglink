@@ -1408,7 +1408,7 @@ function newsSrc(src) {
     ? `src="${esc(src)}.webp" data-orig="${esc(src)}"` : `src="${esc(src)}"`;
 }
 function newsThumb(src) {
-  return src ? `<img ${newsSrc(src)} alt="" data-news-fallback>` : `<span class="news-fallback" aria-hidden="true"></span>`;
+  return src ? `<img ${newsSrc(src)} alt="" loading="lazy" data-news-fallback>` : `<span class="news-fallback" aria-hidden="true"></span>`;
 }
 function changelogHeadline(e) {
   if (e && e.area === "App" && e.version) return "Fraglink " + e.version;
