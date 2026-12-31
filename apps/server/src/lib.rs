@@ -53,6 +53,7 @@ pub mod merge_preview;
 pub mod merge_suggest;
 pub mod mfa;
 pub mod milestones;
+pub mod name_safety;
 pub mod names;
 pub mod news;
 pub mod paging;

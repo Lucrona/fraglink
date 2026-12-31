@@ -30,6 +30,9 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+unicode-normalization = "0.1"
+unicode-properties = "0.1"
+unicode-security = "0.1"
 url = "2"
 uuid = { version = "1", features = ["v4", "serde"] }
 hmac = "0.12"
