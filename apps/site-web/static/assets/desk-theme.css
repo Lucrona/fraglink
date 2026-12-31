@@ -22,5 +22,5 @@ table.gt tfoot td,table.ct tfoot td{background:var(--pn-alt)}
 
 /* the profile chart card shares its class name with the featured player's .week block */
 .card.sx.week{margin-top:0;padding-top:0}
-/* keep the last panel off the footer */
-.games-page{padding-bottom:20px}
+/* keep the last panel off the footer; two classes, to beat option-d.css main.wrap{padding-bottom:0} */
+.wrap.games-page{padding-bottom:20px}

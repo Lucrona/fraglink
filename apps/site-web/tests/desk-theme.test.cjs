@@ -19,3 +19,9 @@ test("the wide-screen theme is built into desk.css and never loaded by phones", 
   assert.match(read("build.py"), /"desk-theme\.css"/);
   assert.doesNotMatch(read("layout.html"), /desk-theme/);
 });
+
+test("the Games pages keep their last panel off the footer", () => {
+  // .games-page alone loses to option-d.css main.wrap{padding-bottom:0}
+  assert.match(read("static/assets/desk-theme.css"), /^\.wrap\.games-page\{padding-bottom:20px\}/m);
+  for (const f of ["pages/games.html", "pages/games-one.html"]) assert.match(read(f), /class="wrap [^"]*\bgames-page\b/);
+});
