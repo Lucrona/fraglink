@@ -2,19 +2,15 @@
 import json, os, re, subprocess
 from urllib.parse import quote
 
+from changes import apply, git, scan, staged
+
 repo = os.environ["GITHUB_REPOSITORY"]
 branch = os.environ["WORK_BRANCH"]
 base = os.environ["BASE_SHA"]
 issue = os.environ["ISSUE_NUMBER"]
 existing = os.environ.get("EXISTING_PR", "")
 tmp = os.environ["RUNNER_TEMP"]
-
-def git(*args, env=None):
-    p = subprocess.run(["git", "-c", "core.hooksPath=/dev/null", *args],
-                       text=True, capture_output=True, env=env, errors="replace")
-    if p.returncode:
-        raise SystemExit(p.stderr or p.stdout)
-    return p.stdout
+auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]
 
 def gh(*args):
     p = subprocess.run(["gh", *args], text=True, capture_output=True)
@@ -28,41 +24,43 @@ def comment(n, body):
         f.write(body)
     gh("api", f"repos/{repo}/issues/{n}/comments", "-F", f"body=@{path}")
 
-if not re.fullmatch(r"claude/issue-\d+-\d+-\d+", branch):
-    raise SystemExit("Refusing to publish to a branch outside this pipeline.")
+def verify_target():
+    """Check the coding job's outputs against the event and the GitHub API."""
+    match = re.fullmatch(r"claude/issue-(\d+)-(\d+)-(\d+)", branch)
+    if not match or match.group(1) != issue:
+        raise SystemExit("Refusing to publish to a branch outside this pipeline.")
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise SystemExit("Refusing to publish: invalid base commit.")
+    with open(os.environ["GITHUB_EVENT_PATH"]) as f:
+        trigger = json.load(f)["issue"]
+    on_pr = "pull_request" in trigger
+    if str(trigger["number"]) != (existing if on_pr else issue):
+        raise SystemExit("Refusing to publish: the target does not match the triggering event.")
 
-result = json.loads(os.environ.get("CLAUDE_RESULT") or "{}")
-summary = (result.get("summary") or "").strip()
-testing = (result.get("testing") or "").strip()
+    if existing:
+        if not re.fullmatch(r"\d+", existing):
+            raise SystemExit("Refusing to publish: invalid pull request number.")
+        pr = json.loads(gh("api", f"repos/{repo}/pulls/{existing}"))
+        head_repo = pr["head"].get("repo") or {}
+        if (pr["state"] != "open" or head_repo.get("full_name") != repo or pr["base"]["ref"] != "main"
+                or pr["user"]["login"] != "github-actions[bot]" or pr["head"]["ref"] != branch):
+            raise SystemExit("Refusing to publish: not an open pull request created by this pipeline.")
+        # Fetch the pull request head, which is the commit the changes build on.
+        git(*auth, "fetch", "origin", f"refs/heads/{branch}")
+        if git("rev-parse", "FETCH_HEAD").strip() != base:
+            raise SystemExit("Refusing to publish: the pull request branch changed during the run.")
+    else:
+        # A new branch is named after this run and starts from a commit on main.
+        if (on_pr or match.group(2) != os.environ["GITHUB_RUN_ID"]
+                or int(match.group(3)) > int(os.environ["GITHUB_RUN_ATTEMPT"])):
+            raise SystemExit("Refusing to publish: the branch does not belong to this run.")
+        git(*auth, "fetch", "origin", "refs/heads/main")
+        git("merge-base", "--is-ancestor", base, "FETCH_HEAD")
 
-# Compare the working tree with the starting commit, even if Claude committed locally.
-env = dict(os.environ)
-env["GIT_INDEX_FILE"] = os.path.join(tmp, "claude-index")
-git("read-tree", base, env=env)
-git("add", "-A", "--", ".", env=env)
-
-def names():
-    return [p for p in git("diff", "--cached", "--no-renames", "--name-only", "-z", base, env=env).split("\0") if p]
-
-tracked_before = set(git("ls-tree", "-r", "--name-only", "-z", base).split("\0"))
-for p in names():
-    if p not in tracked_before and (p == "sim-export" or p.startswith("sim-export/") or p.startswith("sim-export.")):
-        git("rm", "--cached", "-q", "--", p, env=env)
-changed = names()
-
-secrets = [s for s in (os.environ.get("CLAUDE_TOKEN", ""), os.environ.get("GH_TOKEN", "")) if s]
-patterns = [
-    r"sk-ant-[A-Za-z0-9_-]{20,}",
-    r"gh[pousr]_[A-Za-z0-9]{30,}",
-    r"github_pat_[A-Za-z0-9_]{30,}",
-    r"-----BEGIN (?:RSA |EC |OPENSSH |DSA |ENCRYPTED )?PRIVATE KEY-----",
-]
-
-def has_secret(text):
-    return any(s in text for s in secrets) or any(re.search(p, text) for p in patterns)
-
-if has_secret(summary + "\n" + testing):
-    raise SystemExit("Refusing to publish: Claude's summary may contain a secret.")
+verify_target()
+env, summary, testing = apply(os.path.join(tmp, "claude-changes"), base)
+changed = [path for path, _, _, _ in staged(base, env)]
+scan(base, env, summary, testing)
 
 run_url = f"{os.environ['GITHUB_SERVER_URL']}/{repo}/actions/runs/{os.environ['GITHUB_RUN_ID']}"
 
@@ -70,25 +68,6 @@ if not changed:
     comment(existing or issue, "Claude Code finished without changing any files." +
             (f"\n\n{summary}" if summary else "") + f"\n\n[Workflow run]({run_url})")
     raise SystemExit("No changes were produced.")
-
-for p in changed:
-    if p.startswith(".github/"):
-        raise SystemExit(f"Refusing to publish a change to GitHub automation: {p}")
-    name = os.path.basename(p)
-    if name == ".env" or (name.startswith(".env.") and name not in (".env.example", ".env.sample")):
-        raise SystemExit(f"Refusing to publish an environment file: {p}")
-
-    # Check complete contents, including files treated as binary by git.
-    blob = subprocess.run(["git", "cat-file", "-p", f":{p}"], capture_output=True, env=env)
-    if blob.returncode == 0:
-        content = blob.stdout.decode("utf-8", errors="replace")
-        if any(s in content for s in secrets):
-            raise SystemExit(f"Refusing to publish: changes in {p} may contain a secret.")
-
-diff = git("diff", "--cached", "--no-ext-diff", "--no-textconv", "--unified=0", base, env=env)
-added = "\n".join(line for line in diff.splitlines() if line.startswith("+") and not line.startswith("+++"))
-if has_secret(added):
-    raise SystemExit("Refusing to publish: the changes may contain a secret.")
 
 tree = git("write-tree", env=env).strip()
 issue_data = json.loads(gh("api", f"repos/{repo}/issues/{issue}"))
@@ -103,8 +82,7 @@ cenv.update({
 })
 commit = git("commit-tree", tree, "-p", base, "-m", f"{title} (#{issue})", env=cenv).strip()
 
-git("-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential",
-    "push", "origin", f"{commit}:refs/heads/{branch}")
+git(*auth, "push", "origin", f"{commit}:refs/heads/{branch}")
 
 details = summary or "Changes:\n" + "\n".join(f"- {p}" for p in changed)
 if testing:
