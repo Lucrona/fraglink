@@ -1950,3 +1950,6 @@ tfoot td,.f2 .day,.tools,details.hist summary,.frm>div:nth-of-type(odd),.frm>lab
 #players .card>.ch>h2{padding:0 12px;margin:0;border:0;display:flex;align-items:center}
 #news.wrap-ed>.head{padding:20px 0 14px}
 #wu-shell{padding:0 16px}
+
+/* username dropdown text, as live (the retro header sets 13px) */
+.who-menu .menu,.who-menu .menu a,.who-menu .menu button{font-size:15px;line-height:1.5}
