@@ -245,6 +245,83 @@ pub async fn public_banner_game(st: &AppState, handle: &str) -> ApiResult<Option
     Ok(ids.into_iter().find(|g| named.contains_key(g)))
 }
 
+/// Games named in a profile's HTML.
+const SUMMARY_GAMES: usize = 10;
+
+/// What the profile API tells a signed-out visitor, cut down to what the page's HTML says.
+pub struct PublicSummary {
+    pub handle: String,
+    pub display_name: String,
+    pub member_since: DateTime<Utc>,
+    /// `None` when the owner doesn't show their games.
+    pub games: Option<PublicGames>,
+}
+
+pub struct PublicGames {
+    pub total_min: i64,
+    /// `(game_id, public name, minutes)`, most played first.
+    pub top: Vec<(String, String, i64)>,
+}
+
+/// The signed-out view of an indexable profile, or `None` if it isn't one (any more). The
+/// same rules as [`profile`] with no viewer; `tests/ssr.rs` holds the two together. The
+/// caller has already checked the public profiles switch ([`crate::seo::profile_seo`]).
+pub async fn public_summary(st: &AppState, handle: &str) -> ApiResult<Option<PublicSummary>> {
+    // the indexable conditions again, in the query that reads the name, so a profile that
+    // just went private says nothing
+    let row: Option<(Uuid, String, String, DateTime<Utc>, Value)> = sqlx::query_as(concat!(
+        "SELECT u.id, u.handle, u.display_name, u.created_at, u.privacy FROM users u
+         WHERE lower(u.handle) = lower($1) AND ",
+        crate::seo::indexable!()
+    ))
+    .bind(handle)
+    .fetch_optional(&st.db)
+    .await?;
+    let Some((id, handle, display_name, member_since, privacy)) = row else {
+        return Ok(None);
+    };
+    let games = if crate::account::shows(&privacy, "games") {
+        let totals_hidden = crate::account::hidden_games(st, id).await?;
+        let mut hidden = crate::game_flags::hidden_for(st, None, id).await?;
+        // any 18+ game at all, however its hours got here
+        hidden.extend(crate::game_flags::adult_ids(st).await?);
+        let rows: Vec<(String, i64)> = sqlx::query_as(
+            "SELECT game_id, display_min FROM user_game_stats
+             WHERE user_id = $1 ORDER BY display_min DESC, name",
+        )
+        .bind(id)
+        .fetch_all(&st.db)
+        .await?;
+        let total_min: i64 = rows
+            .iter()
+            .filter(|(g, _)| !totals_hidden.contains(g))
+            .map(|(_, m)| m)
+            .sum();
+        // a few spares, for games with no public name
+        let candidates: Vec<(String, i64)> = rows
+            .into_iter()
+            .filter(|(g, m)| *m > 0 && !totals_hidden.contains(g) && !hidden.contains(g))
+            .take(SUMMARY_GAMES * 3)
+            .collect();
+        let ids: Vec<String> = candidates.iter().map(|c| c.0.clone()).collect();
+        let named = names::public_names(st, &ids).await?;
+        let top = candidates
+            .into_iter()
+            .filter_map(|(g, m)| named.get(&g).cloned().map(|n| (g, n, m)))
+            .take(SUMMARY_GAMES)
+            .collect();
+        Some(PublicGames { total_min, top })
+    } else {
+        None
+    };
+    Ok(Some(PublicSummary {
+        handle,
+        display_name,
+        member_since,
+        games,
+    }))
+}
+
 /// Up to 5 earlier nicknames, newest first, without the current one or repeats.
 pub async fn previous_names(st: &AppState, user: Uuid, current: &str) -> ApiResult<Vec<String>> {
     let rows: Vec<String> = sqlx::query_scalar(
