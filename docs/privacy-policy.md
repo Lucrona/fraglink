@@ -1,6 +1,6 @@
 # Privacy Policy
 
-Last updated 31 December 2026
+Last updated 1 January 2027
 
 Fraglink is a small, independent project that helps you track your game hours and see what your friends are playing. This page explains, in plain words, what we collect, why, who can see it and what you can do about it.
 
@@ -93,8 +93,7 @@ Verified linked accounts can show on your profile with their name and icon. If y
 
 ## Cookies and browser storage
 
-- **Signing in.** The website keeps you signed in with a sign-in token stored in your browser (local storage), for 30 days.
-- **The `fl_session` cookie.** Signing the app in through your browser, signing in through Steam, and some older pages use one sign-in cookie, `fl_session` (HttpOnly, lasts 30 days).
+- **Signing in.** The website keeps you signed in with one secure sign-in cookie, `fl_session` (HttpOnly, lasts 30 days), plus a small `fl_signed_in` cookie that only tells the page you're signed in. The app's browser sign-in and Steam sign-in use the same cookie.
 - **Small notes in your browser session,** like remembering that you closed a banner.
 - **Sign-up age check.** If sign-up is refused because you're under 13, your browser stores a note for 24 hours that stops the form being tried again straight away.
 - No advertising, analytics or tracking cookies, and no tracking pixels.
