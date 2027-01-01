@@ -348,11 +348,12 @@ fn tray_menu(app: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         v.iter().map(|b| b.as_ref()).collect()
     }
     // Launch: installed games A-Z, then Detect Games
-    let mut games: Vec<(String, String)> = commands::catalog_now(&app.state::<AppState>())
-        .into_iter()
-        .filter(|g| g.installed && g.can_launch && !g.excluded)
-        .map(|g| (g.name, g.id))
-        .collect();
+    let mut installed = commands::catalog_now(&app.state::<AppState>());
+    installed.retain(|g| g.installed && g.can_launch && !g.excluded);
+    // only 40 fit: the games played most recently keep their place in a big library
+    installed.sort_by_key(|g| std::cmp::Reverse(g.last_played));
+    installed.truncate(40);
+    let mut games: Vec<(String, String)> = installed.into_iter().map(|g| (g.name, g.id)).collect();
     games.sort_by_key(|g| g.0.to_lowercase());
     let mut launch: Vec<Item> = Vec::new();
     if games.is_empty() {

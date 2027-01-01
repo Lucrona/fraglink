@@ -182,6 +182,11 @@ pub fn slug(name: &str) -> String {
     s.trim_end_matches('-').chars().take(48).collect()
 }
 
+/// A launcher record id (`ubisoft:...`, `ea:...`), not a manual tag.
+fn is_store_row(id: &str) -> bool {
+    id.contains(':') && !id.starts_with("manual:") && !id.starts_with("steam:")
+}
+
 impl Engine {
     pub fn new(store: Store, env: Box<dyn Environment>, day: DayFn) -> Result<Self> {
         let detector = Detector::new(SignatureDb::builtin(), SteamIndex::default());
@@ -244,6 +249,22 @@ impl Engine {
     pub fn reload_rules(&mut self) -> Result<()> {
         self.detector.tags = self.tracker.store.manual_tags()?;
         self.detector.excluded_games = self.tracker.store.excluded_game_ids()?;
+        // "Don't track" saved under an older id of a Steam game (e.g. `steam:1167630`
+        // before the game list gave it `teardown`) still applies under its current id.
+        let mut carried = Vec::new();
+        for r in self.tracker.store.list_games().unwrap_or_default() {
+            if !r.excluded {
+                continue;
+            }
+            let appid = r
+                .steam_appid
+                .or_else(|| r.id.strip_prefix("steam:").and_then(|a| a.parse().ok()));
+            if let Some(a) = appid {
+                carried.push(self.detector.steam_id(a));
+            }
+            carried.push(self.detector.overrides.resolve(&r.id).to_string());
+        }
+        self.detector.excluded_games.extend(carried);
         self.detector.excluded_exes = self.tracker.store.excluded_exes()?;
         // an excluded game must not come back through a pinned identity
         let excluded = &self.detector.excluded_games;
@@ -271,6 +292,10 @@ impl Engine {
     /// Swap in a newer detectable list (downloaded by the app).
     pub fn set_detectable(&mut self, db: crate::detectable::DetectableDb) {
         self.detector.detectable = std::sync::Arc::new(db);
+        // game ids may have changed: keep "Don't track" on the current ids
+        if let Err(e) = self.reload_rules() {
+            log::warn!("reload detection rules after game list update: {e:#}");
+        }
     }
 
     /// Swap in newer override rules (downloaded by the app).
@@ -284,6 +309,9 @@ impl Engine {
             }
         }
         self.detector.overrides = o;
+        if let Err(e) = self.reload_rules() {
+            log::warn!("reload detection rules after override update: {e:#}");
+        }
     }
 
     /// Display name from the override rules (staff renames), if any.
@@ -677,16 +705,70 @@ impl Engine {
             .unwrap_or_else(|| game_id.to_string());
         if !self.tracker.store.set_game_excluded(game_id, excluded)? {
             // not in the games table yet (e.g. from the signature list): add it first
-            let sig_name = self
-                .detector
+            let det = &self.detector;
+            let appid = det
+                .steam
+                .apps()
+                .iter()
+                .map(|a| a.appid)
+                .find(|a| det.steam_id(*a) == game_id);
+            let known_name = det
                 .sigs
                 .get(game_id)
                 .map(|g| g.name.clone())
+                .or_else(|| appid.map(|a| det.steam_name(a)))
                 .unwrap_or(name);
             self.tracker
                 .store
-                .upsert_game(game_id, &sig_name, "signature", None, now)?;
+                .upsert_game(game_id, &known_name, "signature", appid, now)?;
             self.tracker.store.set_game_excluded(game_id, excluded)?;
+        }
+        if !excluded {
+            // also lift "Don't track" saved earlier under an older id of the same Steam game
+            let det = &self.detector;
+            for r in self.tracker.store.list_games()? {
+                if !r.excluded || r.id == game_id {
+                    continue;
+                }
+                let appid = r
+                    .steam_appid
+                    .or_else(|| r.id.strip_prefix("steam:").and_then(|a| a.parse().ok()));
+                // a Ubisoft / EA record of the same install, folded in by its folder
+                let same_folder = is_store_row(&r.id) && {
+                    let settings = self.tracker.store.all_settings().unwrap_or_default();
+                    let paths: Vec<String> = ["game_path:", "exe_path:"]
+                        .iter()
+                        .filter_map(|k| settings.get(&format!("{k}{}", r.id)).cloned())
+                        .chain(
+                            det.libs
+                                .games()
+                                .iter()
+                                .filter(|g| g.fallback_id() == r.id)
+                                .map(|g| g.install_dir.clone()),
+                        )
+                        .collect();
+                    det.steam.apps().iter().any(|a| {
+                        det.steam_id(a.appid) == game_id
+                            && paths.iter().any(|p| {
+                                let n = crate::signatures::normalize_path(p);
+                                let n = n.strip_prefix("//?/").unwrap_or(&n).to_string();
+                                let n = format!("{}/", n.trim_end_matches('/'));
+                                let d = crate::signatures::normalize_path(
+                                    &crate::catalog::display_dir(&a.dir),
+                                );
+                                let d = d.strip_prefix("//?/").unwrap_or(&d).to_string();
+                                n.starts_with(&a.prefix)
+                                    || n.starts_with(&format!("{}/", d.trim_end_matches('/')))
+                            })
+                    })
+                };
+                let same = appid.is_some_and(|a| det.steam_id(a) == game_id)
+                    || det.overrides.resolve(&r.id) == game_id
+                    || same_folder;
+                if same {
+                    self.tracker.store.set_game_excluded(&r.id, false)?;
+                }
+            }
         }
         if excluded {
             self.tracker

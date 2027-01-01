@@ -1044,19 +1044,22 @@ pub async fn avatar_images(
 pub(crate) fn catalog_now(state: &AppState) -> Vec<catalog::Entry> {
     // catalog::build looks for exes on disk: copy its inputs and let go of the
     // engine lock first, so a slow disk never freezes the tracker or the window
-    let (sigs, steam, libs, games, settings) = {
+    let (det, games, settings) = {
         let e = state.engine.lock_ok();
         (
-            e.detector.sigs.clone(),
-            e.detector.steam.clone(),
-            e.detector.libs.clone(),
+            e.detector.clone(),
             e.tracker.store.list_games().unwrap_or_default(),
             e.tracker.store.all_settings().unwrap_or_default(),
         )
     };
-    let out = catalog::build(&sigs, &steam, &libs, &games, &settings);
+    let mut out = catalog::build(&det.sigs, &det.steam, &det.libs, &games, &settings);
+    catalog::add_steam_apps(&mut out, &det, &games, &settings);
     let e = state.engine.lock_ok();
     let mut out = catalog::merge_dupes(out, &e.detector.overrides);
+    // folding entries can change installed / source / path, so decide Launch again
+    for g in out.iter_mut() {
+        g.can_launch = g.installed && catalog::launch_for(g, &det.libs).is_some();
+    }
     // staff renames (override rules) win over the bundled signature names
     for g in out.iter_mut() {
         g.verified = e.detector.overrides.verified_tick(&g.id, g.verified);

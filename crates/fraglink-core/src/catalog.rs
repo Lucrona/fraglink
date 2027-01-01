@@ -1,8 +1,9 @@
 //! The game list behind Options > Games and Tools > Launch: every known game,
 //! whether it looks installed on this PC, where, and how to start it.
 
+use crate::detector::Detector;
 use crate::libraries::{InstalledGame, Launcher, LibraryIndex};
-use crate::signatures::SignatureDb;
+use crate::signatures::{normalize_path, SignatureDb};
 use crate::steam::SteamIndex;
 use crate::store::GameRow;
 use serde::Serialize;
@@ -277,6 +278,112 @@ pub fn build(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     out
+}
+
+/// Adds the installed Steam games [`build`] has no entry for (not in the
+/// signatures, never launched), under the id the detector will give them, so
+/// per-game settings and hours stay put. Run it between `build` and
+/// [`merge_dupes`].
+pub fn add_steam_apps(
+    out: &mut Vec<Entry>,
+    det: &Detector,
+    games: &[GameRow],
+    settings: &BTreeMap<String, String>,
+) {
+    let set = |k: &str, id: &str| {
+        settings
+            .get(&format!("{k}{id}"))
+            .cloned()
+            .filter(|v| !v.is_empty())
+    };
+    // Reversed: of two apps sharing a folder, detection picks the last one.
+    for app in det.steam.apps().iter().rev().filter(|a| a.installed) {
+        let id = det.steam_id(app.appid);
+        // Compare in the same form as the entry paths: on Windows display_dir()
+        // resolves the real casing (and 8.3 short names) of the folder.
+        let app_prefix = {
+            let d = normalize_path(&display_dir(&app.dir));
+            let d = d.strip_prefix("//?/").unwrap_or(&d).to_string();
+            format!("{}/", d.trim_end_matches('/'))
+        };
+        let inside = |e: &Entry| {
+            [e.game_path.as_deref(), Some(e.detect_path.as_str())]
+                .into_iter()
+                .flatten()
+                .any(|p| {
+                    let p = normalize_path(p);
+                    let p = p.strip_prefix("//?/").unwrap_or(&p).to_string();
+                    let p = format!("{}/", p.trim_end_matches('/'));
+                    p.starts_with(&app.prefix) || p.starts_with(&app_prefix)
+                })
+        };
+        // The same install under a store id detection no longer uses: an old
+        // `steam:` row, or a Ubisoft / EA record of a game bought on Steam.
+        let stale = |e: &Entry| {
+            if e.id.starts_with("steam:") {
+                e.steam_appid == Some(app.appid)
+            } else {
+                is_store_id(&e.id) && !e.id.starts_with("manual:") && inside(e)
+            }
+        };
+        let own = out.iter().position(|e| e.id == id);
+        // "Don't track" saved under an older id of this Steam app
+        let excluded_before = games.iter().any(|r| {
+            r.excluded
+                && (r.steam_appid == Some(app.appid)
+                    || r.id == format!("steam:{}", app.appid)
+                    || det.overrides.resolve(&r.id) == id)
+        });
+        if own.is_none()
+            && out.iter().any(|e| {
+                e.installed && !stale(e) && (e.steam_appid == Some(app.appid) || inside(e))
+            })
+        {
+            continue;
+        }
+        let mut new = match own {
+            Some(i) => out.remove(i),
+            None => Entry {
+                name: det.steam_name(app.appid),
+                genre: None,
+                installed: false,
+                source: String::new(),
+                steam_appid: None,
+                game_path: set(PATH_KEY, &id),
+                detect_path: String::new(),
+                launch_args: set(ARGS_KEY, &id).unwrap_or_default(),
+                excluded: false,
+                can_launch: false,
+                total_seconds: 0,
+                last_played: None,
+                verified: false,
+                id,
+            },
+        };
+        // new, or e.g. excluded before its first run: a local row without an app id
+        if !new.installed {
+            new.installed = true;
+            new.source = "steam".into();
+            new.steam_appid = Some(app.appid);
+        }
+        let mut i = 0;
+        while i < out.len() {
+            if stale(&out[i]) {
+                let old = out.remove(i);
+                // "Don't track" set under the old id still shows as excluded here
+                absorb(&mut new, old);
+            } else {
+                i += 1;
+            }
+        }
+        // the Steam folder only when neither this id nor a folded old id has a saved path
+        if new.installed && new.source == "steam" && new.game_path.is_none() {
+            new.game_path = Some(display_dir(&app.dir));
+        }
+        new.excluded |= excluded_before;
+        new.can_launch = launch_for(&new, &det.libs).is_some();
+        out.push(new);
+    }
 }
 
 /// Folder key for comparing install paths (case, slashes, trailing separator).
