@@ -53,6 +53,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.
 - Release dates on the website no longer show a day early.
+- The Your week card on Home shows the desktop app version you are running, not an older one.
 - Game page artwork shows the whole picture instead of being cropped.
 - Game pages with no stats yet show one short note, and Show more appears only when there is more to read.
 - The Games list on phones shows one set of page buttons, full genre names, and larger game names and icons.

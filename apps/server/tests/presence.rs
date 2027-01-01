@@ -745,3 +745,92 @@ async fn client_known(app: &axum::Router, token: &str, path: &str) -> bool {
     };
     client["known"].as_bool().expect("client.known")
 }
+
+/// `client.version` as `/home/week` reports it, checked to match `/home`.
+async fn client_version(app: &axum::Router, token: &str) -> Value {
+    let week = api(app, "GET", "/api/v1/home/week", Some(token), None).await;
+    assert_eq!(week.status, axum::http::StatusCode::OK, "{}", week.text);
+    let version = week.json()["client"]["version"].clone();
+    let home = api(app, "GET", "/api/v1/home", Some(token), None).await;
+    assert_eq!(
+        home.json()["me"]["client"]["version"],
+        version,
+        "{}",
+        home.text
+    );
+    version
+}
+
+async fn set_device(pool: &PgPool, id: uuid::Uuid, version: Option<&str>, minutes_ago: i32) {
+    sqlx::query(
+        "UPDATE auth_tokens SET app_version = $2,
+         last_used_at = now() - make_interval(mins => $3) WHERE id = $1",
+    )
+    .bind(id)
+    .bind(version)
+    .bind(minutes_ago)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// The version shown is the one on the app's most recently used sign-in, not the one stamped
+/// on an old session; sessions answer only when that sign-in has none.
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn desktop_client_version_prefers_the_device_sign_in(pool: PgPool) {
+    let app = fraglink_server::router(state(pool.clone()));
+    let web = signup(&app, "ver@example.com", "veruser").await;
+    assert_eq!(client_version(&app, &web).await, Value::Null);
+
+    pair(&app, &web).await;
+    pair(&app, &web).await;
+    let ids: Vec<uuid::Uuid> =
+        sqlx::query_scalar("SELECT id FROM auth_tokens WHERE kind = 'device' ORDER BY created_at")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let (first, second) = (ids[0], ids[1]);
+    sqlx::query(
+        "INSERT INTO games(id, name) VALUES('cs2', 'Counter-Strike 2') ON CONFLICT DO NOTHING",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO sessions(id, user_id, game_id, started_at, ended_at, duration_s, client_version)
+         SELECT gen_random_uuid(), id, 'cs2', now() - interval '90 days',
+                now() - interval '90 days' + interval '1 hour', 3600, '0.2.0-11'
+         FROM users WHERE handle = 'veruser'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    set_device(&pool, first, Some("0.3.0-beta.9"), 60).await;
+    set_device(&pool, second, Some("0.3.0-beta.12"), 10).await;
+    assert_eq!(client_version(&app, &web).await, "0.3.0-beta.12");
+
+    // last use decides, not which sign-in was made last
+    set_device(&pool, first, Some("0.3.0-beta.9"), 1).await;
+    assert_eq!(client_version(&app, &web).await, "0.3.0-beta.9");
+
+    // a removed device no longer counts
+    sqlx::query("UPDATE auth_tokens SET revoked_at = now() WHERE id = $1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(client_version(&app, &web).await, "0.3.0-beta.12");
+
+    // the current device never reported a version: the session's, not another device's
+    set_device(&pool, second, None, 10).await;
+    assert_eq!(client_version(&app, &web).await, "0.2.0-11");
+
+    // no device left: the session's
+    set_device(&pool, second, Some("0.3.0-beta.12"), 10).await;
+    sqlx::query("UPDATE auth_tokens SET revoked_at = now() WHERE kind = 'device'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(client_version(&app, &web).await, "0.2.0-11");
+}
