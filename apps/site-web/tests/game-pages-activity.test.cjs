@@ -26,7 +26,7 @@ function panel(name, data) {
     dateFmt: { format: () => '21 Dec' }, fullDate: { format: () => '21 Dec 2001' },
   };
   vm.createContext(ctx);
-  vm.runInContext(between('const clock = iso', 'function hideYourActivity'), ctx);
+  vm.runInContext(between('const clock = iso', 'let yaAsked'), ctx);
   return ctx.yourActivityHtml(name, data);
 }
 const mine = extra => ({

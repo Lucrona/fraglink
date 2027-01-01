@@ -63,7 +63,7 @@ test('presence weights are scoped to the profile header, and 600 only to a playi
 test('short September is "Sep"; long month, weekday, year and time zone are unchanged', () => {
   const ctx = { Intl, ZONE: 'Australia/Sydney' };
   vm.createContext(ctx);
-  vm.runInContext(between('const sepMonth', 'const dayFmt'), ctx);
+  vm.runInContext(between('const sepMonth', 'let dayFmt'), ctx);
   const run = code => vm.runInContext(code, ctx);
   assert.equal(run('sepMonth("29 Sept 2026")'), '29 Sep 2026');
   assert.equal(run('sepMonth("Tuesday 29 September 2026")'), 'Tuesday 29 September 2026');
