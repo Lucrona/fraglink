@@ -243,8 +243,7 @@ pub async fn inspect(st: &AppState, game_id: &str, name: &str) -> ApiResult<Cata
         .map(GameOverride::listing)
         .unwrap_or_default();
     let row: Option<(Option<String>, Option<String>, Option<Value>)> = sqlx::query_as(
-        "SELECT details_json->>'type', details_json->>'name',
-                details_json->'content_descriptors'->'ids'
+        "SELECT store_type, store_name, store_descriptor_ids
          FROM game_feed_cache
          WHERE game_id = $1 AND details_json IS NOT NULL",
     )
@@ -274,8 +273,7 @@ pub async fn load_store_signals(
     st: &AppState,
 ) -> ApiResult<std::collections::HashMap<String, StoreSignals>> {
     let rows: Vec<(String, Option<String>, Option<String>, Option<Value>)> = sqlx::query_as(
-        "SELECT game_id, details_json->>'type', details_json->>'name',
-                details_json->'content_descriptors'->'ids'
+        "SELECT game_id, store_type, store_name, store_descriptor_ids
          FROM game_feed_cache
          WHERE details_json IS NOT NULL",
     )

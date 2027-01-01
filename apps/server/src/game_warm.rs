@@ -203,10 +203,12 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
         Option<DateTime<Utc>>,
         i32,
         Option<String>,
+        Option<String>,
         Option<serde_json::Value>,
     )> = sqlx::query_as(
         "SELECT game_id, details_ok, details_fetched_at, details_fail_count,
-                news_ok, news_fetched_at, news_fail_count, details_kind, details_json
+                news_ok, news_fetched_at, news_fail_count, details_kind,
+                payload_kind, payload_wiki_rev
          FROM game_feed_cache",
     )
     .fetch_all(&st.db)
@@ -221,11 +223,12 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
             Option<DateTime<Utc>>,
             i32,
             Option<String>,
+            Option<String>,
             Option<serde_json::Value>,
         ),
     > = cache
         .into_iter()
-        .map(|(id, a, b, c, d, e, f, g, h)| (id, (a, b, c, d, e, f, g, h)))
+        .map(|(id, a, b, c, d, e, f, g, h, i)| (id, (a, b, c, d, e, f, g, h, i)))
         .collect();
 
     let meta: Vec<(String, Option<String>)> =
@@ -252,17 +255,8 @@ pub async fn rebuild_queue(st: &AppState) -> anyhow::Result<usize> {
         let admin = meta.get(&g.id).and_then(|s| s.as_deref());
         let cached = cache.get(&g.id).cloned();
         let wiki_stale = cached.as_ref().is_some_and(|c| {
-            let wiki = c.6.as_deref() == Some("wiki")
-                || c.7
-                    .as_ref()
-                    .and_then(|v| v.get("kind"))
-                    .and_then(|k| k.as_str())
-                    == Some("wiki");
-            wiki && c.0 == Some(true)
-                && !c
-                    .7
-                    .as_ref()
-                    .is_some_and(crate::game_wiki::wiki_payload_current)
+            let wiki = c.6.as_deref() == Some("wiki") || c.7.as_deref() == Some("wiki");
+            wiki && c.0 == Some(true) && !crate::game_wiki::wiki_rev_current(c.8.as_ref())
         });
         let row = cached.map(|c| CacheTimes::from_row((c.0, c.1, c.2, c.3, c.4, c.5)));
         let due = if wiki_stale {
