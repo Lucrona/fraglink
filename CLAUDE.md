@@ -1,5 +1,7 @@
 # Fraglink
 
+Read and follow [AGENTS.md](AGENTS.md), including its Lessons and Review guidelines sections.
+
 Fraglink is a gaming hours tracker: a Windows tray app, a Rust server and the website
 [playfraglink.com](https://playfraglink.com). It tracks play time across launchers and shows
 friends who is online and what they're playing. Slogan: **"Time well played."**
