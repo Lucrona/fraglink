@@ -24,6 +24,7 @@ pub const RECENT_LIMIT: i64 = 80;
 pub fn routes() -> Router<AppState> {
     Router::new()
         .route("/api/v1/users/{handle}/profile", get(profile))
+        .route("/api/v1/users/{handle}/presence", get(live_presence))
         .route("/api/v1/me/display_name", post(set_display_name))
         .route("/api/v1/users/{handle}/report", post(report_profile))
 }
@@ -264,6 +265,123 @@ pub async fn previous_names(st: &AppState, user: Uuid, current: &str) -> ApiResu
     Ok(out)
 }
 
+fn not_found() -> AppError {
+    AppError::new(
+        StatusCode::NOT_FOUND,
+        "user_not_found",
+        "No Fraglink user with that name.",
+    )
+}
+
+/// Who `handle` is, when `viewer` may open their profile at all.
+async fn open_profile(
+    st: &AppState,
+    viewer: Option<Uuid>,
+    handle: &str,
+) -> ApiResult<friends::Person> {
+    let p = friends::find_visible(st, viewer, handle).await?;
+    if viewer == Some(p.id) {
+        return Ok(p);
+    }
+    // Admin > Site settings > Public profiles off: only yourself and friends
+    if !crate::features::on(st, "public_profiles").await {
+        let friend = match viewer {
+            Some(v) => friends::are_friends(st, v, p.id).await?,
+            None => false,
+        };
+        if !friend {
+            return Err(AppError::new(
+                StatusCode::FORBIDDEN,
+                "feature_off",
+                "Profiles are only visible to friends right now.",
+            ));
+        }
+    }
+    if let Some(me) = viewer {
+        let blocked: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM blocks WHERE (blocker = $1 AND blocked = $2) OR (blocker = $2 AND blocked = $1))",
+        )
+        .bind(me)
+        .bind(p.id)
+        .fetch_one(&st.db)
+        .await?;
+        if blocked {
+            return Err(not_found());
+        }
+    }
+    Ok(p)
+}
+
+/// The presence a profile shows: invisible is offline, hidden and 18+ games (`hidden`)
+/// are left out, and so is any game when the owner doesn't show what they're playing.
+async fn shown_presence(
+    st: &AppState,
+    user: Uuid,
+    is_self: bool,
+    show_game: bool,
+    hidden: &[String],
+) -> ApiResult<presence::PresenceView> {
+    let mut v = if is_self {
+        let mut v = presence::visible_presence(st, user)
+            .await?
+            .unwrap_or_else(presence::PresenceView::offline);
+        presence::apply_own_name(st, user, &mut v).await?;
+        v
+    } else {
+        presence::presence_for_others(st, user).await?
+    };
+    if !show_game || v.game_id.as_ref().is_some_and(|g| hidden.contains(g)) {
+        presence::strip_game(&mut v);
+    }
+    Ok(v)
+}
+
+/// `GET /api/v1/users/{handle}/presence`: just the profile's status line, for the open page
+/// to keep it current. Same rules as the profile itself; `presence` is null wherever the
+/// profile would show none (a private profile to anyone but friends).
+async fn live_presence(
+    State(st): State<AppState>,
+    m: MaybeUser,
+    headers: HeaderMap,
+    Path(handle): Path<String>,
+) -> ApiResult<Json<Value>> {
+    let viewer = m.0.as_ref().map(|a| a.user.id);
+    let key = viewer
+        .map(|v| v.to_string())
+        .unwrap_or_else(|| crate::limit_ip(&crate::client_ip(&headers)));
+    // an open page asks twice a minute
+    st.rate_limit(
+        format!("presence:{key}"),
+        300,
+        std::time::Duration::from_secs(600),
+    )?;
+    let p = open_profile(&st, viewer, &handle).await?;
+    let is_self = viewer == Some(p.id);
+    let (public, privacy, closed): (bool, Value, bool) = sqlx::query_as(
+        "SELECT public_profile, privacy, delete_after IS NOT NULL OR age_review_at IS NOT NULL
+         FROM users WHERE id = $1",
+    )
+    .bind(p.id)
+    .fetch_one(&st.db)
+    .await?;
+    if closed && !is_self {
+        return Err(not_found());
+    }
+    let full = is_self
+        || public
+        || match viewer {
+            Some(v) => friends::are_friends(&st, v, p.id).await?,
+            None => false,
+        };
+    if !full {
+        return Ok(Json(json!({ "presence": null })));
+    }
+    let show_game = is_self || crate::account::shows(&privacy, "now_playing");
+    let hidden = crate::game_flags::hidden_for(&st, viewer, p.id).await?;
+    let v = shown_presence(&st, p.id, is_self, show_game, &hidden).await?;
+    Ok(Json(json!({ "presence": v })))
+}
+
 async fn profile(
     State(st): State<AppState>,
     m: MaybeUser,
@@ -282,43 +400,10 @@ async fn profile(
         240,
         std::time::Duration::from_secs(600),
     )?;
-    let not_found = || {
-        AppError::new(
-            StatusCode::NOT_FOUND,
-            "user_not_found",
-            "No Fraglink user with that name.",
-        )
-    };
-    let p = friends::find_visible(&st, viewer, &handle).await?;
+    let p = open_profile(&st, viewer, &handle).await?;
     let is_self = viewer == Some(p.id);
-    // Admin > Site settings > Public profiles off: only yourself and friends
-    if !is_self && !crate::features::on(&st, "public_profiles").await {
-        let friend = match viewer {
-            Some(v) => friends::are_friends(&st, v, p.id).await?,
-            None => false,
-        };
-        if !friend {
-            return Err(AppError::new(
-                StatusCode::FORBIDDEN,
-                "feature_off",
-                "Profiles are only visible to friends right now.",
-            ));
-        }
-    }
     // test accounts never show in friend counts, grids or events on profiles
     let test_handles = friends::test_handles(&st).await?;
-    if let (Some(me), false) = (viewer, is_self) {
-        let blocked: bool = sqlx::query_scalar(
-            "SELECT EXISTS(SELECT 1 FROM blocks WHERE (blocker = $1 AND blocked = $2) OR (blocker = $2 AND blocked = $1))",
-        )
-        .bind(me)
-        .bind(p.id)
-        .fetch_one(&st.db)
-        .await?;
-        if blocked {
-            return Err(not_found());
-        }
-    }
     type Extra = (
         DateTime<Utc>,
         bool,
@@ -427,7 +512,6 @@ async fn profile(
     }
     // Per-feature switches apply to everyone but the owner.
     let show = |k: &str| is_self || crate::account::shows(&privacy, k);
-    let can_see_presence = true;
     let show_game = show("now_playing");
     let can_see_games = show("games");
     let can_see_history = is_self || shares;
@@ -447,24 +531,7 @@ async fn profile(
         crate::account::hidden_games(&st, p.id).await?
     };
 
-    let presence = if can_see_presence {
-        let mut v = if is_self {
-            let mut v = presence::visible_presence(&st, p.id)
-                .await?
-                .unwrap_or_else(presence::PresenceView::offline);
-            presence::apply_own_name(&st, p.id, &mut v).await?;
-            v
-        } else {
-            presence::presence_for_others(&st, p.id).await?
-        };
-        if !show_game || v.game_id.as_ref().is_some_and(|g| hidden.contains(g)) {
-            presence::strip_game(&mut v);
-        }
-        Some(v)
-    } else {
-        None
-    };
-
+    let presence = Some(shown_presence(&st, p.id, is_self, show_game, &hidden).await?);
     let (mut games, mut recent) = (Vec::new(), Vec::new());
     let (mut total_min, mut min_7d, mut tenths_7d) = (0i64, 0i64, 0i64);
     let mut week_label = None;
