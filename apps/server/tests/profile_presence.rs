@@ -149,7 +149,14 @@ async fn hide_game_and_now_playing_push_live_updates_to_friends(pool: PgPool) {
     let alice = signup(&app, "pp-a@example.com", "alice").await;
     let bob = signup(&app, "pp-b@example.com", "bob").await;
     for (token, other) in [(&alice, "bob"), (&bob, "alice")] {
-        api(&app, "POST", "/api/v1/friends/request", Some(token), Some(json!({ "handle": other }))).await;
+        api(
+            &app,
+            "POST",
+            "/api/v1/friends/request",
+            Some(token),
+            Some(json!({ "handle": other })),
+        )
+        .await;
     }
     sql(
         &pool,
