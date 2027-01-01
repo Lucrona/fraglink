@@ -37,8 +37,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Profile: flush Playing or Listening to line, linked Steam / Battle.net / Discord / Spotify icons, Recent activity up to 12 rows, and a 46-milestone trophy case.
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 - Past 7 days chart and Miniprofile are more compact.
+- Friends' status dots pulse while they're in a game.
+- Save buttons now show when they're saving and when your changes are saved.
+- Animations on profiles and Home are easier to notice.
+- Text in game tables and across the website is larger and easier to read.
+- Cleaner Most played and Recent activity on profiles.
+- Gaming preferences now appear above Recent activity on profiles.
+- Home has more compact game lists without session details.
 
 ### Fixes
+- Friends on profiles now show whether they're online, away or offline.
+- The Friends page now shows status with the same dot and text used elsewhere.
 - Saving About or Gaming preferences no longer overwrites newer gaming rig changes.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
 - Store buttons and Show more on game pages are spaced and centred properly.

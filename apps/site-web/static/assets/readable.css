@@ -1,0 +1,121 @@
+/* Shared presence indicators and readable type across desktop and phone layouts. */
+body{--fp-ring:#151A21}
+@media (max-width:768px){body{--fp-ring:#1b1d22}}
+html body .fp-avatar{position:relative;display:inline-flex;flex:none;align-items:center;justify-content:center;overflow:visible}
+html body .favl.fp-avatar{display:flex;overflow:visible}
+html body .fr > .fp-avatar{width:30px;height:30px}
+html body .fr .fp-avatar > .av,html body .fr .fp-avatar > .fa{width:100%;height:100%;box-sizing:border-box}
+body.retro .fr > .fp-avatar,.retro body .fr > .fp-avatar,html body .retro .fr > .fp-avatar{width:32px;height:32px}
+html body .dot.fp-dot,html body .dot.ma-live{display:inline-block;box-sizing:content-box;width:10px;height:10px;min-width:10px;min-height:10px;flex:none;border:0;border-radius:50%;background:#3DDC84;color:transparent;box-shadow:0 0 0 2px var(--fp-ring);position:relative;vertical-align:middle;font-size:0;line-height:0;z-index:2}
+html body .dot.fp-dot.away{background:#FFB020}
+html body .dot.fp-dot.offline{background:#6B7785}
+html body .fp-avatar > .dot.fp-dot.fp-corner{position:absolute;width:12px;height:12px;min-width:12px;min-height:12px;right:-2px;bottom:-2px}
+html body .act.mact .ma-row > span > .ma-live{display:inline-block;width:10px;height:10px;margin:0 8px 0 2px;vertical-align:middle}
+html body .profile .flist .fp-text,html body .profile .fr.pfr .fp-phone{font-size:14px;font-weight:400;min-width:0;overflow-wrap:anywhere}
+html body .profile .flist .fp-text.off,html body .profile .fr.pfr .fp-phone.off{color:#A7B1BD}
+html body .fp-text > .fgame,html body .fp-phone > .fgame{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
+html body .fp-text .fgame img,html body .fp-text .fgame .gi,html body .fp-phone .fgame img,html body .fp-phone .fgame .gi{width:16px;height:16px;flex:none}
+html body .fp-text .fgame > span:last-child,html body .fp-phone .fgame > span:last-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+html body .fp-last{color:#A7B1BD}
+html body .fr .st.online,html body .fr .st.away{white-space:nowrap}
+
+/* Gaming preferences on the desktop profile's right column. */
+html body .retro .gpref-side{display:flex;flex-direction:column;gap:0;margin:0;padding:4px 16px}
+html body .retro .gpref-side > div{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.4fr);gap:12px;padding:7px 0;border-bottom:1px solid var(--line,#303D4D)}
+html body .retro .gpref-side > div:last-child{border-bottom:0}
+html body .retro .gpref-side dt{font-size:14px;color:#B8C2CE}
+html body .retro .gpref-side dd{margin:0;font-size:15px;color:#F1F0ED;text-align:right;overflow-wrap:anywhere}
+
+/* Signed-in Home: the panel spacing and single-line recent games from before the retro merge. */
+@media (min-width:769px){
+  html body #home-in .hcol{gap:18px}
+  html body #home-in .card > .ch{height:46px;min-height:46px;padding-left:18px;padding-right:18px}
+  html body #home-in table.ct tr.rg-row td{height:46px;padding-top:0;padding-bottom:0}
+}
+html body #home-in table.ct tr.rg-row .sub{display:none}
+
+/* Consistent text scale: panel headings 16px, values 15px, labels 14px, secondary text at least 13px. */
+html body[data-page][data-page][data-page][data-page] .ch > h2,html body[data-page][data-page][data-page][data-page] .panel > h2,html body[data-page][data-page][data-page][data-page] .panel > h2 > .tab,html body[data-page][data-page][data-page][data-page] .tabpane h3 > .tab,
+html body[data-page][data-page][data-page][data-page] .profile .about > h3,html body[data-page][data-page][data-page][data-page] .profile .gpref > h3{font-size:16px;font-weight:600}
+html body[data-page][data-page][data-page][data-page] .ch .more,html body[data-page][data-page][data-page][data-page] .ch a.more,html body[data-page][data-page][data-page][data-page] .panel > h2 .more,html body[data-page][data-page][data-page][data-page] .panel > h2 .more a,
+html body[data-page][data-page][data-page][data-page] .ch .sub2,html body[data-page][data-page][data-page][data-page] .seg button{font-size:14px}
+html body[data-page][data-page][data-page][data-page] table th{font-size:14px;color:#B8C2CE}
+html body[data-page][data-page][data-page][data-page] table td{font-size:15px}
+html body[data-page][data-page][data-page][data-page] table td.n,html body[data-page][data-page][data-page][data-page] table td .num{font-size:15px}
+html body[data-page][data-page][data-page][data-page] table td.rk{font-size:14px}
+html body[data-page][data-page][data-page][data-page] table td.g,html body[data-page][data-page][data-page][data-page] table td.g .gi:not(:first-child),html body[data-page][data-page][data-page][data-page] table td .glink,
+html body[data-page][data-page][data-page][data-page] table td .gname,html body[data-page][data-page][data-page][data-page] table td .gname-m,html body[data-page][data-page][data-page][data-page] table td .gname-m a,
+html body[data-page][data-page][data-page][data-page] .yw .mpr,html body[data-page][data-page][data-page][data-page] .yw .mpr > span:not(.h),html body[data-page][data-page][data-page][data-page] .yw .mpr .h{font-size:15px}
+html body[data-page][data-page][data-page][data-page] table td.g > .glink,html body[data-page][data-page][data-page][data-page] table td.g .gi > .glink,html body[data-page][data-page][data-page][data-page] table td.g .gi > div > .glink,
+html body[data-page][data-page][data-page][data-page] table td .gname-m a,html body[data-page][data-page][data-page][data-page] table td.g .gname a,html body[data-page][data-page][data-page][data-page] table td.g > div.gi:not(:has(.glink)){
+ font-size:15px;font-weight:600;color:#F1F0ED}
+html body[data-page][data-page][data-page][data-page] table td .sub,html body[data-page][data-page][data-page][data-page] table td .rg-m,html body[data-page][data-page][data-page][data-page] table td .mp-sub{font-size:14px;font-weight:400;color:#A7B1BD}
+html body[data-page][data-page][data-page][data-page] table td .gi{font-size:13px}
+html body[data-page][data-page][data-page][data-page] table td.g > .gi,html body[data-page][data-page][data-page][data-page] table td.g .gname > .gi{font-size:15px}
+html body[data-page][data-page][data-page][data-page] .yw .lbl,html body[data-page][data-page][data-page][data-page] .yw .lbl b,html body[data-page][data-page][data-page][data-page] .yw .lbl span,
+html body[data-page][data-page][data-page][data-page] .pills button,html body[data-page][data-page][data-page][data-page] .frm label,html body[data-page][data-page][data-page][data-page] .kv dt{font-size:14px}
+html body[data-page][data-page][data-page][data-page] .kv dd,html body[data-page][data-page][data-page][data-page] .fr > a:not(.fp-avatar),html body[data-page][data-page][data-page][data-page] .fr .nm,html body[data-page][data-page][data-page][data-page] .fr .nm a,
+html body[data-page][data-page][data-page][data-page] .friends .fi .who a,html body[data-page][data-page][data-page][data-page] .flist .nm,html body[data-page][data-page][data-page][data-page] .qa a{font-size:15px}
+html body[data-page][data-page][data-page][data-page] .fr .st,html body[data-page][data-page][data-page][data-page] .fr .gm,html body[data-page][data-page][data-page][data-page] .fr .gm a,html body[data-page][data-page][data-page][data-page] .friends .fi .what,html body[data-page][data-page][data-page][data-page] .friends .fi .what a,
+html body[data-page][data-page][data-page][data-page] .friends .fi .what span,html body[data-page][data-page][data-page][data-page] .qa a .s,html body[data-page][data-page][data-page][data-page] .pstats > div > span,html body[data-page][data-page][data-page][data-page] .player .pk span{font-size:14px}
+html body[data-page][data-page][data-page][data-page] .feat-id > a.nm small,html body[data-page][data-page][data-page][data-page] .fr .nm small,html body[data-page][data-page][data-page][data-page] .tier,html body[data-page][data-page][data-page][data-page] .seg.mp-seg{font-size:13px}
+html body[data-page][data-page][data-page][data-page] .seg.mp-seg button,html body[data-page][data-page][data-page][data-page] .gchips .chip{font-size:14px}
+html body[data-page][data-page][data-page][data-page] .dl7 span,html body[data-page][data-page][data-page][data-page] .bars .v{font-size:13px}
+html body[data-page][data-page][data-page][data-page] .act.mact .ma-day,html body[data-page][data-page][data-page][data-page] .act.mact .day{font-size:13px}
+html body[data-page][data-page][data-page][data-page] .act.mact .ma-row{font-size:15px}
+html body[data-page][data-page][data-page][data-page] .act.mact .ma-row a.glink{font-size:15px}
+html body[data-page][data-page][data-page][data-page] .act.mact .ma-row .t.num,html body[data-page][data-page][data-page][data-page] .act.mact .ma-row .ma-tm{font-size:14px;font-family:var(--mono,"Fraglink Mono"),monospace;white-space:nowrap;text-align:right}
+html body[data-page][data-page][data-page][data-page] .mss,html body[data-page][data-page][data-page][data-page] .mss .nx,html body[data-page][data-page][data-page][data-page] .milestone-summary__earned{font-size:15px}
+html body[data-page][data-page][data-page][data-page] .milestone-summary__earned .tier,html body[data-page][data-page][data-page][data-page] .mt .tier{font-size:13px}
+html body[data-page][data-page][data-page][data-page] footer,html body[data-page][data-page][data-page][data-page] footer a{font-size:14px}
+html body[data-page][data-page][data-page][data-page] .logo .beta{height:auto;min-height:14px}
+html body[data-page][data-page][data-page][data-page] .lb .vt{width:16px;height:16px;line-height:16px}
+
+@media (max-width:768px){
+ html body[data-page][data-page][data-page][data-page] table.mp-table tfoot tr td{font-size:15px}
+ html body[data-page][data-page][data-page][data-page] #home-in .rg-row td{font-size:15px}
+}
+
+
+/* Keep profile tables and activity readable on narrow columns. */
+html body[data-page] .act.mact .ma-row > span:not(.t):not(.ev){min-width:0;overflow-wrap:anywhere}
+html body[data-page] .act.mact .ma-row > span a{white-space:normal;overflow-wrap:anywhere}
+html body[data-page] .act.mact .ma-row > .t.num{justify-self:end;white-space:nowrap!important}
+html body[data-page][data-page] .frm small{font-size:13px}
+
+@media (max-width:768px){
+ html body[data-page] .profile .card.mp .ch{display:grid;grid-template-columns:1fr auto;grid-template-areas:"title more" "seg seg";align-items:center;gap:8px;padding:10px 12px;height:auto}
+ html body[data-page] .profile .card.mp .ch > h2{grid-area:title;margin:0;white-space:nowrap}
+ html body[data-page] .profile .card.mp .ch > .more,
+ html body[data-page] .profile .card.mp .mp-head{display:contents}
+ html body[data-page] .profile .card.mp .mp-head a.more{display:inline-flex;grid-area:more;justify-self:end;margin:0;white-space:nowrap}
+ html body[data-page] .profile .card.mp .mp-seg{display:grid;grid-area:seg;width:100%;margin:0}
+ html body[data-page] table.mp-table tr.mp-row td.rk{width:28px}
+ html body[data-page] table.mp-table tr.mp-row td.g > .glink-ico{width:24px;margin:0}
+ html body[data-page] table.mp-table tr.mp-row td.g > .glink-ico img,
+ html body[data-page] table.mp-table tr.mp-row td.g > .glink-ico .gi{width:22px;height:22px;object-fit:contain}
+ html body[data-page] table.mp-table tfoot{display:block}
+ html body[data-page] table.mp-table tfoot tr{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px;min-height:0}
+ html body[data-page] table.mp-table tfoot tr td{padding:0!important}
+ html body[data-page] table.mp-table tfoot tr td:last-child{display:none!important}
+}
+
+/* Save feedback stays on the button without changing its width. */
+html body form[data-f="name"] button.dl,html body form[data-f="about"] button.dl,
+html body form[data-f="rig"] button.dl,html body form[data-f="gprefs"] button.dl,
+html body form[data-f="tz"] button.dl,html body [data-save-dob]{min-width:96px}
+html body button.save-active{position:relative}
+html body button.save-active > .save-original{visibility:hidden}
+html body button .save-state{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:0;white-space:nowrap;pointer-events:none}
+html body button.save-active.save-busy[disabled]{opacity:1;cursor:progress}
+html body button.save-success{background:#3DDC84!important;border-color:#3DDC84!important;color:#102015!important}
+html body button .save-state .fx-tick{font-style:normal;flex:none}
+html body button .save-state.save-compact > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+html body button .save-state.save-compact .fx-tick{margin-right:0}
+.save-spinner{display:inline-block;width:15px;height:15px;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
+.save-sr{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
+.save-note{font-size:14px;color:#B8C2CE;margin:0 0 10px}
+.save-note[hidden]{display:none}
+
+/* Friends page: the avatar dot carries the status; its label is plain text. */
+html body[data-page][data-page][data-page][data-page] .fr .nm .st.fp-list-status{display:inline-block;border:0;background:none;box-shadow:none;padding:0;border-radius:0;font-size:14px;font-weight:400;line-height:1.4;color:#B8C2CE;white-space:nowrap}

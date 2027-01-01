@@ -12,35 +12,42 @@ fx-digits{white-space:nowrap}
 
 @media (prefers-reduced-motion:no-preference){
   /* hour totals: digits slide up one by one */
-  fx-d{display:inline-block;animation:fx-up 240ms ease-out backwards}
-  @keyframes fx-up{from{transform:translateY(.5em);opacity:0}}
+  fx-d{display:inline-block;animation:fx-up 360ms cubic-bezier(.2,.8,.3,1.15) backwards}
+  @keyframes fx-up{from{transform:translateY(.8em) scale(.85);opacity:0}70%{transform:translateY(-.04em) scale(1.03);opacity:1}to{transform:none;opacity:1}}
 
-  /* bars grow from zero, a few ms apart */
-  .fx-grow .bars .b{transform-origin:50% 100%;animation:fx-grow-y 400ms ease-out backwards}
-  .fx-grow .hb i{transform-origin:0 50%;animation:fx-grow-x 400ms ease-out backwards}
-  .fx-grow .bars .d:nth-child(2) .b,.fx-grow :is(tr,.mpr):nth-of-type(2) .hb i{animation-delay:30ms}
-  .fx-grow .bars .d:nth-child(3) .b,.fx-grow :is(tr,.mpr):nth-of-type(3) .hb i{animation-delay:60ms}
-  .fx-grow .bars .d:nth-child(4) .b,.fx-grow :is(tr,.mpr):nth-of-type(4) .hb i{animation-delay:90ms}
-  .fx-grow .bars .d:nth-child(5) .b,.fx-grow :is(tr,.mpr):nth-of-type(5) .hb i{animation-delay:120ms}
-  .fx-grow .bars .d:nth-child(6) .b,.fx-grow :is(tr,.mpr):nth-of-type(6) .hb i{animation-delay:150ms}
-  .fx-grow .bars .d:nth-child(n+7) .b,.fx-grow :is(tr,.mpr):nth-of-type(n+7) .hb i{animation-delay:180ms}
+  /* bars grow from zero, 60 ms apart */
+  .fx-grow .bars .b{transform-origin:50% 100%;animation:fx-grow-y 700ms cubic-bezier(.2,.7,.3,1) backwards;animation-delay:0ms}
+  .fx-grow .hb i,.fx-grow .msbar i{transform-origin:0 50%;animation:fx-grow-x 700ms cubic-bezier(.2,.7,.3,1) backwards;animation-delay:var(--fx-delay,0ms)}
+  .fx-grow .bars .d:nth-child(2) .b,.fx-grow :is(tr,.mpr):nth-of-type(2) .hb i{animation-delay:60ms}
+  .fx-grow .bars .d:nth-child(3) .b,.fx-grow :is(tr,.mpr):nth-of-type(3) .hb i{animation-delay:120ms}
+  .fx-grow .bars .d:nth-child(4) .b,.fx-grow :is(tr,.mpr):nth-of-type(4) .hb i{animation-delay:180ms}
+  .fx-grow .bars .d:nth-child(5) .b,.fx-grow :is(tr,.mpr):nth-of-type(5) .hb i{animation-delay:240ms}
+  .fx-grow .bars .d:nth-child(6) .b,.fx-grow :is(tr,.mpr):nth-of-type(6) .hb i{animation-delay:300ms}
+  .fx-grow .bars .d:nth-child(7) .b,.fx-grow :is(tr,.mpr):nth-of-type(7) .hb i{animation-delay:360ms}
+  .fx-grow .bars .d:nth-child(8) .b,.fx-grow :is(tr,.mpr):nth-of-type(8) .hb i{animation-delay:420ms}
+  .fx-grow .bars .d:nth-child(9) .b,.fx-grow :is(tr,.mpr):nth-of-type(9) .hb i{animation-delay:480ms}
+  .fx-grow .bars .d:nth-child(10) .b,.fx-grow :is(tr,.mpr):nth-of-type(10) .hb i{animation-delay:540ms}
+  .fx-grow .bars .d:nth-child(11) .b,.fx-grow :is(tr,.mpr):nth-of-type(11) .hb i{animation-delay:600ms}
+  .fx-grow .bars .d:nth-child(12) .b,.fx-grow :is(tr,.mpr):nth-of-type(12) .hb i{animation-delay:660ms}
+  .fx-grow .bars .d:nth-child(n+13) .b,.fx-grow :is(tr,.mpr):nth-of-type(n+13) .hb i{animation-delay:720ms}
+  .fx-grow tr .hb i{animation-delay:var(--fx-delay,0ms)}
   @keyframes fx-grow-y{from{transform:scaleY(0)}}
   @keyframes fx-grow-x{from{transform:scaleX(0)}}
 
   /* playing now: a soft pulse and ring on the green dot */
   .dot.now,.status .sdot.now{position:relative;animation:fx-beat 2s ease-in-out var(--fx-at,0ms) infinite}
-  .dot.now::after,.status .sdot.now::after{content:"";position:absolute;inset:0;border-radius:50%;border:1px solid #22C55E;pointer-events:none;animation:fx-ring 2s ease-out var(--fx-at,0ms) infinite}
+  .dot.now::after,.status .sdot.now::after{content:"";position:absolute;inset:0;border-radius:50%;border:2px solid #3DDC84;pointer-events:none;animation:fx-ring 2s ease-out var(--fx-at,0ms) infinite}
   @keyframes fx-beat{50%{transform:scale(1.12)}}
-  @keyframes fx-ring{from{transform:scale(1);opacity:.7}70%,to{transform:scale(2.1);opacity:0}}
+  @keyframes fx-ring{from{transform:scale(1);opacity:.9}75%,to{transform:scale(2.6);opacity:0}}
 
   /* menus grow from their button (app.js sets the origin) */
-  .who-menu.open .menu,.pmore-menu:not([hidden]),.share-menu,.conn-pop:not([hidden]),.bn-pop:not([hidden]){animation:fx-menu 160ms ease-out}
+  .who-menu.open .menu,.pmore-menu:not([hidden]),.share-menu,.conn-pop:not([hidden]),.bn-pop:not([hidden]){animation:fx-menu 180ms ease-out}
   .bn-pop{transform-origin:100% 0}
   .conn-pop{transform-origin:10px 0}
-  @keyframes fx-menu{from{transform:scale(.9);opacity:0}}
+  @keyframes fx-menu{from{transform:scale(.85);opacity:0}}
 
   /* table and list rows ease into the hover colour */
-  tbody tr td,.flrow,.pgr,.nws a.nw,.nlist a.nrow{transition:background-color 120ms ease}
+  tbody tr td,.flrow,.pgr,.nws a.nw,.nlist a.nrow,.qa a,.feed .fi,.flist .fi,.fr{transition:background-color 150ms ease}
 
   /* tick draws itself: the short stroke, then the long one */
   .fx-tick::before{animation:fx-stroke-a 110ms ease-in backwards}
@@ -49,12 +56,20 @@ fx-digits{white-space:nowrap}
   @keyframes fx-stroke-b{from{transform:rotate(-45deg) scaleX(0)}}
 
   /* form errors: a shake that dies away, with the message */
-  .alert.fx-shake{animation:fx-shake 320ms ease-out}
+  button.fx-shake,.alert.fx-shake{animation:fx-shake 320ms ease-out}
   @keyframes fx-shake{15%{transform:translateX(-7px)}35%{transform:translateX(5px)}55%{transform:translateX(-3px)}75%{transform:translateX(2px)}}
 }
 
 /* the phone menu grows from the Menu button */
 @media (max-width:768px) and (prefers-reduced-motion:no-preference){
-  .nav-drawer{transform:scale(.85);opacity:0;transform-origin:var(--fx-origin,100% 30px);transition:transform 170ms ease-out,opacity 170ms ease-out}
+  .nav-drawer{transform:scale(.85);opacity:0;transform-origin:var(--fx-origin,100% 30px);transition:transform 180ms ease-out,opacity 180ms ease-out}
   body.nav-open .nav-drawer{transform:none;opacity:1}
+}
+
+@media (prefers-reduced-motion:no-preference){
+  .save-spinner{animation:fx-spin 700ms linear infinite}
+  @keyframes fx-spin{to{transform:rotate(360deg)}}
+}
+@media (prefers-reduced-motion:reduce){
+  .fx-tick::before,.fx-tick::after,button.fx-shake,.save-spinner{animation:none!important}
 }

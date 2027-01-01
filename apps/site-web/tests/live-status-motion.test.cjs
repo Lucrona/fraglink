@@ -241,7 +241,7 @@ test('only the Now row of Recent activity follows the presence', () => {
   const src = between('/* Recent activity\'s "Now" row', '/* Keeps that line, and onShow');
   /* Just enough of a panel: the Now row, whether other rows exist, and the empty message. */
   const panel = (retro, others, empty) => ({
-    now: '', others, empty, writes: 0, dataset: {}, closest: () => (retro ? {} : null),
+    now: '', others, empty, writes: 0, dataset: {}, closest: sel => (retro && sel === '.retro' ? {} : null),
     insertAdjacentHTML(where, html) {
       assert.equal(where, 'afterbegin');
       this.writes++;
@@ -250,7 +250,7 @@ test('only the Now row of Recent activity follows the presence', () => {
   });
   const ctx = vm.createContext({
     document: { activeElement: null },
-    isUnlisted: g => !g || g === 'unlisted', gameLink: (id, n) => n, iconLink: () => '<i></i>', since: () => '5m',
+    isUnlisted: g => !g || g === 'unlisted', gameLink: (id, n) => n, iconLink: () => '<i></i>', since: () => '5m', durShort: () => '5m',
     $: (s, box) => {
       if (s === '.ma-row, .empty') return box.others || box.now || box.empty ? {} : null;
       return box.empty ? { remove: () => { box.empty = ''; } } : null;
@@ -294,7 +294,7 @@ test('a panel that loaded empty never gets a second empty message', () => {
       insertAdjacentHTML(where, html) { if (html.includes('data-now')) this.now++; else this.empty++; } };
     const ctx = vm.createContext({
       document: { activeElement: null },
-      isUnlisted: () => false, gameLink: (id, n) => n, iconLink: () => '', since: () => '5m',
+      isUnlisted: () => false, gameLink: (id, n) => n, iconLink: () => '', since: () => '5m', durShort: () => '5m',
       $: s => {
         if (s === '.empty') return box.empty ? { remove: () => { box.empty--; } } : null;
         return box.now || (s.includes('.empty') && box.empty) ? {} : null;
@@ -345,7 +345,7 @@ function panel({ cap, retro, days }) {
   }
   const ctx = vm.createContext({
     document: { activeElement: null },
-    isUnlisted: () => false, gameLink: (id, name) => name, iconLink: () => '', since: () => '5m',
+    isUnlisted: () => false, gameLink: (id, name) => name, iconLink: () => '', since: () => '5m', durShort: () => '5m',
     $: (s, root) => {
       if (s === '[data-actmore]') return retro ? more : null;
       if (s === '[data-actlink]') return retro ? null : link;
@@ -402,7 +402,7 @@ test('the Activity tab shows every row, and only the two capped lists have a cap
   const box = panel({ cap: 0, retro: false, days: [['Today', 9], ['Monday', 9]] });
   box.sync({ status: 'online', game_id: 'a', game_name: 'Hades' });
   assert.equal(box.els.filter(e => e.hidden).length, 0);
-  assert.match(app, /const actCap = \(\) => overviewMobile\(\) \? 4 : 6;/);
+  assert.match(app, /const actCap = \(\) => 6;/);
   assert.match(app, /const ACT_CAP = 12;/);
   assert.equal((app.match(/data-cap="/g) || []).length, 2);
   assert.match(app, /\$\$\("\.mact", root\)\.forEach\(capActivity\);/);
@@ -594,8 +594,8 @@ function playedPage(first) {
   h.writesNow = () => [...root.cells, ...root.last].map(c => c.writes);
   return Object.assign(h, { root, played, text });
 }
-const loaded = [OLD, OLD, OLD, `90m total · ${OLD}`, '-'];
-const dated = [ENDED, OLD, ENDED, `90m total · ${ENDED}`, '-'];
+const loaded = [OLD, OLD, OLD, `90m total · ${OLD}`, '–'];
+const dated = [ENDED, OLD, ENDED, `90m total · ${ENDED}`, '–'];
 const row = (id, at) => ({ game_id: id, listed: true, last_played_at: at });
 
 test('a session seen to end hours late is dated by the server, not by when it was seen', async () => {
@@ -616,7 +616,7 @@ test('a session seen to end hours late is dated by the server, not by when it wa
 test('switching games refreshes the one left, including a game playing when the page loaded', async () => {
   const h = playedPage(playing('a'));
   h.see(playing('b'));
-  assert.deepEqual(await h.reply([row('a', ENDED)]), [ENDED, 'Now', ENDED, `90m total · ${ENDED}`, '-']);
+  assert.deepEqual(await h.reply([row('a', ENDED)]), [ENDED, 'Now', ENDED, `90m total · ${ENDED}`, '–']);
   const before = h.writesNow();
   h.see({ status: 'online' });
   assert.deepEqual(await h.reply([row('b', ENDED)]), [ENDED, ENDED, ENDED, `90m total · ${ENDED}`, ENDED]);
@@ -681,7 +681,7 @@ test('a later games page beats what was fetched, and answers out of order keep t
 test('every played date on the profile goes through the refreshed dates', () => {
   assert.match(app, /lastPlayedHtml\(shownPres, g\.game_id, played\.at\(g\.game_id, g\.last_played_at\)\)/);
   assert.match(app, /rows\.map\(\(g, i\) => mpRow\(g, i, week, mx\)\)/);
-  assert.match(app, /<td class="n mp-last" \$\{data\}>\$\{lastPlayed\(at\)\}<\/td>/);
+  assert.ok(app.includes('<td class="n mp-last" $' + '{data}>$' + '{at ? lastPlayed(at) : "–"}</td>'));
   assert.match(app, /\(\) => syncPlayedCells\(root, shownPres, played\)\);/);
   assert.match(app, /page = \$\("\.pbanner", root\);/);
   assert.match(app, /played\.see\(next\);\s*banner\.show\(next\);\s*syncPlayedCells\(root, next, played\);/);
@@ -693,18 +693,24 @@ test('redrawing the header adds no document listeners', () => {
 
 test('the friends panel shows a listed game with one icon and one link', () => {
   const src = between('    const friendStatus = f => {', '    /* The server sends every friend');
-  const friendStatus = vm.runInNewContext(`${src}; friendStatus`, {
-    friendGameHtml: (id, name) => (id === 'wow' ? `<a href="/games/wow"><img><span>${name}</span></a>` : name),
+  const helpers = between('/* Shared friend presence.', '/* Update changed friend rows');
+  const friendStatus = vm.runInNewContext(helpers + src + '; friendStatus', {
+    friendGameHtml: (id, name) => (id === 'wow' ? `<a href="/games/wow"><img><span>${name}</span></a>` : '<img>' + name),
+    presenceLine: p => p.status === 'offline'
+      ? { html: 'Offline', title: 'Offline', kind: 'offline' }
+      : { html: '', title: 'Playing ' + p.game_name, kind: 'playing' },
+    presenceHtml: line => line.html,
+    isUnlisted: id => id === 'unlisted',
     icon: () => '<img>', initial: s => s[0], esc: s => s, listenOf: () => '',
   });
-  assert.equal(friendStatus({ game_id: 'wow', game_name: 'WoW' }), '<div class="gm-st"><a href="/games/wow"><img><span>WoW</span></a></div>');
-  assert.equal(friendStatus({ game_id: 'unlisted', game_name: 'a game' }), '<div class="gm-st"><img>a game</div>');
+  assert.equal(friendStatus({ status: 'online', game_id: 'wow', game_name: 'WoW' }), '<div class="gm-st fp-text"><a href="/games/wow"><img><span>WoW</span></a></div>');
+  assert.equal(friendStatus({ status: 'online', game_id: 'unlisted', game_name: 'a game' }), '<div class="gm-st fp-text"><img>a game</div>');
 });
 
 test('motion is off under reduced motion and only moves transform and opacity', () => {
   const always = motion.slice(0, motion.indexOf('@media'));
   assert.doesNotMatch(always, /animation|transition/);
-  assert.equal((motion.match(/@media/g) || []).length, (motion.match(/prefers-reduced-motion:no-preference/g) || []).length);
+  assert.equal((motion.match(/@media/g) || []).length, (motion.match(/prefers-reduced-motion:(?:no-preference|reduce)/g) || []).length);
   for (const [, body] of motion.matchAll(/@keyframes [\w-]+\{((?:[^{}]*\{[^{}]*\})*)\}/g))
     for (const [, prop] of body.matchAll(/[{;]\s*([a-z-]+):/g)) assert.match(prop, /^(transform|opacity)$/);
 });

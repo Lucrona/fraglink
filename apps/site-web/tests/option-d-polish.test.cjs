@@ -54,9 +54,9 @@ test('polish pass removes duplicate copy and keeps profile status and rank styli
 test('profile activity, friends and recent games match the approved row layout', () => {
   assert.match(app, /Played <b>/);
   assert.match(app, /class="t num">\$\{durShort/);
-  assert.match(app, /Last session \$\{durShort/);
-  assert.match(app, /class="fr"><a href=/);
-  assert.match(app, /class="st \$\{cls\}"/);
+  assert.doesNotMatch(app, /Last session \$\{durShort/);
+  assert.ok(app.includes('<div class="fr pfr" data-fh='));
+  assert.ok(app.includes(' fp-phone" title='));
   assert.match(css, /\.about \.bio\{[^}]*border-left:2px solid var\(--or\)/);
   assert.match(app, /"", "about"\)/);
   assert.match(download, /Start playing/);

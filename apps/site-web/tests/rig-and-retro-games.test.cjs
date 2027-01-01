@@ -20,10 +20,11 @@ test("the server accepts exactly the website's rig fields", () => {
   assert.deepEqual([...block.matchAll(/"(\w+)"/g)].map(m => m[1]), fields.map(f => f[0]));
 });
 
-test("the wide-screen Games table pages by 10 and everything else by 15", () => {
+test("the profile shows ten Most played games and the Games tab pages by 15", () => {
   assert.match(app, /const GPAGE = 15;/);
   assert.match(app, /const RETRO_GPAGE = 10;/);
-  assert.match(app, /gamesBody\(RETRO_GPAGE\)/);
+  assert.match(app, /const gamesPanel = liveIn\(mostPlayedCard\(\)\);/);
+  assert.match(app, /topGames = \(p\.games \|\| \[\]\)\.slice\(0, 10\);/);
   assert.match(app, /gamesArgs = \[gamesBody\(GPAGE\)/);
   assert.match(app, /const per = retroView\(\) \? RETRO_GPAGE : GPAGE;/);
   assert.match(app, /limit: per, offset: st\.offset/);
