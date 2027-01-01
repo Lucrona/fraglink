@@ -1122,7 +1122,9 @@ function intro(root, key, totals) {
   if (totals) $$(totals, root).forEach(el => items.set(el, () => popIn(el)));
   const groups = new Set();
   $$(".bars .b,.hb i,.msbar i", root).forEach(bar => {
-    const group = bar.closest(".bars,table,.mss,.msbar,.card,section") || bar.parentElement;
+    let group = bar.closest(".bars,table,.mss,.msbar,.card,section") || bar.parentElement;
+    // The chart animation selector expects fx-grow above .bars.
+    if (group.matches(".bars")) group = group.parentElement || group;
     groups.add(group);
   });
   // A big table can extend beyond the screen; observe its first visible rows instead.
