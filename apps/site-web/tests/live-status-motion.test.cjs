@@ -30,7 +30,7 @@ function harness(relation, initial = { status: 'online' }) {
     },
     addEventListener: (k, fn) => { h.listeners[k] = fn; }, removeEventListener: k => { delete h.listeners[k]; },
     // the icon wait is its own timer; the other one is the watcher's tick
-    setTimeout: (fn, ms) => { if (ms === 3000) h.iconTimer = fn; else h.timer = fn; return 1; }, clearTimeout: () => { h.timer = null; },
+    setTimeout: (fn, ms) => { if (ms === 3000) h.iconTimer = fn; else { h.timer = fn; h.due = h.now + ms; } return 1; }, clearTimeout: () => { h.timer = null; },
     api: p => { h.calls.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
     loadIcons: () => (h.iconsHang ? new Promise(() => {}) : Promise.resolve()), syncPulse: () => {},
     renderHeader: () => {},
@@ -46,6 +46,8 @@ function harness(relation, initial = { status: 'online' }) {
   h.start = start;
   h.el = el;
   h.wait = async ms => { h.now += ms; const fn = h.timer; h.timer = null; if (fn) fn(); await tick(); };
+  // fires the tick when it is actually due, unlike wait
+  h.next = async () => { const fn = h.timer; h.now = h.due; h.timer = null; fn(); await tick(); };
   h.answer = async presence => { h.queue.shift().ok({ presence }); await tick(); };
   h.show = async v => { h.visibility = v; h.listeners.visibilitychange(); await tick(); };
   h.run = code => vm.runInContext(code, ctx);
@@ -70,6 +72,40 @@ test('everyone else asks every 30 s, only while the tab is visible', async () =>
   h.now += 600000;
   await h.show('visible');
   assert.equal(h.calls.length, 2);
+});
+
+test('a slow answer does not skip the next poll, signed in or out', async () => {
+  for (const signedIn of ['t', null]) {
+    const h = harness('public');
+    h.token = signedIn;
+    h.start();
+    const sent = [];
+    for (let i = 0; i < 4; i++) {
+      await h.next();
+      assert.equal(h.calls.length, i + 1);
+      sent.push(h.now);
+      h.now += 5000;
+      await h.answer({ status: 'online' });
+    }
+    assert.deepEqual(sent.map(t => t - sent[0]), [0, 30000, 60000, 90000]);
+  }
+});
+
+test('a poll sent between ticks moves the next tick, so the gap stays 30 s', async () => {
+  const h = harness('public');
+  await h.next();
+  h.now += 10000;
+  await h.show('hidden');
+  await h.show('visible'); // heard while the first is in flight
+  h.now += 10000;
+  await h.answer({ status: 'online' }); // asks again at once
+  assert.equal(h.calls.length, 2);
+  const sent = h.now;
+  h.now += 2000;
+  await h.answer({ status: 'online' });
+  await h.next();
+  assert.equal(h.calls.length, 3);
+  assert.equal(h.now - sent, 30000);
 });
 
 test('a friend asks when the socket says something changed, and never loses a change', async () => {
@@ -515,6 +551,22 @@ test('the Games table marks only the shown game as Now', () => {
   assert.deepEqual(text(playing('a')), ['Now', '-']);
   assert.deepEqual(text(playing('b')), ['Mon', 'Now']);
   for (const gone of [{ status: 'online' }, { ...playing('a'), status: 'offline' }, null]) assert.deepEqual(text(gone), ['Mon', '-']);
+});
+
+test('the shared unlisted id marks no row as Now, while a real id still does', () => {
+  const h = follower();
+  const cell = (id, at) => ({ dataset: { played: id, at }, innerHTML: at });
+  const root = { cells: [cell('unlisted', 'Mon'), cell('unlisted', 'Tue'), cell('real', 'Wed')] };
+  const text = pres => { h.ctx.syncPlayedCells(root, pres, { at: (id, last) => last }); return root.cells.map(c => c.innerHTML.replace(/<[^>]*>/g, '')); };
+  assert.deepEqual(text(playing('unlisted')), ['Mon', 'Tue', 'Wed']);
+  assert.deepEqual(text(playing('real')), ['Mon', 'Tue', 'Now'], 'the owner sees real ids');
+});
+
+test('an unlisted game starting or ending asks for no dates', () => {
+  const h = playedPage({ status: 'online' });
+  assert.deepEqual(h.see(playing('unlisted')), loaded);
+  h.see({ status: 'online' });
+  assert.equal(h.asks.length, 0);
 });
 
 /* Games table cells and Most played rows, followed through presences the way the page does it,

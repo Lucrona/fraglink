@@ -319,7 +319,8 @@ function syncNowRows(root, pres, emptyText) {
 const liveGame = pres => pres && pres.status !== "offline" && pres.game_name ? pres : null;
 function lastPlayedHtml(pres, id, last) {
   const g = liveGame(pres);
-  return g && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
+  // every unlisted game shares one id for other viewers, so it can't say which row is being played
+  return g && !isUnlisted(id) && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
 }
 /* The loaded dates go stale when a session watched on this page ends, so the server is asked for
    that game's again, and changed() redraws. at() gives the newer of that and the date passed in;
@@ -470,11 +471,12 @@ function watchProfileStatus(root, p, onShow) {
     if (document.visibilityState !== "visible" || (wait && Date.now() - fetched < wait) || (busySince && Date.now() - busySince < STATUS_HUNG_MS)) { stale = true; return; }
     stale = false;
     const n = ++seq;
-    busySince = Date.now();
+    const asked = busySince = Date.now();
+    schedule(); // the next one is due a tick after this one is sent, however long the answer takes
     try {
       const r = await api(path, { keepSession: true });
       if (stopped || n !== seq || !here()) return;
-      pres = r.presence; fetched = Date.now(); wait = 0;
+      pres = r.presence; fetched = asked; wait = 0;
       await draw();
     } catch (e) {
       if (stopped || n !== seq) return;
