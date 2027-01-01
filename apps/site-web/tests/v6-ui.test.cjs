@@ -6,7 +6,8 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const css = fs.readFileSync(path.join(root, 'static', 'assets', 'site.css'), 'utf8');
-const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8');
+/* the live layout: the retro blocks are covered by retro-live-theme.test.cjs */
+const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8').replace(/\/\* retro:start \*\/[\s\S]*?\/\* retro:end \*\//g, "");
 const layout = fs.readFileSync(path.join(root, 'layout.html'), 'utf8');
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
 const download = fs.readFileSync(path.join(root, 'pages', 'download.html'), 'utf8');
@@ -37,7 +38,7 @@ test('official slogan is Time well played. on the landing hero and in metadata',
 
 test('signed-in home, new-user empty state and profile milestones use live labels', () => {
   assert.match(app, /Past 7 days/);
-  assert.match(app, /HOURS PER DAY/);
+  assert.match(app, /Hours per day/);
   assert.match(app, /Install Fraglink and start playing/);
   assert.match(app, /Not connected/);
   assert.match(app, /optional/);

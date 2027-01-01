@@ -223,7 +223,7 @@ function listenOf(f) {
 }
 function listenStatusHtml(listen) {
   if (!listen) return "";
-  return `<span class="listen-st" title="${esc("Listening to " + listen)}">${spotifyIco()}<span class="st-txt">Listening to ${esc(listen)}</span></span>`;
+  return `<span class="listen-st" role="img" aria-label="${esc("Listening to " + listen)}" title="${esc(listen)}">${spotifyIco()}<span class="st-txt line">${esc(listen)}</span></span>`;
 }
 function listenChip(listen, cls) {
   if (!listen) return "";
@@ -232,7 +232,7 @@ function listenChip(listen, cls) {
 function presenceMark(line, pres) {
   if (!line || line.kind === "listen") return "";
   const cls = line.kind === "playing" ? "online" : (pres && pres.status && pres.status !== "offline" ? pres.status : (line.kind === "offline" ? "offline" : ""));
-  return cls ? `<span class="dot ${esc(cls)}"></span>` : "";
+  return cls ? `<span class="dot ${esc(cls)}${line.kind === "playing" ? " now" : ""}"></span>` : "";
 }
 function presenceHtml(line) {
   if (!line) return "";
@@ -258,9 +258,272 @@ function presenceLine(p, withDur) {
     return { html: `<span class="st-verb">Playing </span>${game}${dur ? `<span class="tm">${esc(dur)}</span>` : ""}`, title, kind: "playing" };
   }
   const listen = listenText(p);
-  if (listen) return { html: listenStatusHtml(listen), title: `Listening to ${listen}`, kind: "listen" };
+  if (listen) return { html: listenStatusHtml(listen), title: listen, kind: "listen" };
   const s = p.status === "away" ? "Away" : "Online";
   return { html: `<span class="st-txt">${s}</span>`, title: s, kind: p.status };
+}
+/* The profile header's status line. */
+function heroStatus(pres) {
+  const line = presenceLine(pres, true);
+  return { line, cls: `status hero-status${line.kind === "listen" ? " listen" : ""}`, title: line.title, html: presenceMark(line, pres) + presenceHtml(line) };
+}
+/* Recent activity's "Now" row: the wider-screen (retro) and phone layouts word it differently. */
+function nowRowHtml(pres, retro) {
+  if (!pres || pres.status === "offline" || !pres.game_name) return "";
+  const id = pres.game_id, name = pres.game_name, from = pres.session_started_at;
+  const text = retro
+    ? `<span>${isUnlisted(id) ? "Playing a game now" : `Playing ${gameLink(id, name)} now`}${from ? ` <span class="ma-tm">for ${since(from)}</span>` : ""}</span>`
+    : `<span>${isUnlisted(id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(id, name)}</b>`}</span>${from ? `<span class="t num">${since(from)}</span>` : ""}`;
+  return `<div class="${retro ? "" : "day "}ma-day" data-now>Now</div><div class="${retro ? "" : "ai "}ma-row" data-now>${iconLink(id, name)}${text}</div>`;
+}
+/* Applies Recent activity's cap (data-cap, which counts the Now row). Rows past it stay in the
+   page, hidden, so a Now row that comes or goes only changes which of them show. A day's label
+   goes with its first row. Without data-cap every row shows. */
+function capActivity(box) {
+  const cap = +box.dataset.cap;
+  if (!cap) return;
+  const more = $("[data-actmore]", box), open = !!more && more.dataset.open === "1";
+  let shown = $(".ma-row[data-now]", box) ? 1 : 0, day = null, extra = false;
+  $$(".ma-day, .ma-row", box).forEach(el => {
+    if (el.matches("[data-now]")) return;
+    if (el.classList.contains("ma-day")) { day = el; return; }
+    const over = shown++ >= cap;
+    extra = extra || over;
+    [day, el].forEach(x => { if (x) { x.toggleAttribute("data-extra", over); x.hidden = over && !open; } });
+    day = null;
+  });
+  // the desktop list opens in place; the phone card links to the Activity tab
+  if (more) more.parentNode.hidden = !extra;
+  const link = !more && $("[data-actlink]", box.closest("section"));
+  if (link) link.parentNode.hidden = !extra;
+}
+/* Brings that row in line with the presence the header shows, and the cap with it. */
+function syncNowRows(root, pres, emptyText) {
+  $$(".mact", root).forEach(box => {
+    const html = nowRowHtml(pres, !!box.closest(".retro"));
+    if (box._now === html) return;
+    box._now = html;
+    const old = $$("[data-now]", box), links = old.flatMap(el => $$("a", el)), at = links.indexOf(document.activeElement);
+    old.forEach(el => el.remove());
+    if (html) {
+      const empty = $(".empty", box);
+      if (empty) empty.remove();
+      box.insertAdjacentHTML("afterbegin", html);
+      const link = at >= 0 && $$("[data-now] a", box)[at];
+      if (link) link.focus({ preventScroll: true });
+    } else if (!$(".ma-row, .empty", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
+    capActivity(box);
+  });
+}
+/* The banner art and the Games table's "Now" follow the header's presence too, as do the played dates. */
+const liveGame = pres => pres && pres.status !== "offline" && pres.game_name ? pres : null;
+function lastPlayedHtml(pres, id, last) {
+  const g = liveGame(pres);
+  // every unlisted game shares one id for other viewers, so it can't say which row is being played
+  return g && !isUnlisted(id) && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
+}
+/* The loaded dates go stale when a session watched on this page ends, so the server is asked for
+   that game's again, and changed() redraws. at() gives the newer of that and the date passed in;
+   both are the server's, as when this page saw the session end may be hours after it did. No
+   presence (private or blocked) drops them, asks nothing and voids any answer on its way, and so
+   does leaving the page (here). A game missing from the answer, or a failed request, changes
+   nothing. */
+function playedTracker(handle, pres, here, changed) {
+  const dates = new Map();
+  const idOf = p => { const g = liveGame(p); return g && g.game_id; };
+  const at = (id, last) => {
+    const got = dates.get(id);
+    return got && !(Date.parse(last) >= Date.parse(got)) ? got : last;
+  };
+  let live = idOf(pres), lost = 0;
+  const refresh = async id => {
+    const n = lost;
+    let games = [];
+    try {
+      // newest first, so the game just played is on the first page
+      games = (await api("/users/" + encodeURIComponent(handle) + "/profile?show=games&sort=recent&limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ), { keepSession: true })).games || [];
+    } catch (e) { /* keep the date already shown */ }
+    if (n !== lost || !here()) return;
+    const g = games.find(x => x.game_id === id);
+    if (!g || !g.last_played_at) return;
+    dates.set(id, at(id, g.last_played_at));
+    changed();
+  };
+  return {
+    see(next) {
+      const was = live;
+      live = idOf(next);
+      if (!next) { dates.clear(); lost++; }
+      else if (!isUnlisted(was) && was !== live) refresh(was);
+    },
+    at,
+  };
+}
+/* data-at keeps the server's date; only the text changes. */
+function syncPlayedCells(root, pres, played) {
+  const put = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
+  $$("[data-gbody] [data-played]", root).forEach(td => put(td, lastPlayedHtml(pres, td.dataset.played, played.at(td.dataset.played, td.dataset.at))));
+  // Most played: the Last played column, and the line under the name on phones
+  $$("[data-last]", root).forEach(el => {
+    const d = el.dataset, at = played.at(d.last, d.at);
+    put(el, d.total == null ? lastPlayed(at) : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
+  });
+}
+/* The banner shows the listed game being played, else the main game. A game that leaves the
+   header may have just been hidden, and so may the main game meanwhile, even if they are the same
+   game, so every fallback from live art shows the default art until it has asked what is still
+   listed.
+   No presence at all (private or blocked, unlike offline) means the default art. */
+function profileBanner(handle, pres, main) {
+  let game = liveGame(pres), art = null, drawn = "", asked = 0, revoked = false;
+  const url = () => {
+    const g = game && !isUnlisted(game.game_id) ? game : main;
+    return (g && gartUrl(g.game_id)) || "/assets/hero-fraglink.webp";
+  };
+  const draw = () => {
+    const next = url();
+    if (art && next !== drawn) art.style.backgroundImage = `url(${drawn = next})`;
+  };
+  const recheck = async () => {
+    const n = ++asked;
+    let games = [];
+    try {
+      games = (await api("/users/" + encodeURIComponent(handle) + "/profile?show=games&limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ), { keepSession: true })).games || [];
+    } catch (e) { /* can't tell, so show no game */ }
+    if (n !== asked) return;
+    main = games.find(g => g.listed !== false);
+    draw();
+  };
+  return {
+    url,
+    attach(el) { art = el; drawn = url(); },
+    show(next) {
+      if (!next) {
+        revoked = true;
+        game = main = null;
+        asked++; // an answer still on its way must not bring the art back
+        return draw();
+      }
+      const was = game;
+      game = liveGame(next);
+      const left = was && !isUnlisted(was.game_id) && (!game || isUnlisted(game.game_id));
+      if (left) main = undefined;
+      // back in view: the main game was forgotten, so ask again
+      if (revoked || left) recheck();
+      revoked = false;
+      draw();
+    },
+  };
+}
+/* Keeps that line, and onShow's copy of the presence, current while the profile is open; nothing
+   else on the page is redrawn.
+   What it shows always comes from /presence, which follows the profile's privacy rules (the
+   friends list doesn't apply all of them). For a friend, the live friends socket says when to
+   ask, with a slow check behind it; everyone else asks every 30 s while the tab is visible. */
+const STATUS_TICK_MS = 30000, STATUS_FRIEND_MS = 300000, STATUS_HUNG_MS = 30000, STATUS_ICON_MS = 3000;
+let statusWatchStop = null;
+// the socket's hello and /friends order their keys differently
+const presenceSig = p => JSON.stringify(p || null, (k, v) => v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort()) : v);
+function watchProfileStatus(root, p, onShow) {
+  if (statusWatchStop) statusWatchStop();
+  const el = $(".pinfo .hero-status", root);
+  if (!el || !p.presence) return;
+  const owner = token(), friend = !!owner && p.relation === "friend";
+  const path = "/users/" + encodeURIComponent(p.handle) + "/presence";
+  let pres = p.presence, shown = heroStatus(pres).html, fetched = Date.now(), wait = 0;
+  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen, unhear;
+  const here = () => token() === owner && el.isConnected && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase());
+  const pause = () => { clearTimeout(timer); timer = 0; };
+  let width = innerWidth; // a new width wraps differently, so measure afresh
+  const onResize = () => { if (innerWidth !== width) { width = innerWidth; el.style.minHeight = ""; } };
+  addEventListener("resize", onResize);
+  const stop = () => {
+    stopped = true;
+    pause();
+    document.removeEventListener("visibilitychange", onVisible);
+    removeEventListener("pagehide", pause);
+    removeEventListener("pageshow", onVisible);
+    removeEventListener("resize", onResize);
+    if (unhear) unhear();
+  };
+  const draw = async () => {
+    const n = seq, next = pres;
+    // a slow icon must not hold the words back; a later redraw picks it up
+    if (next) await Promise.race([loadIcons([next.game_id]), new Promise(done => setTimeout(done, STATUS_ICON_MS))]);
+    if (stopped || n !== seq || next !== pres) return;
+    if (onShow) onShow(next);
+    const s = next ? heroStatus(next) : null;
+    if (s && s.html === shown) return;
+    // the line never gets shorter while the page is open, so nothing below it jumps up
+    el.style.minHeight = el.offsetHeight + "px";
+    el.style.visibility = s ? "" : "hidden";
+    if (!s) { el.innerHTML = shown = ""; el.removeAttribute("title"); return; }
+    const focused = el.contains(document.activeElement);
+    el.className = s.cls; el.title = s.title; el.innerHTML = shown = s.html;
+    syncPulse(el);
+    const link = focused && $("a", el);
+    if (link) link.focus({ preventScroll: true });
+  };
+  const check = async () => {
+    if (stopped) return;
+    if (!here()) return stop();
+    // a change heard while hidden, backing off or mid-request is asked about afterwards
+    if (document.visibilityState !== "visible" || (wait && Date.now() - fetched < wait) || (busySince && Date.now() - busySince < STATUS_HUNG_MS)) { stale = true; return; }
+    stale = false;
+    const n = ++seq;
+    const asked = busySince = Date.now();
+    schedule(); // the next one is due a tick after this one is sent, however long the answer takes
+    try {
+      const r = await api(path, { keepSession: true });
+      if (stopped || n !== seq || !here()) return;
+      pres = r.presence; fetched = asked; wait = 0;
+      await draw();
+    } catch (e) {
+      if (stopped || n !== seq) return;
+      if (e.status === 401 || e.status === 403 || e.status === 404) { pres = null; await draw(); stop(); }
+      else if (e.status === 429) { fetched = Date.now(); wait = STATUS_FRIEND_MS; }
+    } finally {
+      if (n === seq) { busySince = 0; if (stale && !stopped && !wait && document.visibilityState === "visible") check(); }
+    }
+  };
+  const schedule = () => {
+    pause();
+    if (stopped || document.visibilityState !== "visible") return;
+    // the next tick never waits on this one's requests, which may not come back
+    timer = setTimeout(() => {
+      if (!here()) return stop();
+      const hung = busySince && Date.now() - busySince >= STATUS_HUNG_MS;
+      if (stale || hung || Date.now() - fetched >= (wait || (friend ? STATUS_FRIEND_MS : STATUS_TICK_MS)) - 1000) check();
+      draw(); // the play time counts up in between
+      schedule();
+    }, STATUS_TICK_MS);
+  };
+  const onVisible = () => {
+    if (stopped) return;
+    if (document.visibilityState !== "visible") return pause();
+    if (stale || Date.now() - fetched >= (wait || 5000)) check();
+    schedule();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  addEventListener("pagehide", pause);
+  addEventListener("pageshow", onVisible);
+  const heard = live => {
+    if (stopped) return;
+    const f = ((live.list && live.list.friends) || []).find(x => x.handle.toLowerCase() === p.handle.toLowerCase());
+    const now = presenceSig(f && f.presence);
+    // the first snapshot only matters if it already differs from what the page loaded with
+    const changed = friendSeen === undefined
+      ? !f || !f.presence || f.presence.status !== (pres && pres.status) || f.presence.game_id !== (pres && pres.game_id) || listenText(f.presence) !== listenText(pres)
+      : now !== friendSeen;
+    friendSeen = now;
+    if (changed) check();
+  };
+  if (friend) {
+    unhear = onFriendsLive(heard);
+    if (LIVE_FRIENDS.list) heard(LIVE_FRIENDS); // the socket answered before the profile did
+  }
+  schedule();
+  statusWatchStop = stop;
 }
 function genreParts(s) {
   return String(s || "").split(/\s*[,·]\s*/).map(x => shortGenre(x)).filter(Boolean);
@@ -466,6 +729,9 @@ const cleanNewsTitle = s => String(s || "").replace(/&times;|&#215;|×|⚔|\uFE0
 const plural = (n, w) => nf.format(n) + " " + w + (n === 1 ? "" : "s");
 function hrsShort(min) { min = min || 0; if (min <= 0) return "0"; if (min < 60) return "<1"; return nf.format(Math.round(min / 60)); }
 
+/* The retro look on wider screens, the live one on phones. */
+const retroOnWide = html => `<div class="retro">${html}</div>`;
+
 /* ---------- header / footer ---------- */
 const mobileNavMq = () => matchMedia("(max-width: 768px)");
 function navItems(u) {
@@ -512,6 +778,11 @@ function openNavDrawer() {
   document.documentElement.classList.add("nav-lock");
   if (tog) tog.setAttribute("aria-expanded", "true");
   setNavInert();
+  // the drawer grows out of the Menu button (its own box is still scaled, so measure the layout)
+  if (tog) {
+    const b = tog.getBoundingClientRect();
+    drawer.style.setProperty("--fx-origin", `${Math.round(b.left + b.width / 2 - (document.documentElement.clientWidth - drawer.offsetWidth))}px ${Math.round(b.top + b.height / 2)}px`);
+  }
   if (closeBtn) closeBtn.focus();
 }
 function fillDrawer() {
@@ -567,15 +838,41 @@ function renderHeader() {
   }
   wireDrawer();
   fillDrawer();
-  const right = $(".top .right");
-  if (!right) { setNavInert(); return; }
+  renderRetroNav(u, page);
+  $$(".top .right").forEach(right => fillHeaderRight(right, u, page));
+  setNavInert();
+}
+/* retro:start */
+/* The wide-screen (retro) header's own links, with the friend request badge. */
+function renderRetroNav(u, page) {
+  const nav = $("#rtop .nav");
+  if (!nav) return;
+  const items = [["home", "/", "Home"]];
+  if (u) {
+    items.push(["profile", "/u/" + encodeURIComponent(u.handle), "Profile"], ["friends", "/friends", "Friends"], ["games", "/games", "Games"]);
+    items.push(["download", "/download", "Download"], ["faq", "/faq", "FAQ"]);
+  } else {
+    items.push(["download", "/download", "Download"], ["faq", "/faq", "FAQ"], ["games", "/games", "Games"]);
+  }
+  const mine = page === "profile" && u && String(location.pathname.split("/")[2]).toLowerCase() === u.handle.toLowerCase();
+  nav.innerHTML = items.map(([k, href, label]) => {
+    const on = ((k === page || (k === "games" && page === "game")) && (k !== "profile" || mine)) ? "on" : "";
+    const badge = (k === "friends" && LIVE_FRIENDS.incoming > 0)
+      ? `<span class="nav-badge" title="${LIVE_FRIENDS.incoming} friend request${LIVE_FRIENDS.incoming === 1 ? "" : "s"}">${LIVE_FRIENDS.incoming > 99 ? "99+" : LIVE_FRIENDS.incoming}</span>`
+      : "";
+    return `<a href="${href}" class="${on}">${label}${badge}</a>`;
+  }).join("");
+}
+/* retro:end */
+/* A click outside closes the account menu. One listener, however often the header is redrawn. */
+document.addEventListener("click", () => $$(".who-menu.open").forEach(m => m.classList.remove("open")));
+function fillHeaderRight(right, u, page) {
   if (u) {
     right.innerHTML = `<form class="find" role="search"><input class="search" type="search" name="q" placeholder="Find a player" aria-label="Find a player" autocomplete="off"></form>
       <div class="who-menu umenu"><button type="button" class="userpill" aria-haspopup="true">${u.avatar && u.avatar.kind && u.avatar.kind !== "default" ? avatar(u.avatar, 28, "mini-av") : `<span class="pav">${esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase())}</span>`}<span title="@${esc(u.handle)}">${esc(u.display_name || u.handle)}</span><span class="caret">▾</span></button>
       <div class="menu" role="menu"><a href="/u/${encodeURIComponent(u.handle)}">Profile</a><a href="/friends">Friends</a><a href="/settings">Settings</a><a href="/faq">FAQ</a>${u.staff_role ? '<a href="/admin">Admin</a>' : ""}<hr><button type="button" data-logout>Log out</button></div></div>`;
     const wm = $(".who-menu", right);
-    $("button", wm).addEventListener("click", e => { e.stopPropagation(); wm.classList.toggle("open"); });
-    document.addEventListener("click", () => wm.classList.remove("open"));
+    $("button", wm).addEventListener("click", e => { e.stopPropagation(); if (wm.classList.toggle("open")) growFrom($(".menu", wm), e.currentTarget); });
     $("[data-logout]", right).addEventListener("click", logout);
     $(".find", right).addEventListener("submit", e => {
       e.preventDefault(); const q = e.target.q.value.trim().replace(/^@/, "");
@@ -584,7 +881,6 @@ function renderHeader() {
   } else {
     right.innerHTML = `<a class="btn" href="/login${page === "login" ? "" : "?next=" + encodeURIComponent(location.pathname)}">Sign in</a><a class="btn pri" href="/download">Get Fraglink</a>`;
   }
-  setNavInert();
 }
 async function logout() {
   try { await api("/auth/logout", { method: "POST", keepSession: true }); } catch (e) { /* token may already be gone */ }
@@ -597,6 +893,63 @@ function requireLogin() {
 }
 function showErr(el, e) { el.className = "alert err"; el.textContent = e.message || String(e); el.hidden = false; }
 function showOk(el, msg) { el.className = "alert ok"; el.textContent = msg; el.hidden = false; }
+
+/* ---------- motion (motion.css) ---------- */
+const motionOk = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* A failed form: the usual text error, with a short shake that dies away. */
+function formErr(el, e) {
+  showErr(el, e);
+  el.classList.remove("fx-shake");
+  void el.offsetWidth; // restart it for a second error in a row
+  el.classList.add("fx-shake");
+}
+/* A successful save: the usual message, with a tick that draws itself. */
+function showSaved(el, msg) {
+  showOk(el, msg);
+  const tick = document.createElement("i");
+  tick.className = "fx-tick";
+  tick.setAttribute("aria-hidden", "true");
+  el.prepend(tick);
+}
+/* Opening animations belong to the first look at a page: once per tab session, never again on
+   reloads, coming back, or live refreshes. */
+function firstLook(key) {
+  try {
+    if (sessionStorage.getItem("fl_seen:" + key)) return false;
+    sessionStorage.setItem("fl_seen:" + key, "1");
+    return true;
+  } catch (e) { return false; }
+}
+/* Digits slide up one by one. Screen readers get the final value all along; the plain text is
+   put back when it's done. */
+function popIn(el) {
+  const text = el.firstChild;
+  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return;
+  const chars = Array.from(text.nodeValue), step = Math.min(50, 240 / Math.max(1, chars.length - 1));
+  const box = document.createElement("fx-num");
+  box.innerHTML = `<fx-sr>${esc(text.nodeValue)}</fx-sr><fx-digits aria-hidden="true">${chars.map((c, i) => `<fx-d style="animation-delay:${Math.round(i * step)}ms">${esc(c)}</fx-d>`).join("")}</fx-digits>`;
+  el.replaceChild(box, text);
+  setTimeout(() => { if (box.parentNode === el) el.replaceChild(text, box); }, 560);
+}
+/* Call straight after the first draw: big totals pop in and bars grow. Anything redrawn later
+   is past the window, so it appears as it is. */
+function intro(root, key, totals) {
+  if (!root || !motionOk() || !firstLook(key)) return;
+  if (totals) $$(totals, root).forEach(popIn);
+  root.classList.add("fx-grow");
+  setTimeout(() => root.classList.remove("fx-grow"), 800);
+}
+/* Keep the playing dot's 2 s pulse in step with the clock, so a redraw doesn't restart it. */
+function syncPulse(root) {
+  $$(".dot.now,.sdot.now", root).forEach(d => d.style.setProperty("--fx-at", -(Date.now() % 2000) + "ms"));
+}
+/* A pop-up grows out of the button that opened it. */
+function growFrom(pop, btn) {
+  pop.style.animation = "none"; // measure it at full size
+  const p = pop.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  pop.style.transformOrigin = `${Math.round(b.left + b.width / 2 - p.left)}px ${Math.round(b.top + b.height / 2 - p.top)}px`;
+  pop.style.animation = "";
+}
 
 /* ---------- latest release ---------- */
 const once = load => { let p; return () => p || (p = load()); };
@@ -656,7 +1009,11 @@ async function fillDownload() {
 
 /* ---------- live friends (WebSocket with ?token=, 20s poll fallback) ---------- */
 const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [] };
-function onFriendsLive(fn) { LIVE_FRIENDS._onChange.push(fn); }
+// returns the remover; it swaps in a new array, so removing during a notify skips nobody
+function onFriendsLive(fn) {
+  LIVE_FRIENDS._onChange.push(fn);
+  return () => { LIVE_FRIENDS._onChange = LIVE_FRIENDS._onChange.filter(f => f !== fn); };
+}
 function friendsLiveNotify() {
   renderHeader();
   LIVE_FRIENDS._onChange.forEach(fn => { try { fn(LIVE_FRIENDS); } catch (e) { console.error(e); } });
@@ -1379,7 +1736,10 @@ function wireConnIcons(root) {
     const pop = document.getElementById(btn.getAttribute("aria-controls"));
     if (!pop) return;
     btn.setAttribute("aria-expanded", "true");
+    const opening = pop.hidden;
+    if (opening) pop.style.animation = "none"; // it's measured to place it
     placeConnPop(btn, pop);
+    if (opening) growFrom(pop, btn);
   };
   const closeSoon = () => { clearTimeout(hideT); hideT = setTimeout(() => closeConnPops(), 140); };
   $$(".conn-ico", box).forEach(btn => {
@@ -1604,11 +1964,11 @@ function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
       </div></div>
       <div class="side">
         ${appStat}
-      </div>` : `<div class="mid"><div class="lbl"><b>HOURS PER DAY</b><span>Past 7 days</span></div>
+      </div>` : `<div class="mid"><div class="lbl"><b>Hours per day</b><span>Past 7 days</span></div>
         <div class="bars">${barsHtml(days, 70)}</div>
         <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span class="${dayStamp(d) ? "today" : ""}">${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
       </div>
-      <div class="side"><div class="lbl"><b>MOST PLAYED · PAST 7 DAYS</b><span>You</span></div>
+      <div class="side"><div class="lbl"><b>Most played · past 7 days</b><span>You</span></div>
         ${mpWeek.length ? mpWeek.slice(0, 4).map(g => `<div class="mpr">${icon(g.game_id, g.name)}<span>${esc(g.name)}</span><span class="h">${h1(g.tenths)}</span><div class="hb"><i style="width:${Math.max(4, Math.round(g.seconds / topH * 100))}%"></i></div></div>`).join("") : `<p class="empty-note">No playtime yet. Once the app is running, your games and hours for the past 7 days show up here.</p>`}
         ${appStat}
       </div>`;
@@ -1618,7 +1978,7 @@ function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
       <div class="me"><a class="av${newUser ? " init" : ""}" href="/u/${encodeURIComponent(u.handle)}" aria-label="View ${esc(u.display_name || u.handle)}'s profile">${newUser ? esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase()) : avatar(sessionAvatar(mineP, u), 64)}</a><div class="feat-id">
         <a class="nm" href="/u/${encodeURIComponent(u.handle)}">${esc(u.display_name || u.handle)} <small>@${esc(u.handle)}</small></a>
         <a class="go" href="/u/${encodeURIComponent(u.handle)}">View profile →</a>
-        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
+        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? (line.kind === "playing" ? " now" : "") : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
         <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
         <div class="wl">${esc(range)}</div>
         ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
@@ -1671,6 +2031,7 @@ function watchWeekCard(root, data, html) {
       const fresh = t.content.firstElementChild;
       const focused = card.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
       card.replaceWith(fresh);
+      syncPulse(fresh);
       shown = next;
       const again = focused && $$("a", fresh).find(a => a.getAttribute("href") === focused);
       if (again) again.focus({ preventScroll: true });
@@ -1767,6 +2128,7 @@ pages.home = async () => {
       ${news.length === 2 && news[1] ? `<a class="nf" href="${esc(news[1].url)}"><div class="im">${newsThumb(news[1].image)}</div><div class="bd"><div class="d">${esc(newsDate(news[1].at))} · ${esc(news[1].kind)}</div><h3>${esc(news[1].title)}</h3>${news[1].summary ? `<p>${esc(news[1].summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>` : ""}
       ${news.length >= 3 && restN.length ? `<div class="nlist">${restN.map(n => `<a class="nr" href="${esc(n.url)}"><div class="th">${newsThumb(n.image)}</div><div class="tx"><div class="d">${esc(newsDate(n.at))} · ${esc(n.kind)}</div><h4>${esc(n.title)}</h4>${n.summary ? `<p>${esc(n.summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>`).join("")}</div>` : ""}</div></section>` : "";
     if (main) main.innerHTML = feat + trend + newsHtml;
+    intro(main, "home-out", ".player .pk > div:not(:last-child) > b");
     const rows = $$("#trendrows tr");
     const show = tr => {
       rows.forEach(r => r.classList.toggle("on", r === tr));
@@ -1781,7 +2143,6 @@ pages.home = async () => {
       if (meta) meta.outerHTML = gameMetaHtml(mp.find(g => g.game_id === tr.dataset.id) || {});
     };
     rows.forEach(r => { r.addEventListener("mouseenter", () => show(r)); r.addEventListener("click", () => { show(r); const href = gameHref(r.dataset.id, r.dataset.name, r.dataset.slug); if (href) location.href = href; }); });
-    fillDownload();
     return;
   }
 
@@ -1912,6 +2273,8 @@ pages.home = async () => {
     location.href = "/friends";
   });
   fillDownload();
+  intro(inn, "home", ".yw .hrs > b");
+  syncPulse(inn);
   watchWeekCard(inn, weekData, weekCard);
 };
 
@@ -2069,6 +2432,7 @@ pages.games = async () => {
   $$("[data-view]", root).forEach(b => b.addEventListener("click", () => { view = b.dataset.view; $$("[data-view]", root).forEach(x => x.classList.toggle("on", x === b)); render(); }));
   pager.addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (!b || b.disabled) return; page = Number(b.dataset.p); render(); window.scrollTo(0, 0); });
   render();
+  intro(list, "games");
 
   const signedIn = !!(token() && me());
   if (form) form.hidden = !signedIn;
@@ -2093,7 +2457,7 @@ pages.games = async () => {
         if (r.already_listed) showOk(msg, "That game is already on the list.");
         else if (r.already_requested) showOk(msg, "That's already on the request list. We've noted another report.");
         else { showOk(msg, "Thanks — we've got your request."); form.exe_or_link.value = ""; form.note.value = ""; }
-      } catch (x) { showErr(msg, x); }
+      } catch (x) { formErr(msg, x); }
       finally { btn.disabled = false; turnstileReset(); }
     });
   }
@@ -2197,7 +2561,6 @@ pages.game = async () => {
     return;
   }
   document.title = d.name + " · Fraglink";
-  window.flCrumb([[d.name]]);
   const srcs = [];
   if (d.game_id) srcs.push("/api/v1/game-art/" + encodeURIComponent(d.game_id) + ".jpg");
   if (d.steam_appid) srcs.push("/api/v1/art/" + d.steam_appid + ".jpg");
@@ -2269,7 +2632,6 @@ pages.game = async () => {
     <div class="gp-art">${art}</div>
     <div>
       <h1>${esc(d.name)}${d.verified ? VTICK : ""}</h1>
-      <div class="sub">Hours on Fraglink, who's playing, info and news.</div>
       ${about}
       ${store}
     </div>
@@ -2326,12 +2688,12 @@ pages.login = () => {
       const r = await api("/auth/login", { method: "POST", body: { email: f.login.value.trim(), password: f.password.value, turnstile: turnstileToken(f) } });
       if (r.mfa_required) { ticket = r.mfa_token; f.hidden = true; mf.hidden = false; mf.code.focus(); return; }
       done(r);
-    } catch (x) { showErr(err, x); b.disabled = false; turnstileReset(); }
+    } catch (x) { formErr(err, x); b.disabled = false; turnstileReset(); }
   });
   mf.addEventListener("submit", async e => {
     e.preventDefault(); const me2 = $("#mfa-err"); me2.hidden = true; const b = $("button", mf); b.disabled = true;
     try { done(await api("/auth/mfa", { method: "POST", body: { mfa_token: ticket, code: mf.code.value.trim() } })); }
-    catch (x) { showErr(me2, x); b.disabled = false; if (x.code === "mfa_expired") setTimeout(() => location.reload(), 2500); }
+    catch (x) { formErr(me2, x); b.disabled = false; if (x.code === "mfa_expired") setTimeout(() => location.reload(), 2500); }
   });
 };
 
@@ -2341,7 +2703,7 @@ pages.signup = () => {
   if (blockUntil > Date.now()) {
     const f = $("#signup"), err = $("#err");
     if (f) f.hidden = true;
-    showErr(err, new Error("Sorry, you aren't eligible to create a Fraglink account right now."));
+    formErr(err, new Error("Sorry, you aren't eligible to create a Fraglink account right now."));
     return;
   }
   loadTurnstile();
@@ -2352,9 +2714,9 @@ pages.signup = () => {
   for (let d = 1; d <= 31; d++) dsel.insertAdjacentHTML("beforeend", `<option value="${String(d).padStart(2, "0")}">${d}</option>`);
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true;
-    if (f.password.value !== f.password2.value) { showErr(err, new Error("The passwords don't match.")); return; }
+    if (f.password.value !== f.password2.value) { formErr(err, new Error("The passwords don't match.")); return; }
     if (!f.dob_year.value || !f.dob_month.value || !f.dob_day.value) {
-      showErr(err, new Error("Please enter your date of birth.")); return;
+      formErr(err, new Error("Please enter your date of birth.")); return;
     }
     const birth_date = `${f.dob_year.value}-${f.dob_month.value}-${f.dob_day.value}`;
     const b = $("button", f); b.disabled = true;
@@ -2367,7 +2729,7 @@ pages.signup = () => {
         localStorage.setItem("fl_dob_block_until", String(Date.now() + 24 * 3600 * 1000));
         f.hidden = true;
       }
-      showErr(err, x); b.disabled = false; turnstileReset();
+      formErr(err, x); b.disabled = false; turnstileReset();
     }
   });
 };
@@ -2381,7 +2743,7 @@ pages.forgot = () => {
     try {
       const r = await api("/auth/forgot", { method: "POST", body: { email: f.email.value.trim(), turnstile: turnstileToken(f) } });
       showOk(err, r.mail_live ? "If that email is on a Fraglink account, a reset link is on its way. It works for 1 hour. Can't find it? Check your junk or spam folder." : "Reset emails aren't working yet, sorry. Contact support (below) and we'll get you back in.");
-    } catch (x) { showErr(err, x); turnstileReset(); }
+    } catch (x) { formErr(err, x); turnstileReset(); }
     b.disabled = false;
   });
 };
@@ -2394,7 +2756,7 @@ pages.contact = () => {
     try {
       await api("/contact", { method: "POST", body: { name: f.name.value.trim(), email: f.email.value.trim(), topic: f.topic.value, message: f.message.value.trim(), turnstile: turnstileToken(f) } });
       f.reset(); showOk(err, "Sent! We'll get back to you by email.");
-    } catch (x) { showErr(err, x); }
+    } catch (x) { formErr(err, x); }
     turnstileReset(); b.disabled = false;
   });
 };
@@ -2442,7 +2804,7 @@ pages.reset = () => {
   const b = $("button", f);
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true;
-    if (f.password.value !== f.password2.value) return showErr(err, new Error("The passwords don't match."));
+    if (f.password.value !== f.password2.value) return formErr(err, new Error("The passwords don't match."));
     b.disabled = true;
     try {
       await api("/auth/reset", { method: "POST", body: { token: t, password: f.password.value } });
@@ -2451,7 +2813,7 @@ pages.reset = () => {
         `<a class="btn dl" href="/login">Sign in</a>`);
     } catch (x) {
       if (x.code === "bad_token") deadLink("That reset link has expired or was already used.");
-      else { showErr(err, x.status >= 500 ? new Error("Something went wrong on our side and your password wasn't changed. Please try again in a minute.") : x); b.disabled = false; }
+      else { formErr(err, x.status >= 500 ? new Error("Something went wrong on our side and your password wasn't changed. Please try again in a minute.") : x); b.disabled = false; }
     }
   });
 };
@@ -2473,12 +2835,14 @@ pages.verify = async () => {
 
 /* ----- profile ----- */
 const GPAGE = 15;
+// The Games table in the wide-screen Overview shows fewer rows; phones and the Games tab use GPAGE.
+const RETRO_GPAGE = 10;
 function crestSvg(kind, emblem, i) {
   const id = "cg" + i;
   const pal = { gold: ["#f6d98a", "#c9962f", "#7a5410"], silver: ["#eef2f6", "#9aa7b5", "#4d5866"], platinum: ["#eef2f6", "#9aa7b5", "#4d5866"], bronze: ["#e0b07a", "#b87333", "#6a3e14"], orange: ["#f7c27a", "#d9822b", "#7a4310"], ruby: ["#f0a0a8", "#b4233a", "#5c101c"], cobalt: ["#9ec4f0", "#3d6ea8", "#1a3358"] };
   const [a, b, c] = pal[kind] || pal.gold;
   const marks = {
-    B: `<text x="24" y="33" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1a06" font-family="Georgia,serif">B</text>`,
+    B: `<text x="24" y="33" text-anchor="middle" font-size="16" font-weight="800" fill="#2a1a06" font-family="Space Grotesk,sans-serif">B</text>`,
     clock: `<circle cx="24" cy="28" r="8" fill="none" stroke="#2a1a06" stroke-width="1.8"/><path d="M24 23.5v5l3.2 2" fill="none" stroke="#2a1a06" stroke-width="1.8" stroke-linecap="round"/>`,
     grid: `<rect x="17" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="21" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="17" y="29" width="6" height="6" rx="1" fill="#2a1a06"/><rect x="25" y="29" width="6" height="6" rx="1" fill="#2a1a06"/>`,
     cal: `<rect x="16.5" y="20" width="15" height="14" rx="1.5" fill="none" stroke="#2a1a06" stroke-width="1.6"/><path d="M16.5 24.5h15M20 18.5v3.5M28 18.5v3.5" stroke="#2a1a06" stroke-width="1.6" stroke-linecap="round"/><path d="M20.2 29.2l2.2 2.2 5-5" fill="none" stroke="#2a1a06" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>`,
@@ -2542,7 +2906,7 @@ pages.profile = async () => {
   const msPage = bits.length === 2 && bits[1] === "milestones";
   const subPage = bits.length === 2 && PROFILE_SUBS.includes(subPath);
   if (!handle) { location.replace(me() ? "/u/" + encodeURIComponent(me().handle) : "/login"); return; }
-  if (bits.length > 1 && !wowAll && !wowDeep && !msPage && !subPage) { root.innerHTML = `<div class="wrap-auth panel"><h2>${htab("Not found")}</h2><div class="body"><p>That page isn't on Fraglink.</p></div></div>`; return; }
+  if (bits.length > 1 && !wowAll && !wowDeep && !msPage && !subPage) { root.innerHTML = retroOnWide(`<div class="wrap-auth panel"><h2>${htab("Not found")}</h2><div class="body"><p>That page isn't on Fraglink.</p></div></div>`); return; }
   document.title = handle + " · Fraglink";
   let p;
   // The week's games don't depend on the profile answer, so ask for both at once. They are
@@ -2552,12 +2916,12 @@ pages.profile = async () => {
   try { p = await api(profilePath(handle), { keepSession: true }); }
   catch (e) {
     if (e.status === 401) {
-      root.innerHTML = `<div class="narrow panel"><h2>${htab(esc(handle))}</h2><div class="body"><p>This profile is only visible to signed-in Fraglink players.</p><p><a class="btn" href="/login?next=${encodeURIComponent(location.pathname)}">Sign in</a> <a class="btn dl" href="/signup">Create an account</a></p></div></div>`;
+      root.innerHTML = retroOnWide(`<div class="narrow panel"><h2>${htab(esc(handle))}</h2><div class="body"><p>This profile is only visible to signed-in Fraglink players.</p><p><a class="btn" href="/login?next=${encodeURIComponent(location.pathname)}">Sign in</a> <a class="btn dl" href="/signup">Create an account</a></p></div></div>`);
       return;
     }
-    root.innerHTML = e.status === 404
+    root.innerHTML = retroOnWide(e.status === 404
       ? `<div class="narrow panel"><h2>${htab("Not found")}</h2><div class="body"><p>There's no Fraglink player called <b>${esc(handle)}</b>.</p></div></div>`
-      : `<div class="narrow alert err">${esc(e.message)}</div>`;
+      : `<div class="narrow alert err">${esc(e.message)}</div>`);
     return;
   }
   const weekGames = await weekReq;
@@ -2571,8 +2935,8 @@ pages.profile = async () => {
     else if (p.relation === "incoming") act = `<button class="btn dl" type="button" data-accept>Accept friend request</button>`;
     else if (p.can_add) act = !token() ? `<a class="btn blue" href="/login?next=${next}">Sign in to add ${nm}</a>` : `<button class="btn blue" type="button" data-add>+ Add friend</button>`;
     else if (!token()) act = `<a class="btn" href="/login?next=${next}">Sign in</a>`;
-    root.innerHTML = `<div class="narrow panel"><h2>${htab(nm)}</h2><div class="body" style="display:flex;gap:16px;align-items:center">${avatar(p.avatar, 64)}<div><p>This profile is private. Only ${nm}'s friends can see it.</p>
-      <div class="pact">${act}</div><div class="alert err" data-perr hidden style="margin-top:8px"></div></div></div></div>`;
+    root.innerHTML = `<div class="retro"><div class="narrow panel"><h2>${htab(nm)}</h2><div class="body" style="display:flex;gap:16px;align-items:center">${avatar(p.avatar, 64)}<div><p>This profile is private. Only ${nm}'s friends can see it.</p>
+      <div class="pact">${act}</div><div class="alert err" data-perr hidden style="margin-top:8px"></div></div></div></div></div>`;
     const box = $(".pact", root), perr = $("[data-perr]", root);
     const run = async (b, fn, done) => { b.disabled = true; perr.hidden = true; try { await fn(); box.innerHTML = done; wire(); } catch (x) { b.disabled = false; showErr(perr, x); } };
     const wire = () => {
@@ -2678,6 +3042,8 @@ pages.profile = async () => {
   };
   const overviewMobile = () => matchMedia("(max-width:768px)").matches;
   const wowPreviewCap = () => overviewMobile() ? 3 : 6;
+  // Overview on a wider screen is the retro lower profile; every other view is the live one.
+  const retroView = () => (subPath === "" && !overviewMobile());
   const bothSides = wowRows("wow").length > 0 && wowRows("wow_forever").length > 0;
   const wowToggle = typeof p.wow_toggle === "boolean" ? p.wow_toggle : wowShow === "both" && bothSides;
   const wowOpen = p.wow_open === "wow" || p.wow_open === "wow_forever" || p.wow_open === "none" ? p.wow_open
@@ -2688,7 +3054,6 @@ pages.profile = async () => {
   const manage = p.relation === "self" ? `<a href="/settings#wow">Manage</a>` : "";
   if (msPage) {
     document.title = "Milestones · " + (p.display_name || p.handle);
-    window.flCrumb([[p.display_name || p.handle, "/u/" + encodeURIComponent(p.handle)], ["Milestones"]]);
     if (!p.milestones) {
       root.innerHTML = `<div class="wrap"><p>This player isn't sharing milestones.</p><p><a href="/u/${encodeURIComponent(p.handle)}">Back to profile</a></p></div>`;
       return;
@@ -2717,7 +3082,7 @@ pages.profile = async () => {
         else if (st === "all") {
           const earnedRows = rows.filter(it => it.earned);
           const lockedRows = rows.filter(it => !it.earned).sort((a, b) => (b.closest ? 1 : 0) - (a.closest ? 1 : 0));
-          box.innerHTML = `${earnedRows.length ? `<h2 class="ms-sec">EARNED</h2><div class="ms-cat">${earnedRows.map(card).join("")}</div>` : ""}${lockedRows.length ? `<h2 class="ms-sec">LOCKED · NEXT UP</h2><div class="ms-cat">${lockedRows.map(card).join("")}</div>` : ""}`;
+          box.innerHTML = `${earnedRows.length ? `<h2 class="ms-sec">Earned</h2><div class="ms-cat">${earnedRows.map(card).join("")}</div>` : ""}${lockedRows.length ? `<h2 class="ms-sec">Locked · next up</h2><div class="ms-cat">${lockedRows.map(card).join("")}</div>` : ""}`;
         } else box.innerHTML = `<div class="ms-cat">${rows.map(card).join("")}</div>`;
       }
       $$("[data-cat]", root).forEach(b => b.classList.toggle("on", b.dataset.cat === cat));
@@ -2745,14 +3110,13 @@ pages.profile = async () => {
   }
   if (wowAll) {
     document.title = "WoW characters · " + (p.display_name || p.handle);
-    window.flCrumb([[p.display_name || p.handle, "/u/" + encodeURIComponent(p.handle)], ["WoW characters"]]);
     if (wowShow === "none" || wowOpen === "none") {
-      root.innerHTML = `<div class="wow-page"><a href="/u/${encodeURIComponent(p.handle)}">← ${esc(p.display_name || p.handle)}</a><h1>WoW characters</h1><p class="empty">No WoW characters on this profile.</p>${manage ? `<p class="wow-foot">${manage}</p>` : ""}</div>`;
+      root.innerHTML = retroOnWide(`<div class="wrap wow-page"><a href="/u/${encodeURIComponent(p.handle)}">← ${esc(p.display_name || p.handle)}</a><h1>WoW characters</h1><p class="empty">No WoW characters on this profile.</p>${manage ? `<p class="wow-foot">${manage}</p>` : ""}</div>`);
       return;
     }
     const paint = flav => { const box = $("[data-wowgal]", root); if (box) box.innerHTML = groupWowRealms(wowRows(flav)).map(g => `<section class="wow-realm"><h2>${esc(g.realm)}${g.showRegion ? ` <span class="sub">${esc(g.region)}</span>` : ""}<span class="wow-realm-count" aria-label="${g.rows.length} characters">${g.rows.length}</span></h2><div class="wow-gal">${g.rows.map(c => wowCard(c, false)).join("")}</div></section>`).join("") || `<p class="empty">No ${flav === "wow_forever" ? "Forever" : "Retail"} characters.</p>`; $$("[data-flav]", root).forEach(b => b.setAttribute("aria-pressed", b.dataset.flav === flav ? "true" : "false")); WOWAV.fill(root, p.handle); };
     const tog = wowToggle ? `<div class="seg" role="tablist" aria-label="Which roster to show"><button type="button" data-flav="wow" aria-pressed="${wowOpen === "wow"}">Retail</button><button type="button" data-flav="wow_forever" aria-pressed="${wowOpen === "wow_forever"}">Forever</button></div>` : "";
-    root.innerHTML = `<div class="wrap wow-page"><a class="wow-back" href="/u/${encodeURIComponent(p.handle)}">← ${esc(p.display_name || p.handle)}</a><div class="bar"><h1>WoW characters</h1>${tog}</div><div class="wow-realms" data-wowgal></div>${manage ? `<p class="wow-foot">${manage}</p>` : ""}</div>`;
+    root.innerHTML = `<div class="retro"><div class="wrap wow-page"><a class="wow-back" href="/u/${encodeURIComponent(p.handle)}">← ${esc(p.display_name || p.handle)}</a><div class="bar"><h1>WoW characters</h1>${tog}</div><div class="wow-realms" data-wowgal></div>${manage ? `<p class="wow-foot">${manage}</p>` : ""}</div></div>`;
     paint(wowOpen);
     wireWowPop();
     if (wowToggle) root.addEventListener("click", e => { const b = e.target.closest("[data-flav]"); if (!b) return; paint(b.dataset.flav); });
@@ -2763,12 +3127,16 @@ pages.profile = async () => {
   const ids = [].concat((p.games || []).map(g => g.game_id), (p.recent || []).map(r => r.game_id), pres && pres.game_id ? [pres.game_id] : [], (p.friends || []).map(f => f.game_id), ((p.milestones && p.milestones.items) || []).map(m => m.game_id));
   await loadIcons(ids);
   document.title = (p.display_name || p.handle) + " · Fraglink";
-  window.flCrumb([[p.display_name || p.handle]]);
   const self = p.relation === "self";
-  const live = pres && pres.status !== "offline" && pres.game_name;
+  let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
+  const owner = token();
+  let page = null; // this draw of the profile, once it is on screen
+  const played = playedTracker(p.handle, pres,
+    () => !!page && page.isConnected && token() === owner && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase()),
+    () => syncPlayedCells(root, shownPres, played));
   const listedGames = (p.games || []).filter(g => g.listed !== false);
   const main = listedGames[0];
-  const bannerG = live && !isUnlisted(pres.game_id) ? { game_id: pres.game_id, name: pres.game_name } : main;
+  const banner = profileBanner(p.handle, pres, main);
   const total = p.overall ? p.overall.total_min : 0;
 
   let actions = "";
@@ -2779,8 +3147,7 @@ pages.profile = async () => {
   else if (p.relation === "friend") actions = `<span class="btn" aria-disabled="true">Friends</span> <button class="btn" type="button" data-share>Share</button>`;
   else if (p.relation === "public" && !token()) actions = `<a class="btn pri" href="/login?next=${encodeURIComponent(location.pathname)}">Add friend</a> <button class="btn" type="button" data-share>Share</button>`;
 
-  const st = pres ? pres.status : null;
-  const line = presenceLine(pres, true);
+  const hero = heroStatus(pres), line = hero.line;
   let sub = pres ? `<span class="status hero-status" title="${esc(line.title)}">${presenceMark(line, pres)}${line.html}</span>` : "";
   if (p.friend_count != null) sub += (sub ? " · " : "") + `${p.friend_count} friend${p.friend_count === 1 ? "" : "s"}`;
   const badges = (p.linked || []).filter(l => BRAND[l.provider]).length ? `<div class="lbadges">${p.linked.filter(l => BRAND[l.provider]).map(l => {
@@ -2797,11 +3164,11 @@ pages.profile = async () => {
   const loc = p.location || p.country ? [p.location ? esc(p.location) : esc(countryName(p.country)), flag(p.country)].filter(Boolean).join(" ") : "";
   const links = connIconsHtml(p.linked);
   const compactHead = !!subPath;
-  const head = `<section class="pbanner${compactHead ? " pbanner-sub" : ""}"><div class="art" style="background-image:url(${bannerG && gartUrl(bannerG.game_id) ? gartUrl(bannerG.game_id) : "/assets/hero-fraglink.webp"})"></div><div class="fd"></div><div class="grain"></div>
+  const head = `<section class="pbanner${compactHead ? " pbanner-sub" : ""}"><div class="art" style="background-image:url(${banner.url()})"></div><div class="fd"></div><div class="grain"></div>
     <div class="wrap"><div class="pid">
       <div class="av big">${avatar(p.avatar, 132)}</div>
       <div class="pinfo"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
-        <div class="status hero-status${line.kind === "listen" ? " listen" : ""}" title="${esc(line.title)}">${presenceMark(line, pres)}${presenceHtml(line)}</div>
+        <div class="${hero.cls}" title="${esc(hero.title)}">${hero.html}</div>
         <div class="meta">${[p.member_since ? "Member since " + fullDate.format(new Date(p.member_since)) : "", p.friend_count != null ? p.friend_count + " friend" + (p.friend_count === 1 ? "" : "s") : ""].filter(Boolean).join(" · ")}</div>
         ${links}
       </div>
@@ -2851,33 +3218,41 @@ pages.profile = async () => {
   const gprefCard = gpItems.length
     ? sec("Gaming preferences", `<dl class="kv">${gpItems.map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join("")}</dl><div class="gpref" hidden><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`, "", "gprefs")
     : self ? sec("Gaming preferences", `<div class="body"><p class="gpref-empty">Add your gaming preferences in Settings</p></div>`, "", "gprefs") : "";
-  let games, gamesRow;
+  let games, gamesRow, gamesArgs, gamesBody;
   if (!p.history_visible && !p.games_visible) {
     const why = p.relation === "friend" || p.relation === "public" ? `${esc(p.handle)} keeps their play history private.` : `Add ${esc(p.handle)} as a friend to see their games and hours.`;
-    games = sec("Games", `<div class="body empty">${why}</div>`);
+    gamesArgs = [`<div class="body empty">${why}</div>`];
   } else if (!p.games || !p.games.length) {
-    games = sec("Games", `<div class="body empty">No hours recorded yet.${self ? ` <a href="/download">Get the app</a> and play something.` : ""}</div>`, "", "", "games");
+    gamesArgs = [`<div class="body empty">No hours recorded yet.${self ? ` <a href="/download">Get the app</a> and play something.` : ""}</div>`, "", "", "games"];
   } else {
     const w7 = x => x.tenths_7d != null ? (x.tenths_7d > 0 ? h1(x.tenths_7d) : "-") : hours(x.minutes_7d);
     const row = g => `<tr><td><span class="gico">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}</span>${g.listed === false && !self ? `<span class="empty">${esc(g.name)}</span>` : gameLink(g.game_id, g.name)}${g.tier && g.tier !== "tracked" && g.tier !== "imported" ? ` <span class="tier">${esc(g.tier)}</span>` : ""}</td>
-      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm">${live && pres.game_id === g.game_id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(g.last_played_at)}</td></tr>`;
-    const many = (p.games_total || p.games.length) > GPAGE;
-    games = sec("Games", `
+      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm" data-played="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}">${lastPlayedHtml(shownPres, g.game_id, played.at(g.game_id, g.last_played_at))}</td></tr>`;
+    // One page of the table at a given page size. The profile answer holds GPAGE rows, enough for either.
+    gamesBody = per => `
       <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played in the past 7 days</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
       <table class="gt" style="width:100%;border-collapse:collapse"><thead><tr>${[["name", "Game", ""], ["week", "Past 7 days", "n"], ["total", "Total", "n"], ["recent", "Last played", "n hide-sm"]].map(([k, l, c]) => `<th class="${c} srt${k === "total" ? " on" : ""}" data-gs="${k}" tabindex="0" role="button" aria-sort="${k === "total" ? "descending" : "none"}" title="Sort by ${l.toLowerCase()}">${l}<i>${k === "total" ? " ▾" : ""}</i></th>`).join("")}</tr></thead>
-      <tbody data-gbody>${p.games.map(row).join("")}</tbody>
+      <tbody data-gbody>${p.games.slice(0, per).map(row).join("")}</tbody>
       <tfoot><tr class="tot"><td>Overall hours</td><td class="n">${w7(p.overall)}</td><td class="n">${hours(p.overall.total_min)}</td><td class="hide-sm"></td></tr></tfoot></table>
-      <div data-gpager>${many ? pagerHtml(0, GPAGE, p.games_total) : ""}</div>`, "", "", "games");
+      <div data-gpager>${(p.games_total || p.games.length) > per ? pagerHtml(0, per, p.games_total) : ""}</div>`;
+    gamesArgs = [gamesBody(GPAGE), "", "", "games"];
     gamesRow = row;
   }
-  const topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
-  const topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
-  const mpRow = (g, i, week) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${mpSub(g, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / (week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`;
-  const mostPlayed = (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
+  games = sec("Games", ...gamesArgs);
+  let topGames = [], topMax = 1;
+  const mpRow = (g, i, week, mx = week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) => {
+    const at = played.at(g.game_id, g.last_played_at), data = `data-last="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}"`;
+    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last" ${data}>${lastPlayed(at)}</td></tr>`;
+  };
+  const mostPlayedCard = () => {
+    topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
+    topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
+    return (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
       <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n mp-week">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
       <tbody>${topGames.map((g, i) => mpRow(g, i, false)).join("")}</tbody>
       <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n mp-week">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
     </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="/u/${encodeURIComponent(p.handle)}/games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`, "mp");
+  };
 
   // Public cards: name, guild, class, avatar, verified tick. No hours and no past names.
   let wowc = "";
@@ -2918,24 +3293,19 @@ pages.profile = async () => {
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const actCap = () => overviewMobile() ? 4 : 6;
-  const activityRows = cap => {
-    let html = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
-    let lastDay = "", shown = live ? 1 : 0;
+  const activityRows = () => {
+    let html = nowRowHtml(shownPres, false);
+    let lastDay = "";
     items.forEach(it => {
-      if (cap != null && shown >= cap) return;
       const lbl = dayLabel(it.at);
       html += (lbl !== lastDay ? `<div class="day ma-day">${lbl}</div>` : "") + `<div class="ai ma-row">${it.html}</div>`;
       lastDay = lbl;
-      shown++;
     });
     return html;
   };
   const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
-  const actPreview = activityRows(actCap());
-  const actAll = activityRows(null);
-  const actMore = (live ? 1 : 0) + items.length > actCap();
-  const mini = sec("Recent activity", `<div class="act mact">${actPreview || actEmpty}</div>`, actMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
-  const actFull = sec("Recent activity", `<div class="act mact">${actAll || actEmpty}</div>`, "", "activity");
+  const miniCard = () => sec("Recent activity", `<div class="act mact" data-cap="${actCap()}">${activityRows() || actEmpty}</div>`, `<a data-actlink href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>`, "activity");
+  const activityPane = () => sec("Recent activity", `<div class="act mact">${activityRows() || actEmpty}</div>`, "", "activity");
 
   const friendLine = f => {
     const name = f.display_name || f.handle;
@@ -2944,7 +3314,7 @@ pages.profile = async () => {
     if (f.game_name) { label = friendGameHtml(f.game_id, f.game_name); cls = "ingame"; raw = true; }
     else {
       const listen = f.status !== "offline" ? listenOf(f) : "";
-      if (listen) { label = listenStatusHtml(listen); cls = "listen"; title = "Listening to " + listen; raw = true; }
+      if (listen) { label = listenStatusHtml(listen); cls = "listen"; title = listen; raw = true; }
       else if (f.status === "online") { label = "Online"; cls = "online"; }
       else if (f.status === "away") { label = "Away"; cls = "away"; }
     }
@@ -2954,10 +3324,9 @@ pages.profile = async () => {
   const friendCap = () => overviewMobile() ? 5 : 8;
   const friendBody = list => `<div>${list.length ? list.map(friendLine).join("") : `<div class="body"><span class="empty">No friends yet.</span></div>`}</div>`;
   const friendHead = self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`;
-  const fr = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
+  const friendsCard = () => Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends.slice(0, friendCap())), friendHead, "", "friends") : "";
   const frFull = Array.isArray(p.friends) ? sec("Friends", friendBody(p.friends), friendHead, "", "friends") : "";
-  const RIG = [["manufacturer", "Manufacturer"], ["cpu", "Processor"], ["gpu", "Video card"], ["memory", "Memory"], ["storage", "Storage"], ["motherboard", "Motherboard"], ["monitor", "Monitor"], ["headset", "Headset"], ["keyboard", "Keyboard"], ["mouse", "Mouse"], ["mousepad", "Mouse pad"], ["case", "Case"], ["os", "Operating system"]];
-  const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
+  const rig = p.rig ? sec("Gaming rig", `<dl class="rig2">${RIG_FIELDS.filter(([k]) => p.rig[k]).map(([k, l]) => `<div><dt>${l}</dt><dd>${esc(p.rig[k])}</dd></div>`).join("")}</dl>`, self ? `<a href="/settings#rig">Edit</a>` : "")
     : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
   wireWowPop();
   root.addEventListener("click", e => {
@@ -2971,15 +3340,112 @@ pages.profile = async () => {
   const days = weekDays(p);
   const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 110)}</div><div class="dl7">${days.map(d => `<span class="${dayStamp(d) ? "today" : ""}">${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`, "week") : "";
   const pane = ["games", "activity", "friends", "media"].includes(subPath) ? subPath : "overview";
-  root.innerHTML = `<div class="profile">` + head + `<div class="wrap">${pendingDelete}${welcome}</div><main class="wrap pbody" data-ptabs>
-    <div class="col-main" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${mostPlayed}${weekCard}${wowc}${ach}</div>
-    <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${mini}${fr}</aside>
+/* retro:start */
+  /* A live section inside the retro layout: styled by the live CSS, not retro.css (css_scope.py). */
+  const liveIn = html => html ? `<div class="live-in">${html}</div>` : "";
+  /* The lower half on wider screens: the retro panels, in the retro order. */
+  const retroLower = () => {
+    const sec = (title, body, right, cls, id) => `<section class="panel sx${cls ? " " + cls : ""}"${id ? ` id="${id}"` : ""}><h2>${htab(title, right ? `<span class="more">${right}</span>` : "")}</h2>${body}</section>`;
+    const miniprofile = !p.public_profile
+      ? (self ? sec("Miniprofile", `<div class="body empty">Your profile is private (friends only), so there's no public link or signature image. <a href="/settings#privacy">Privacy settings</a></div>`) : "")
+      : self ? sec("Miniprofile", `<div class="body mp">${sigPreview(p.handle)}
+          <div class="mpt">Embed this anywhere (forums, blogs, Discord). It updates live.</div>
+          <div class="mpcodes">${codes.map(([l, v]) => `<div class="code"><b>${l}</b><input class="t" readonly value="${esc(v)}"><button class="btn sm" type="button" data-copy="${esc(v)}">Copy</button></div>`).join("")}</div>
+          <div class="mpt"><a href="/media">Media &amp; signatures »</a></div></div>`, `<a href="/media">Media &amp; signatures »</a>`, "", "media")
+      : sec("Miniprofile", `<div class="body mp mpv"><a href="/u/${encodeURIComponent(p.handle)}" title="${esc(p.display_name || p.handle)} on Fraglink">${sigPreview(p.handle)}</a><div class="mpt"><a href="/media">Media &amp; signatures »</a></div></div>`, `<a href="/media">Media &amp; signatures »</a>`, "", "media");
+    const kv = (k, v) => v ? `<dt>${k}</dt><dd>${v}</dd>` : "";
+    const loc = [p.location ? esc(p.location) : (p.country ? esc(countryName(p.country)) : ""), flag(p.country)].filter(Boolean).join(" ");
+    const regionVal = p.gaming_region ? esc(p.gaming_region) : (p.country ? `${esc(countryName(p.country))} ${flag(p.country)}` : "");
+    const gpItems = [["Genres", p.favorite_genres ? esc(p.favorite_genres) : ""], ["Usually on", p.usually_on ? esc(p.usually_on) : ""], ["Voice chat", p.voice_chat ? esc(p.voice_chat) : ""], ["Region", regionVal]].filter(([, v]) => v);
+    const gpref = gpItems.length
+      ? `<div class="gpref"><h3>Gaming preferences</h3><div class="gpref-grid">${gpItems.map(([k, v]) => `<dl class="kv"><dt>${k}</dt><dd>${v}</dd></dl>`).join("")}</div></div>`
+      : self ? `<div class="gpref"><h3>Gaming preferences</h3><p class="gpref-empty">Add your gaming preferences in Settings</p></div>` : "";
+    const details = sec("Details", `<div class="body"><div class="details-grid">
+        <dl class="kv">${kv("Name", `${esc(nick)}${nick !== p.handle ? ` <span class="mut">(${esc(p.handle)})</span>` : ""}`)}${kv("Location", loc)}${kv("Age", p.age != null ? String(p.age) : "")}${kv("Gender", p.gender ? esc(p.gender) : "")}${kv("Real name", p.real_name ? esc(p.real_name) : "")}</dl>
+        <dl class="kv">${kv("Style", p.gaming_style ? esc(p.gaming_style) : "")}${main ? kv("Main game", gameLink(main.game_id, main.name)) : ""}${kv("Member since", p.member_since ? fullDate.format(new Date(p.member_since)) : "")}</dl>
+      </div></div>${p.about ? `<div class="about"><h3>About me</h3><p>${esc(p.about)}</p></div>` : ""}${gpref}`);
+    const gamesPanel = sec("Games", (gamesBody ? gamesBody(RETRO_GPAGE) : gamesArgs[0]).replace(">Played in the past 7 days</button>", ">Past 7 days</button>"), ...gamesArgs.slice(1));
+    // Mini activity: last 3 days, events + per-game daily totals
+    const items = [];
+    (p.events || []).forEach(e => {
+      const at = new Date(e.at);
+      if (e.kind === "friend") items.push({ at, html: `<span class="ev">&#128101;</span><span><b>${esc(p.display_name || p.handle)}</b> is now friends with <a href="/u/${encodeURIComponent(e.handle)}">${esc(e.display_name || e.handle)}</a></span>` });
+      if (e.kind === "first_play") { const g = e.name ? { game_id: e.game_id, name: e.name } : null; if (g) items.push({ at, html: `${iconLink(g.game_id, g.name)}<span>Played ${isUnlisted(g.game_id) ? "a game" : gameLink(g.game_id, g.name)}</span>` }); }
+    });
+    const daysM = new Map();
+    if (p.history_visible) (p.recent || []).forEach(r => {
+      const d = new Date(r.ended_at), k = dayKey(d);
+      if (!daysM.has(k)) daysM.set(k, { at: d, games: new Map() });
+      const g = daysM.get(k).games, gk = r.game_id + "|" + r.game_name, cur = g.get(gk) || { id: r.game_id, name: r.game_name, secs: 0, at: d };
+      cur.secs += r.duration_s || 0; if (d > cur.at) cur.at = d; g.set(gk, cur);
+    });
+    daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played ${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)} for ${dur(g.secs)}</span>` })));
+    items.sort((x, y) => y.at - x.at);
+    const ACT_CAP = 12;
+    let act = nowRowHtml(shownPres, true);
+    let lastDay = "";
+    items.forEach(it => {
+      const lbl = dayLabel(it.at);
+      act += (lbl !== lastDay ? `<div class="ma-day">${lbl}</div>` : "") + `<div class="ma-row">${it.html}</div>`;
+      lastDay = lbl;
+    });
+    const moreAct = `<div class="seemore"><a href="#" data-actmore>See more »</a></div>`;
+    const mini = sec("Recent activity", `<div class="body mact" data-cap="${ACT_CAP}">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`, "", "", "activity");
+
+    const friendStatus = f => {
+      if (f.game_name) {
+        // a listed game is already an icon and a link; only plain text needs the icon added
+        const game = friendGameHtml(f.game_id, f.game_name);
+        if (game.startsWith("<a ")) return `<div class="gm-st">${game}</div>`;
+        const ico = f.game_id ? icon(f.game_id, f.game_name) : `<span class="gi" title="${esc(f.game_name)}">${initial(f.game_name)}</span>`;
+        return `<div class="gm-st">${ico}${game}</div>`;
+      }
+      const listen = f.status !== "offline" ? listenOf(f) : "";
+      if (listen) return `<div class="gm-st listen" role="img" aria-label="${esc("Listening to " + listen)}" title="${esc(listen)}">${spotifyIco()}<span class="gn">${esc(listen)}</span></div>`;
+      const label = f.status === "online" ? "Online" : f.status === "away" ? "Away" : "Offline";
+      const cls = f.status === "online" ? "on" : f.status === "away" ? "away" : "off";
+      return `<div class="fstate ${cls}">${label}</div>`;
+    };
+    /* The server sends every friend: show 12, the rest on request. */
+    const FRIEND_CAP = 12;
+    const fr = Array.isArray(p.friends) ? sec("Friends", `<div class="body">${p.friends.length ? `<div class="flist">${p.friends.map((f, i) => `<div class="fi"${i >= FRIEND_CAP ? " data-extra hidden" : ""}><a href="/u/${encodeURIComponent(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}</a><div class="who"><a class="nm" href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${friendStatus(f)}</div></div>`).join("")}</div>${p.friends.length > FRIEND_CAP ? `<div class="seemore"><a href="#" data-frmore>Show all ${p.friends.length} »</a></div>` : ""}` : `<span class="empty">No friends yet.</span>`}</div>`, self ? `<a href="/friends">See all friends</a>` : `${p.friend_count}`, "", "friends") : "";
+    const rig = p.rig ? sec("Gaming rig", `<div class="body"><dl class="rig">${RIG_FIELDS.filter(([k]) => p.rig[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(p.rig[k])}</dd>`).join("")}</dl></div>`, self ? `<a href="/settings#rig">Edit</a>` : "")
+      : self ? sec("Gaming rig", `<div class="body empty">Show off your setup. <a href="/settings#rig">Add your gaming rig</a>.</div>`) : "";
+    return `<div class="retro r-profile"><div class="wrap"><div class="pv3"><div class="g2v"><div class="col">${details}${gamesPanel}${liveIn(weekCard)}${liveIn(wowc)}${liveIn(ach)}${miniprofile}</div><aside class="col">${mini}${rig}${fr}</aside></div></div></div></div>`;
+  };
+  const wireRetroLower = () => {
+    const frMore = $("[data-frmore]", root);
+    if (frMore) frMore.addEventListener("click", e => {
+      e.preventDefault();
+      $$("[data-extra]", frMore.closest("section")).forEach(el => { el.hidden = false; });
+      frMore.parentNode.remove();
+    });
+    const actMore = $("[data-actmore]", root);
+    if (actMore) actMore.addEventListener("click", e => {
+      e.preventDefault();
+      const box = actMore.closest(".mact"); if (!box) return;
+      const open = actMore.dataset.open === "1";
+      actMore.dataset.open = open ? "0" : "1";
+      actMore.textContent = open ? "See more »" : "Show less";
+      capActivity(box);
+    });
+  };
+/* retro:end */
+  const liveLower = (actFull = activityPane()) => `<main class="wrap pbody" data-ptabs>
+    <div class="col-main" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${mostPlayedCard()}${weekCard}${wowc}${ach}</div>
+    <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${miniCard()}${friendsCard()}</aside>
     <div class="col-main" data-pane="games"${pane !== "games" ? " hidden" : ""}>${games}</div>
     <div class="col-main" data-pane="milestones" hidden>${ach}</div>
     <div class="col-main" data-pane="activity"${pane !== "activity" ? " hidden" : ""}>${actFull}</div>
     <div class="col-main" data-pane="friends"${pane !== "friends" ? " hidden" : ""}>${frFull}</div>
     <div class="col-main" data-pane="media"${pane !== "media" ? " hidden" : ""}>${pane === "media" ? miniprofile : ""}</div>
-  </main>${rig && pane === "overview" ? `<section class="wrap rigbar card" data-rig>${rig}</section>` : ""}</div>`;
+  </main>${rig && pane === "overview" ? `<section class="wrap rigbar card" data-rig>${rig}</section>` : ""}`;
+  root.innerHTML = `<div class="profile">` + head + `<div class="wrap">${pendingDelete}${welcome}</div><div class="p-lower" data-lower></div></div>`;
+  const drawLower = () => {
+  $("[data-lower]", root).innerHTML = retroView() ? retroLower() : liveLower();
+  if (retroView()) wireRetroLower();
+  $$(".mact", root).forEach(capActivity);
+  syncPlayedCells(root, shownPres, played); // the live layout's tables were built at load
   $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
     $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
     const week = b.dataset.mp === "week";
@@ -2988,74 +3454,34 @@ pages.profile = async () => {
     const mx = Math.max(1, ...rows.map(g => week ? (g.tenths_7d || 0) : (g.total_min || 0)));
     const tb = root.querySelector("[data-pane=overview] table.gt tbody");
     if (!tb) return;
-    tb.innerHTML = rows.map((g, i) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${mpSub(g, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`).join("");
+    tb.innerHTML = rows.map((g, i) => mpRow(g, i, week, mx)).join("");
     const table = tb.closest("table"); if (table) table.dataset.mpMode = week ? "week" : "all";
   }));
   WOWAV.fill(root, p.handle);
-  wireConnIcons(root);
-  wireProfileMenu(root);
-  const onTab = $(".stabs a.on", root);
-  if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
-  if (wowc) pullFreshWowCards();
-  let overviewWasMobile = overviewMobile();
-  const paintOverviewCaps = () => {
-    if (!root.isConnected || !$("[data-ptabs]", root)) return;
-    refreshVisibleWow();
-    const actCard = root.querySelector('[data-pane="overview"] .card.activity');
-    const actBox = actCard && $(".mact", actCard);
-    if (actCard && actBox) {
-      const cap = actCap();
-      actBox.innerHTML = activityRows(cap) || actEmpty;
-      const showMore = (live ? 1 : 0) + items.length > cap;
-      let more = $(".more", actCard);
-      if (showMore && !more) {
-        more = document.createElement("span");
-        more.className = "more";
-        $(".ch", actCard).appendChild(more);
-      }
-      if (more) more.innerHTML = showMore ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "";
-    }
-    const friendBox = root.querySelector('[data-pane="overview"] #friends > div:not(.ch)');
-    if (friendBox && Array.isArray(p.friends)) friendBox.outerHTML = friendBody(p.friends.slice(0, friendCap()));
-    const mpBtn = root.querySelector("[data-mp].on") || root.querySelector("[data-mp]");
-    if (mpBtn) mpBtn.click();
-  };
-  const onOverviewResize = () => {
-    const mobile = overviewMobile();
-    if (mobile === overviewWasMobile) return;
-    overviewWasMobile = mobile;
-    paintOverviewCaps();
-  };
-  if (root._overviewResize) removeEventListener("resize", root._overviewResize);
-  root._overviewResize = onOverviewResize;
-  addEventListener("resize", onOverviewResize);
-  $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
-  const rp = $("[data-report-profile]", root);
-  if (rp) rp.addEventListener("click", async e => {
-    e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;
-    try { await api("/users/" + encodeURIComponent(p.handle) + "/report", { method: "POST", body: { reason } }); rp.textContent = "Reported. Thanks."; } catch (x) { alert(x.message); }
-  });
-  const add = $("[data-add]", root), acc = $("[data-accept]", root), more = $("[data-more]", root), rep = $("[data-report]", root);
-  if (add) add.addEventListener("click", async () => { if (!token()) return requireLogin(); add.disabled = true; try { await api("/friends/request", { method: "POST", body: { handle: p.handle } }); add.textContent = "Friend request sent"; } catch (e) { add.disabled = false; alert(e.message); } });
-  if (acc) acc.addEventListener("click", async () => { acc.disabled = true; try { await api("/friends/respond", { method: "POST", body: { handle: p.handle, accept: true } }); location.reload(); } catch (e) { acc.disabled = false; alert(e.message); } });
   const gbody = $("[data-gbody]", root), gpg = $("[data-gpager]", root);
   if (gbody && gpg) {
     // Sorted and paged on the server. Clicking the active column flips its direction; another
     // column starts in its natural one (Game A→Z, the numbers biggest first, Last played newest).
     const st = { offset: 0, sort: "total", dir: "desc", q: "", filter: "all" };
+    let asked = 0;
+    const per = retroView() ? RETRO_GPAGE : GPAGE; // matches the table just drawn
     const load = async keepPos => {
-      const qs = new URLSearchParams({ show: "games", limit: GPAGE, offset: st.offset, sort: st.sort, dir: st.dir, tz: TZ });
+      const n = ++asked;
+      const qs = new URLSearchParams({ show: "games", limit: per, offset: st.offset, sort: st.sort, dir: st.dir, tz: TZ });
       if (st.q) qs.set("q", st.q);
       if (st.filter === "week") qs.set("filter", "week");
       gbody.style.opacity = .5;
       try {
         const r = await api("/users/" + encodeURIComponent(p.handle) + "/profile?" + qs, { keepSession: true });
         await loadIcons(r.games.map(g => g.game_id));
+        if (n !== asked || !gbody.isConnected) return;
+        // A pager clicked while the list was changing can point past the end: show the last page.
+        if (!r.games.length && r.total && st.offset >= r.total) { st.offset = Math.floor((r.total - 1) / per) * per; return load(keepPos); }
         gbody.innerHTML = r.games.map(gamesRow).join("") || `<tr><td colspan="4" class="empty">No games match.</td></tr>`;
-        gpg.innerHTML = r.total > GPAGE ? pagerHtml(st.offset, GPAGE, r.total, st.q) : "";
+        gpg.innerHTML = r.total > per ? pagerHtml(st.offset, per, r.total, st.q) : "";
         const gc = $("[data-gcount]", root); if (gc) gc.textContent = `${r.total} game${r.total === 1 ? "" : "s"} shown`;
         if (keepPos) { const t = gbody.closest("section"); if (t.getBoundingClientRect().top < 0) t.scrollIntoView({ block: "start" }); }
-      } catch (x) { gpg.textContent = x.message; }
+      } catch (x) { if (n !== asked) return; gpg.textContent = x.message; }
       gbody.style.opacity = 1;
     };
     gpg.addEventListener("click", e => { const b = e.target.closest("[data-off]"); if (!b) return; e.preventDefault(); st.offset = +b.dataset.off; load(true); });
@@ -3076,11 +3502,61 @@ pages.profile = async () => {
     };
     $$("th.srt", root).forEach(th => { th.addEventListener("click", () => sortBy(th)); th.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); sortBy(th); } }); });
   }
+  $$("[data-copy]", root).forEach(b => b.addEventListener("click", () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }));
+  const rigBox = $("[data-rig]", root);
+  if (rigBox && matchMedia("(max-width:768px)").matches) {
+    rigBox.classList.add("rig-collapse");
+    const head = $(".ch", rigBox);
+    if (head) head.addEventListener("click", () => rigBox.classList.toggle("open"));
+  }
+  };
+  drawLower();
+  banner.attach($(".pbanner .art", root));
+  page = $(".pbanner", root);
+  intro(root, "profile:" + p.handle.toLowerCase(), ".pstats > div:not(:last-child) > b");
+  syncPulse(root);
+  const noActivity = p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared.";
+  watchProfileStatus(root, p, next => {
+    shownPres = next;
+    played.see(next);
+    banner.show(next);
+    syncPlayedCells(root, next, played);
+    syncNowRows(root, next, noActivity);
+  });
+  wireConnIcons(root);
+  wireProfileMenu(root);
+  const onTab = $(".stabs a.on", root);
+  if (onTab && onTab.scrollIntoView) onTab.scrollIntoView({ inline: "center", block: "nearest" });
+  if (wowc) pullFreshWowCards();
+  // Crossing the phone breakpoint swaps Overview's lower half (and its caps); the top stays put.
+  // The other tabs look the same at any width, and redrawing would drop their search, sort and page.
+  let overviewWasMobile = overviewMobile();
+  const onOverviewResize = () => {
+    const mobile = overviewMobile();
+    if (mobile === overviewWasMobile) return;
+    overviewWasMobile = mobile;
+    if (pane !== "overview" || !root.isConnected || !$("[data-lower]", root)) return;
+    const flav = currentWowFlav(); // the redraw puts the default roster's button back
+    drawLower();
+    $$("[data-wflav]", root).forEach(x => x.setAttribute("aria-pressed", x.dataset.wflav === flav ? "true" : "false"));
+    refreshVisibleWow();
+  };
+  if (root._overviewResize) removeEventListener("resize", root._overviewResize);
+  root._overviewResize = onOverviewResize;
+  addEventListener("resize", onOverviewResize);
+  $$('a[href="#friends"]', root).forEach(a => a.addEventListener("click", e => { const f = $("#friends", root); if (!f) return; e.preventDefault(); f.scrollIntoView({ behavior: "smooth", block: "center" }); f.classList.add("flash"); setTimeout(() => f.classList.remove("flash"), 1200); }));
+  const rp = $("[data-report-profile]", root);
+  if (rp) rp.addEventListener("click", async e => {
+    e.preventDefault(); const reason = prompt("Report this profile to the Fraglink moderators. What's wrong? (name, about text, impersonation...)"); if (reason === null) return;
+    try { await api("/users/" + encodeURIComponent(p.handle) + "/report", { method: "POST", body: { reason } }); rp.textContent = "Reported. Thanks."; } catch (x) { alert(x.message); }
+  });
+  const add = $("[data-add]", root), acc = $("[data-accept]", root), more = $("[data-more]", root), rep = $("[data-report]", root);
+  if (add) add.addEventListener("click", async () => { if (!token()) return requireLogin(); add.disabled = true; try { await api("/friends/request", { method: "POST", body: { handle: p.handle } }); add.textContent = "Friend request sent"; } catch (e) { add.disabled = false; alert(e.message); } });
+  if (acc) acc.addEventListener("click", async () => { acc.disabled = true; try { await api("/friends/respond", { method: "POST", body: { handle: p.handle, accept: true } }); location.reload(); } catch (e) { acc.disabled = false; alert(e.message); } });
   if (rep) rep.addEventListener("click", async e => {
     e.preventDefault(); const reason = prompt("Report this picture to the Fraglink moderators. What's wrong with it? (optional)"); if (reason === null) return;
     try { await api("/users/" + encodeURIComponent(p.handle) + "/avatar/report", { method: "POST", body: { reason } }); rep.textContent = "Reported. Thanks."; } catch (x) { alert(x.message); }
   });
-  $$("[data-copy]", root).forEach(b => b.addEventListener("click", () => { navigator.clipboard && navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; setTimeout(() => b.textContent = "Copy", 1500); }));
   const share = $("[data-share]", root);
   if (share) share.addEventListener("click", async e => {
     e.stopPropagation();
@@ -3090,6 +3566,7 @@ pages.profile = async () => {
     menu.className = "share-menu";
     menu.innerHTML = `<button type="button" data-share-copy>Copy profile link</button><a href="/u/${encodeURIComponent(p.handle)}/media">Share profile or get a signature</a>`;
     share.parentNode.appendChild(menu);
+    growFrom(menu, share);
     const copy = $("[data-share-copy]", menu);
     if (copy) copy.addEventListener("click", async () => {
       const url = siteBase() + "/u/" + encodeURIComponent(p.handle);
@@ -3098,12 +3575,6 @@ pages.profile = async () => {
     const close = ev => { if (!menu.contains(ev.target) && ev.target !== share) { menu.remove(); document.removeEventListener("click", close); } };
     setTimeout(() => document.addEventListener("click", close), 0);
   });
-  const rigBox = $("[data-rig]", root);
-  if (rigBox && matchMedia("(max-width:768px)").matches) {
-    rigBox.classList.add("rig-collapse");
-    const head = $(".ch", rigBox);
-    if (head) head.addEventListener("click", () => rigBox.classList.toggle("open"));
-  }
 };
 /* The profile's "···" menu: arrows move, Enter/Space use an item (they are buttons), Escape
    closes and returns to "···", a click or tap anywhere else closes. */
@@ -3123,6 +3594,7 @@ function wireProfileMenu(root) {
   const open = at => {
     const share = $(".share-menu", root); if (share) share.remove();
     menu.hidden = false;
+    growFrom(menu, btn);
     btn.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape);
@@ -3149,7 +3621,7 @@ function friendRow(f, opts) {
   const stHtml = listen
     ? listenStatusHtml(listen)
     : `<span class="st ${esc(p.status || "")}">${st}</span>`;
-  const game = p.status !== "offline" && p.game_name ? `<div class="gm">${iconLink(p.game_id, p.game_name)}${isUnlisted(p.game_id) ? "Playing a game" : gameLink(p.game_id, p.game_name)}</div>` : "";
+  const game = p.status !== "offline" && p.game_name ? `<div class="gm ingame">${iconLink(p.game_id, p.game_name)}${isUnlisted(p.game_id) ? "Playing a game" : gameLink(p.game_id, p.game_name)}</div>` : "";
   const custom = p.status !== "offline" && p.custom_status ? `<div class="gm">${esc(p.custom_status)}</div>` : "";
   return `<div class="fr" data-h="${esc(f.handle)}">${friendListAvatar(f.avatar, 32, f.handle, f.display_name || f.handle)}<div class="who">
     <div class="nm"><span><a href="/u/${encodeURIComponent(f.handle)}">${esc(f.display_name || f.handle)}</a>${f.display_name && f.display_name !== f.handle ? ` <small>${esc(f.handle)}</small>` : ""}</span>${stHtml}</div>${game}${custom}</div>
@@ -3203,7 +3675,7 @@ pages.friends = async () => {
       const message = (e.target.message && e.target.message.value.trim()) || undefined;
       try { const r = await api("/friends/request", { method: "POST", body: { handle: h, message } });
         showOk(msg, r && r.status === "accepted" ? `You and ${h} are now friends.` : `Friend request sent to ${h}.`); load(); refreshFriendsLive(); }
-      catch (x) { showErr(msg, x); }
+      catch (x) { formErr(msg, x); }
     });
   }
   root.addEventListener("click", async e => {
@@ -3224,7 +3696,7 @@ pages.friends = async () => {
 };
 
 /* ----- settings (tabs) ----- */
-const RIG_FIELDS = [["manufacturer", "Manufacturer", "e.g. Custom build, Alienware"], ["cpu", "Processor", "e.g. Ryzen 7 7800X3D"], ["gpu", "Video card", "e.g. RTX 4070"], ["memory", "Memory", "e.g. 32 GB DDR5"], ["storage", "Storage", "e.g. 2 TB NVMe"], ["motherboard", "Motherboard", ""], ["monitor", "Monitor", "e.g. 27\" 1440p 165 Hz"], ["headset", "Headset", ""], ["keyboard", "Keyboard", ""], ["mouse", "Mouse", ""], ["mousepad", "Mouse pad", ""], ["case", "Case", ""], ["os", "Operating system", "e.g. Windows 11"]];
+const RIG_FIELDS = [["manufacturer", "Manufacturer", "e.g. Custom build, Alienware"], ["cpu", "Processor", "e.g. Ryzen 7 7800X3D"], ["gpu", "Video card", "e.g. RTX 4070"], ["memory", "Memory", "e.g. 32 GB DDR5"], ["storage", "Storage", "e.g. 2 TB NVMe"], ["motherboard", "Motherboard", ""], ["monitor", "Monitor", "e.g. 27\" 1440p 165 Hz"], ["monitor2", "Second monitor", ""], ["headset", "Headset", ""], ["microphone", "Microphone", ""], ["keyboard", "Keyboard", ""], ["mouse", "Mouse", ""], ["mousepad", "Mouse pad", ""], ["controller", "Controller", ""], ["chair", "Chair", ""], ["case", "Case", ""], ["os", "Operating system", "e.g. Windows 11"], ["other", "Other", "Anything else in your setup"]];
 const STYLES = ["Casual", "Weekend warrior", "Competitive", "Completionist", "MMO addict", "Sniper only", "Support main", "Speedrunner", "Explorer", "Clueless"];
 const GENRES = ["MMO", "FPS", "Hero shooter", "RPG", "ARPG", "Strategy", "Sim", "Survival", "MOBA", "Co-op", "Racing", "Sports", "Sandbox", "Fighting", "Horror", "Indie"];
 const USUALLY_ON = ["Weeknights", "Weekends", "Evenings & weekends", "Mornings", "Afternoons", "Late nights", "Anytime"];
@@ -3292,7 +3764,8 @@ pages.settings = async () => {
   const tab = () => { const t = location.hash.replace("#", "").split("/")[0]; if (t === "gaming-preferences") return "account"; return tabs().some(x => x[0] === t) ? t : "account"; };
   const row = (label, html, hint) => `<label>${label}</label><div>${html}${hint ? `<div class="sub">${hint}</div>` : ""}</div>`;
   const msg = `<div class="alert" hidden data-msg></div>`;
-  const ok = (el, t) => showOk($("[data-msg]", el), t), bad = (el, e) => showErr($("[data-msg]", el), e);
+  const ok = (el, t) => showSaved($("[data-msg]", el), t), bad = (el, e) => formErr($("[data-msg]", el), e);
+  const loadFail = (el, e) => showErr($("[data-msg]", el), e); // nothing was submitted: no shake
 
   function accountTab() {
     const verified = u.email ? (u.email_verified ? `<span style="color:var(--online)">✓ confirmed</span>` : `<span style="color:var(--away)">not confirmed</span> · ${u.mail_live ? `<a href="#" data-resend>Send the link again</a>` : `<span class="dimt">confirmation emails aren't switched on yet</span>`}`) : `<span class="empty">none</span>`;
@@ -3345,7 +3818,7 @@ pages.settings = async () => {
   async function gamesTab(el) {
     const PG = 50, st = { offset: 0 };
     el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}<div class="empty-v2">Loading…</div>`;
-    let first; try { first = await api(`/me/games?limit=${PG}&tz=${encodeURIComponent(TZ)}`); } catch (e) { bad(el, e); return; }
+    let first; try { first = await api(`/me/games?limit=${PG}&tz=${encodeURIComponent(TZ)}`); } catch (e) { loadFail(el, e); return; }
     if (!first.all) { el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}<div class="empty-v2">No games yet. Games show up here after you play with the Fraglink app running.</div>`; return; }
     el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}
       <p class="pg-help">Switch a game off to hide it from your profile, signature image and the home page. It still counts in your own totals.</p>
@@ -3436,7 +3909,7 @@ pages.settings = async () => {
     const box = $("[data-conn]", el);
     const q = new URLSearchParams(location.search), NAMES = { steam: "Steam", discord: "Discord", bnet: "Battle.net" };
     let c;
-    try { c = await api("/connect"); } catch (x) { return bad(box, x); }
+    try { c = await api("/connect"); } catch (x) { return loadFail(box, x); }
     const card = (p, logo, blurb) => {
       const v = c[p] || {}, l = v.linked;
       if (!l && !v.off && !v.available) return ""; // not built yet: hide rather than show a "Coming soon" stub
@@ -3499,7 +3972,7 @@ pages.settings = async () => {
   }
   async function loadSessions(el) {
     const box = $("[data-sess]", el);
-    let s; try { s = await api("/me/sessions"); } catch (e) { bad(box, e); return; }
+    let s; try { s = await api("/me/sessions"); } catch (e) { loadFail(box, e); return; }
     box.innerHTML = `${msg}${s.sessions.map(x => `<div class="sess" data-id="${esc(x.id)}"><div class="d"><b>${esc(x.device)}</b>${x.current ? `<span class="cur">This browser</span>` : ""}<small>${x.kind === "device" ? "Desktop app" : "Website"} · ${x.location ? esc(x.location) + " · " : ""}${x.ip ? esc(x.ip) + " · " : ""}signed in ${fullDate.format(new Date(x.created_at))} · last active ${since(x.last_used_at)} ago</small></div>${x.current ? "" : `<button class="btn sm" type="button" data-revoke>Sign out</button>`}</div>`).join("")}
       <div style="padding:10px 14px"><button class="btn red" type="button" data-revoke-all>Log out of all other devices</button></div>
       <div class="note" style="padding:0 14px 10px">Countries are a rough guess, looked up on our own server. <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a>. Signed-out sign-ins are removed after 30 days, and desktop apps unused for 180 days are signed out.</div>`;
@@ -3541,8 +4014,9 @@ pages.settings = async () => {
     try {
       if (k === "name") { const r = await api("/me/display_name", { method: "POST", body: { display_name: v("display_name") } }); u.display_name = r.display_name; keep(); renderHeader(); ok(f, r.changes_left == null ? "Saved." : `Saved. ${r.changes_left} more change${r.changes_left === 1 ? "" : "s"} today.`); }
       else if (k === "about" || k === "rig" || k === "gprefs") {
-        const rig = Object.assign({}, u.rig || {}); if (k === "rig") RIG_FIELDS.forEach(([n]) => { rig[n] = v(n); });
-        const body = { about: k === "about" ? v("about") : u.about, location: k === "about" ? v("location") : u.location, gaming_style: (k === "about" ? v("gaming_style") : u.gaming_style) || null, rig };
+        const body = { about: k === "about" ? v("about") : u.about, location: k === "about" ? v("location") : u.location, gaming_style: (k === "about" ? v("gaming_style") : u.gaming_style) || null };
+        // The server keeps the stored rig when none is sent, so only the rig form sends one.
+        if (k === "rig") body.rig = Object.fromEntries(RIG_FIELDS.map(([n]) => [n, v(n)]));
         if (k === "about") {
           Object.assign(body, { country: v("country"), real_name: v("real_name"), gender: v("gender") });
         }
@@ -3604,7 +4078,7 @@ pages.settings = async () => {
       if (b.matches("[data-upload]")) $("#av-file").click();
       else if (b.matches("[data-avreset]")) { await api("/me/avatar/reset", { method: "POST" }); await refresh(); render(); ok($("#pane"), "Back to the default picture."); }
       else if (b.matches("[data-preset]")) { await api("/me/avatar/preset", { method: "POST", body: { preset: Number(b.dataset.preset) } }); await refresh(); render(); ok($("#pane"), "Picture updated."); }
-      else if (b.matches("[data-resend]")) { e.preventDefault(); if (!u.mail_live) return; await api("/me/verify/resend", { method: "POST" }); ok(pane, "Sent. Check your inbox. Can't find it? Check your junk or spam folder."); }
+      else if (b.matches("[data-resend]")) { e.preventDefault(); if (!u.mail_live) return; await api("/me/verify/resend", { method: "POST" }); showOk($("[data-msg]", pane), "Sent. Check your inbox. Can't find it? Check your junk or spam folder."); }
       else if (b.matches("[data-save-dob]")) {
         const day = $('[name=dob_day]', pane), month = $('[name=dob_month]', pane), year = $('[name=dob_year]', pane);
         if (!day.value || !month.value || !year.value) { alert("Please enter your date of birth."); return; }
@@ -3645,6 +4119,12 @@ pages.settings = async () => {
   render();
 };
 
+/* Bars under the header: after the preview strip, or (legal pages have none) in its place. */
+function addTopBar(el) {
+  const flag = $(".preview-flag");
+  if (flag) flag.after(el); else $("#rbars").append(el);
+}
+
 /* ---------- unconfirmed email banner (doesn't block anything) ---------- */
 function verifyBar() {
   const u = me();
@@ -3656,7 +4136,7 @@ function verifyBar() {
     if (e.target.matches("[data-vb-x]")) { sessionStorage.setItem("fl_vb_closed", "1"); d.remove(); }
     if (e.target.matches("[data-vb-send]")) { try { await api("/me/verify/resend", { method: "POST" }); e.target.textContent = "Sent. Can't find it? Check junk or spam."; } catch (x) { e.target.textContent = x.message; } }
   });
-  ($(".preview-flag") || $(".top")).after(d);
+  addTopBar(d);
 }
 
 /* ---------- site banner (staff announcements) ---------- */
@@ -3671,8 +4151,7 @@ async function banner() {
     const link = a.link ? ` <a href="${esc(a.link)}"${a.link.startsWith("http") ? ' rel="noopener"' : ""}>More</a>` : "";
     d.innerHTML = `<div class="wrap"><span>${esc(a.message)}${link}</span><button type="button" aria-label="Dismiss">×</button></div>`;
     $("button", d).addEventListener("click", () => { sessionStorage.setItem("fl_ann_closed", String(a.id)); d.remove(); });
-    const flag = $(".preview-flag") || $(".top");
-    flag.after(d);
+    addTopBar(d);
     // gone right when it ends (same as the app), not only on the next page load
     if (a.ends_at) setTimeout(() => d.remove(), Math.max(0, Math.min(Date.parse(a.ends_at) - Date.now(), 2147483000)));
   } catch (e) { /* no banner */ }
@@ -3691,7 +4170,6 @@ pages.news = async () => {
     try {
       const d = await api("/news/" + encodeURIComponent(slug)), p = d.post;
       document.title = p.title + " · Fraglink";
-      window.flCrumb([[p.title]]);
       if (p.slug !== slug) history.replaceState(null, "", p.url);
       root.className = "wrap-read";
       root.innerHTML = `<p class="crumb"><a href="/news">‹ All news</a></p><article class="panel post">${p.image ? `<img class="post-img" ${newsSrc(p.image)} alt="" fetchpriority="high">` : ""}<div class="body">
@@ -3750,20 +4228,6 @@ function applyFeatures() {
   return true;
 }
 
-/* ---------- shared "You are here" breadcrumb (every page except home, which has its own bar) ---------- */
-const CRUMBS = { download: [["Download", "/download"]], games: [["Games", "/games"]], game: [["Games", "/games"]], forgot: [["Sign in", "/login"], ["Forgot password"]], friends: [["Friends", "/friends"]],
-  login: [["Sign in"]], news: [["News", "/news"]], privacy: [["Privacy Policy"]], reset: [["Sign in", "/login"], ["New password"]],
-  settings: [["Account Settings", "/settings"]], signup: [["Create an account"]], terms: [["Terms of Use"]], profile: [["Profile"]],
-  verify: [["Confirm your email"]], wowupload: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"], ["Upload /played"]], bnetverify: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"], ["Verify characters"]], bnet: [["Account settings", "/settings"], ["World of Warcraft", "/settings#wow"]], faq: [["FAQ", "/faq"]], changelog: [["Changelog", "/changelog"]], contact: [["Contact", "/contact"]], status: [["Status", "/status"]], media: [["Media", "/media"]], admin: [["Admin", "/admin"]], notfound: [["Page not found"]] };
-function setCrumb(parts) {
-  const nav = document.getElementById("ycrumb"); if (!nav || !parts) return;
-  const all = [["Home", "/"], ...parts];
-  nav.firstElementChild.innerHTML = `<span class="yl">You are here:</span> <ol>${all.map((p, i) => { const last = i === all.length - 1;
-    return `<li${last ? ' aria-current="page"' : ""}>${p[1] && !last ? `<a href="${esc(p[1])}" title="${esc(p[0])}">${esc(p[0])}</a>` : `<span title="${esc(p[0])}">${esc(p[0])}</span>`}</li>`; }).join("")}</ol>`;
-  nav.hidden = false;
-}
-window.flCrumb = extra => setCrumb([...(CRUMBS[document.body.dataset.page] || []), ...extra]);
-
 /* ---------- first data requests ---------- */
 const homePath = () => "/home?tz=" + encodeURIComponent(TZ);
 const profilePath = handle => "/users/" + encodeURIComponent(handle) + "/profile?limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ);
@@ -3792,9 +4256,9 @@ document.addEventListener("DOMContentLoaded", async () => {
   await featuresReady;
   renderHeader();
   if (!applyFeatures()) return;
-  const y = $("#year"); if (y) y.textContent = new Date().getFullYear();
+  const year = new Date().getFullYear();
+  $$("#year, [data-year]").forEach(y => { y.textContent = year; });
   banner();
-  setCrumb(CRUMBS[document.body.dataset.page]);
   const f = pages[document.body.dataset.page];
   // Submit buttons in the page HTML start disabled (data-wait) until the page's handlers exist.
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
@@ -3824,7 +4288,7 @@ document.addEventListener("DOMContentLoaded", async () => {
       });
     });
   }
-  if (qs("deleted")) { const d = new Date(qs("deleted")); const el = document.createElement("div"); el.className = "verify-bar delete-bar"; el.innerHTML = `<div class="wrap">Your account is scheduled for deletion${isNaN(d) ? "" : " on " + fullDate.format(d)}. Sign in again before then to keep it.</div>`; ($(".preview-flag") || $(".top")).after(el); }
+  if (qs("deleted")) { const d = new Date(qs("deleted")); const el = document.createElement("div"); el.className = "verify-bar delete-bar"; el.innerHTML = `<div class="wrap">Your account is scheduled for deletion${isNaN(d) ? "" : " on " + fullDate.format(d)}. Sign in again before then to keep it.</div>`; addTopBar(el); }
 });
 
 
@@ -3949,7 +4413,8 @@ const WOWPOP = (() => {
 /* Homepage "Click to expand": show the full app screenshot in a dialog on top of the page.
    Without JS the link still opens the image itself. */
 (() => {
-  const link = document.querySelector("a.appshot[data-shotbox]");
+  const links = Array.from(document.querySelectorAll("a.appshot[data-shotbox]"));
+  const link = links[0];
   if (!link || typeof HTMLDialogElement !== "function" || !HTMLDialogElement.prototype.showModal) return;
   let box = null, trigger = null;
   const build = () => {
@@ -3971,14 +4436,14 @@ const WOWPOP = (() => {
     });
     document.body.appendChild(box);
   };
-  link.addEventListener("click", e => {
+  links.forEach(shot => shot.addEventListener("click", e => {
     if (e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
     e.preventDefault();
     if (!box) build();
     if (box.open) return;
-    trigger = link;
+    trigger = shot;
     box.showModal();
     document.documentElement.classList.add("shotbox-open");
     box.querySelector(".shotbox-x").focus({ preventScroll: true });
-  });
+  }));
 })();

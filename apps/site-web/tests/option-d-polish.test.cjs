@@ -6,7 +6,8 @@ const path = require('path');
 
 const root = path.join(__dirname, '..');
 const css = fs.readFileSync(path.join(root, 'static', 'assets', 'site.css'), 'utf8') + '\n' + fs.readFileSync(path.join(root, 'static', 'assets', 'option-d.css'), 'utf8');
-const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8');
+/* the live layout: the retro blocks are covered by retro-live-theme.test.cjs */
+const app = fs.readFileSync(path.join(root, 'static', 'assets', 'app.js'), 'utf8').replace(/\/\* retro:start \*\/[\s\S]*?\/\* retro:end \*\//g, "");
 const hero = fs.readFileSync(path.join(root, 'static', 'assets', 'hero.js'), 'utf8');
 const home = fs.readFileSync(path.join(root, 'pages', 'index.html'), 'utf8');
 const download = fs.readFileSync(path.join(root, 'pages', 'download.html'), 'utf8');

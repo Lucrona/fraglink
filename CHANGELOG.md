@@ -6,10 +6,18 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ## [Unreleased]
 
 ### Features
+- Your gaming rig has new fields: Second monitor, Microphone, Controller, Chair and Other.
 - Your activity on game pages: your playtime, past 7 days, last played, recent sessions and the friends who play, shown when you are signed in.
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
+- Profile status, the banner art and the Now entries in Recent activity and Games update live.
+- A little more movement on the website: hour totals and bars ease in, menus open from their button, and the green dot pulses while someone is in a game.
+- The links at the bottom of every page are now centred.
+- On computers and tablets, the Games table on a profile's Overview shows 10 games per page.
+- On computers and tablets the website has a restored classic layout, with the same header and footer on every page.
+- On computers and tablets, panels and headings have a subtle blue look, the header and footer line up with the page, and profile details and game tables are easier to read.
+- The Past 7 days chart is shown on profiles on computers and tablets.
 - Game pages show Latest news and Game info side by side, header art is no longer cropped, and the hours figure is labelled Community total.
 - A friend's current game has its icon and links to the game page on the home and profile Friends cards.
 - Report profile and Report profile picture are now in the ··· menu next to Share.
@@ -30,6 +38,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Milestones page at `/u/<name>/milestones` with category filters, and Spotify profile linking without a Spotify login.
 
 ### Fixes
+- Saving About or Gaming preferences no longer overwrites newer gaming rig changes.
 - The Games list shows its rows sooner, and its game icons are the right size on phones.
 - Store buttons and Show more on game pages are spaced and centred properly.
 - Game pages count imported hours, so their totals match player profiles. Time tracked on Fraglink is shown separately.

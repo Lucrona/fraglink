@@ -1,0 +1,60 @@
+/* Motion, every width. Only transform and opacity move (plus the row hover colour), so nothing
+   shifts the layout. Reduced motion gets none of it: everything is simply in its final state.
+   app.js adds .fx-grow and <fx-num> on the first look at a page only. */
+fx-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+fx-digits{white-space:nowrap}
+
+/* tick on a successful save: two strokes of one check mark */
+.fx-tick{display:inline-block;position:relative;width:14px;height:10px;margin-right:8px}
+.fx-tick::before,.fx-tick::after{content:"";position:absolute;height:2px;background:currentColor;transform-origin:0 50%}
+.fx-tick::before{left:1px;top:4px;width:6px;transform:rotate(45deg) scaleX(var(--fx-x,1))}
+.fx-tick::after{left:5px;top:8px;width:11px;transform:rotate(-45deg) scaleX(var(--fx-x,1))}
+
+@media (prefers-reduced-motion:no-preference){
+  /* hour totals: digits slide up one by one */
+  fx-d{display:inline-block;animation:fx-up 240ms ease-out backwards}
+  @keyframes fx-up{from{transform:translateY(.5em);opacity:0}}
+
+  /* bars grow from zero, a few ms apart */
+  .fx-grow .bars .b{transform-origin:50% 100%;animation:fx-grow-y 400ms ease-out backwards}
+  .fx-grow .hb i{transform-origin:0 50%;animation:fx-grow-x 400ms ease-out backwards}
+  .fx-grow .bars .d:nth-child(2) .b,.fx-grow :is(tr,.mpr):nth-of-type(2) .hb i{animation-delay:30ms}
+  .fx-grow .bars .d:nth-child(3) .b,.fx-grow :is(tr,.mpr):nth-of-type(3) .hb i{animation-delay:60ms}
+  .fx-grow .bars .d:nth-child(4) .b,.fx-grow :is(tr,.mpr):nth-of-type(4) .hb i{animation-delay:90ms}
+  .fx-grow .bars .d:nth-child(5) .b,.fx-grow :is(tr,.mpr):nth-of-type(5) .hb i{animation-delay:120ms}
+  .fx-grow .bars .d:nth-child(6) .b,.fx-grow :is(tr,.mpr):nth-of-type(6) .hb i{animation-delay:150ms}
+  .fx-grow .bars .d:nth-child(n+7) .b,.fx-grow :is(tr,.mpr):nth-of-type(n+7) .hb i{animation-delay:180ms}
+  @keyframes fx-grow-y{from{transform:scaleY(0)}}
+  @keyframes fx-grow-x{from{transform:scaleX(0)}}
+
+  /* playing now: a soft pulse and ring on the green dot */
+  .dot.now,.status .sdot.now{position:relative;animation:fx-beat 2s ease-in-out var(--fx-at,0ms) infinite}
+  .dot.now::after,.status .sdot.now::after{content:"";position:absolute;inset:0;border-radius:50%;border:1px solid #22C55E;pointer-events:none;animation:fx-ring 2s ease-out var(--fx-at,0ms) infinite}
+  @keyframes fx-beat{50%{transform:scale(1.12)}}
+  @keyframes fx-ring{from{transform:scale(1);opacity:.7}70%,to{transform:scale(2.1);opacity:0}}
+
+  /* menus grow from their button (app.js sets the origin) */
+  .who-menu.open .menu,.pmore-menu:not([hidden]),.share-menu,.conn-pop:not([hidden]),.bn-pop:not([hidden]){animation:fx-menu 160ms ease-out}
+  .bn-pop{transform-origin:100% 0}
+  .conn-pop{transform-origin:10px 0}
+  @keyframes fx-menu{from{transform:scale(.9);opacity:0}}
+
+  /* table and list rows ease into the hover colour */
+  tbody tr td,.flrow,.pgr,.nws a.nw,.nlist a.nrow{transition:background-color 120ms ease}
+
+  /* tick draws itself: the short stroke, then the long one */
+  .fx-tick::before{animation:fx-stroke-a 110ms ease-in backwards}
+  .fx-tick::after{animation:fx-stroke-b 170ms ease-out 110ms backwards}
+  @keyframes fx-stroke-a{from{transform:rotate(45deg) scaleX(0)}}
+  @keyframes fx-stroke-b{from{transform:rotate(-45deg) scaleX(0)}}
+
+  /* form errors: a shake that dies away, with the message */
+  .alert.fx-shake{animation:fx-shake 320ms ease-out}
+  @keyframes fx-shake{15%{transform:translateX(-7px)}35%{transform:translateX(5px)}55%{transform:translateX(-3px)}75%{transform:translateX(2px)}}
+}
+
+/* the phone menu grows from the Menu button */
+@media (max-width:768px) and (prefers-reduced-motion:no-preference){
+  .nav-drawer{transform:scale(.85);opacity:0;transform-origin:var(--fx-origin,100% 30px);transition:transform 170ms ease-out,opacity 170ms ease-out}
+  body.nav-open .nav-drawer{transform:none;opacity:1}
+}

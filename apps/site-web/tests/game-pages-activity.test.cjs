@@ -6,7 +6,8 @@ const vm = require('vm');
 
 const root = path.join(__dirname, '..');
 const read = p => fs.readFileSync(path.join(root, p), 'utf8');
-const app = read('static/assets/app.js');
+/* the live layout: the retro blocks are covered by retro-live-theme.test.cjs */
+const app = read('static/assets/app.js').replace(/\/\* retro:start \*\/[\s\S]*?\/\* retro:end \*\//g, "");
 const site = read('static/assets/site.css');
 const between = (from, to) => {
   const a = app.indexOf(from), b = app.indexOf(to, a);

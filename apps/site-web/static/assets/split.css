@@ -1,0 +1,7 @@
+/* Which parts show at which width: the live layout on phones, the retro one on wider screens.
+   The breakpoint is the live phone one. */
+@media (max-width:768px){.r-head,.r-foot{display:none!important}}
+@media not all and (max-width:768px){header.l-only,footer.f-phone{display:none!important}}
+.p-lower{display:contents}
+/* Live sections inside the retro layout start from the live body type, not the retro one. */
+.live-in{font:15px/1.5 var(--font);color:var(--tx)}

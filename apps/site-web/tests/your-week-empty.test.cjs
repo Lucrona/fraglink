@@ -55,7 +55,7 @@ const IDLE = 'Play a supported game to start tracking.';
 
 function assertEmptyLayout(html) {
   assert.match(html, /class="yw week-empty"/);
-  assert.doesNotMatch(html, /HOURS PER DAY|class="bars"|class="dl7"|MOST PLAYED|No hours in the past 7 days|empty-note/);
+  assert.doesNotMatch(html, /Hours per day|class="bars"|class="dl7"|Most played|No hours in the past 7 days|empty-note/);
   assert.match(html, /<div class="side">\s*<div class="appstat">/);
 }
 
@@ -94,10 +94,10 @@ test('a week with hours keeps the chart and Most played column', () => {
   const games = [{ game_id: 'wow', name: 'World of Warcraft', tenths: 25, seconds: 9000 }];
   const html = weekCardHtml(withClient('not_connected', false, { wk: week(25, games) }));
   assert.match(html, /class="yw"/);
-  assert.match(html, /HOURS PER DAY/);
+  assert.match(html, /Hours per day/);
   assert.match(html, /class="bars"/);
   assert.match(html, /class="dl7"/);
-  assert.match(html, /MOST PLAYED · PAST 7 DAYS/);
+  assert.match(html, /Most played · past 7 days/);
   assert.match(html, /World of Warcraft<\/span><span class="h">2\.5 h/);
   assert.ok(!text(html).includes(NEVER));
 });
@@ -114,7 +114,7 @@ test('missing or failed data never pushes the download', () => {
   for (const [name, d] of Object.entries(cases)) {
     const html = weekCardHtml(d);
     assert.doesNotMatch(html, /week-empty|Download Fraglink/, name);
-    assert.match(html, /HOURS PER DAY/, name);
+    assert.match(html, /Hours per day/, name);
   }
   assert.match(weekCardHtml(cases['/home/week failed, profile has the hours']), /<b>4\.0<\/b>/);
 });
@@ -151,6 +151,7 @@ function harness() {
     $: () => card,
     $$: () => [],
     onFriendsLive: fn => { h.event = fn; },
+    syncPulse: () => {},
     setInterval: fn => { h.tick = fn; return 1; },
     clearInterval: () => { h.cleared = true; },
     document: {
@@ -176,7 +177,7 @@ test('the card follows the app connecting and hours arriving', async () => {
   h.later();
   await h.settle({ ...week(5), client: client('tracking', true) });
   await h.settle({ presence: { status: 'online' }, overall: { total_min: 630 } });
-  assert.match(h.html, /HOURS PER DAY/);
+  assert.match(h.html, /Hours per day/);
   h.later();
   await h.settle({ ...week(5), client: client('tracking', true) });
   await h.settle({ presence: { status: 'online' }, overall: { total_min: 630 } });

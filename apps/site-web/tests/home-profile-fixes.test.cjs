@@ -6,7 +6,8 @@ const path = require('path');
 
 const root = path.join(__dirname, '..', 'static', 'assets');
 const css = fs.readFileSync(path.join(root, 'site.css'), 'utf8');
-const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8');
+/* the live layout: the retro blocks are covered by retro-live-theme.test.cjs */
+const app = fs.readFileSync(path.join(root, 'app.js'), 'utf8').replace(/\/\* retro:start \*\/[\s\S]*?\/\* retro:end \*\//g, "");
 
 test('signed-in home uses the rolling past-7-days window and presence line', () => {
   assert.match(app, /hrs · past 7 days/);
@@ -14,7 +15,9 @@ test('signed-in home uses the rolling past-7-days window and presence line', () 
   assert.match(app, /function presenceLine\(p, withDur\)/);
   assert.equal((app.match(/function presenceLine\(/g) || []).length, 1);
   assert.match(app, /function listenStatusHtml\(listen\)/);
-  assert.match(app, /Listening to \$\{esc\(listen\)\}/);
+  // Spotify shows as the icon and the song; "Listening to" is for screen readers only
+  assert.match(app, /aria-label="\$\{esc\("Listening to " \+ listen\)\}"/);
+  assert.doesNotMatch(app, />Listening to \$\{/);
   assert.match(app, /presenceMark\(line, pres\)/);
   assert.doesNotMatch(app, /Listening to \$\{spotifyIco\(\)\}/);
   assert.doesNotMatch(app, /Online · Playing/);
@@ -57,7 +60,7 @@ test('profile recent activity is capped on the overview with See more, and miles
   assert.match(app, /\/activity">See more →/);
   assert.doesNotMatch(app, /See more »/);
   assert.match(app, /geoEmblem/);
-  assert.match(app, /LOCKED · NEXT UP/);
+  assert.match(app, /Locked · next up/);
   assert.match(app, /✓ EARNED/);
   assert.match(app, /hero-status/);
   assert.match(app, /\/milestones/);

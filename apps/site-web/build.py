@@ -6,12 +6,21 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 from skeleton import PROFILE_SKELETON
+from css_scope import exclude, scope
 DIST = os.path.join(HERE, "dist")
 shutil.rmtree(DIST, ignore_errors=True)
 shutil.copytree(os.path.join(HERE, "static"), DIST)
+def asset(name):
+    return open(os.path.join(DIST, "assets", name), encoding="utf-8").read()
+# Wider than the phone layout: see css_scope.py. Phones load site.css and option-d.css as they are.
+# desk-theme.css is only for wider screens.
+for name, text in (("desk.css", "\n".join(exclude(asset(f)) for f in ("site.css", "option-d.css", "desk-theme.css"))),
+                   ("retro-desk.css", scope(asset("retro.css")))):
+    open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write(text)
+# everything a page loads, as built
 h = hashlib.sha256()
-for f in ("site.css", "option-d.css", "app.js", "admin.js", "hero.js", "skel.js"):
-    h.update(open(os.path.join(HERE, "static", "assets", f), "rb").read())
+for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "motion.css", "app.js", "admin.js", "hero.js", "skel.js"):
+    h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
 # Cloudflare Turnstile site key (public). Widget "Fraglink website": playfraglink.com + beta.
@@ -21,6 +30,7 @@ CANON = "https://playfraglink.com"
 DESC = "Time well played. Fraglink is a small Windows tray app that tracks your hours in every game, whatever launcher it's on."
 # pages search engines may index -> their one canonical address (also in the server's sitemap)
 INDEXABLE = {"home": "/", "download": "/download", "news": None, "privacy": "/privacy", "terms": "/terms", "faq": "/faq", "games": "/games", "changelog": "/changelog", "contact": "/contact", "status": "/status", "media": "/media"}
+LIVE_PAGES = {"home", "profile", "games", "game", "download"}
 OG_IMG = CANON + "/assets/og-card.png"
 def seo_tags(page, title, desc):
     og = (f'<meta property="og:type" content="website">\n<meta property="og:site_name" content="Fraglink">\n'
@@ -45,6 +55,10 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     meta = {k.strip(): v_.strip() for k, v_ in meta.items()}
     body = src[m.end():] if m else src
     title, desc = meta.get("title", "Fraglink"), meta.get("desc", DESC)
+    # Retro layout on wider screens for every page that isn't the live one there. Home and
+    # Profile mix the two and mark their own retro parts.
+    if meta.get("page") not in LIVE_PAGES:
+        body = f'<div class="retro">\n{body.strip()}\n</div>'
     assert '"' not in title + desc and "<" not in title + desc, name
     out = (layout.replace("{{seo}}", seo_tags(meta.get("page", ""), title, desc)).replace("{{desc}}", desc)
                  .replace("{{title}}", title).replace("{{page}}", meta.get("page", ""))
