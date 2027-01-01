@@ -313,8 +313,7 @@ pub async fn refresh(st: &AppState, ids: &[String]) -> ApiResult<bool> {
     appids.extend(cached);
     let wanted: Vec<i32> = appids.values().copied().collect();
     let details: Vec<(String, Option<i32>, Option<String>, Option<Value>)> = sqlx::query_as(
-        "SELECT game_id, steam_appid, details_json->>'name',
-                details_json->'content_descriptors'->'ids'
+        "SELECT game_id, steam_appid, store_name, store_descriptor_ids
          FROM game_feed_cache
          WHERE details_json IS NOT NULL AND (game_id = ANY($1) OR steam_appid = ANY($2))",
     )

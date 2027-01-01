@@ -244,7 +244,12 @@ pub async fn cached_wiki_outdated(st: &AppState, game_id: &str) -> anyhow::Resul
 }
 
 pub fn wiki_payload_current(v: &Value) -> bool {
-    v.get("wiki_rev").and_then(|x| x.as_i64()) == Some(WIKI_REV)
+    wiki_rev_current(v.get("wiki_rev"))
+}
+
+/// [`wiki_payload_current`] for a caller that only has the payload's `wiki_rev`.
+pub(crate) fn wiki_rev_current(rev: Option<&Value>) -> bool {
+    rev.and_then(|x| x.as_i64()) == Some(WIKI_REV)
 }
 
 fn wiki_payload(b: &WikiBits) -> Value {

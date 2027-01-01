@@ -7,6 +7,8 @@ use fraglink_server::game_warm::{
     pick_due_batch, pick_sql_count, rebuild_queue, reset_pick_sql_count, upsert_queue_row,
     PICK_BATCH,
 };
+use fraglink_server::game_wiki::WIKI_REV;
+use serde_json::json;
 use sqlx::PgPool;
 use tokio::sync::Mutex;
 
@@ -235,4 +237,106 @@ fn compute_due_prefers_the_sooner_of_store_and_news() {
     };
     let due = compute_warm_due_at("cs2", Some(730), None, row, &ttl);
     assert!(due.is_due(now), "{due:?}");
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn rebuild_marks_outdated_wiki_rows_due(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
+    let st = state_with(pool.clone(), |c| {
+        c.wikipedia_url = Some("http://127.0.0.1:9".into())
+    });
+    let (rev, old) = (WIKI_REV, WIKI_REV - 1);
+    let wiki = Some("wiki");
+    let steam = Some("steam");
+    // (id, details_kind, details_json, details_ok, due now)
+    let cases = [
+        (
+            "current",
+            wiki,
+            Some(json!({"kind": "wiki", "wiki_rev": rev})),
+            true,
+            false,
+        ),
+        (
+            "old_rev",
+            wiki,
+            Some(json!({"kind": "wiki", "wiki_rev": old})),
+            true,
+            true,
+        ),
+        ("no_rev", wiki, Some(json!({"kind": "wiki"})), true, true),
+        (
+            "null_rev",
+            wiki,
+            Some(json!({"wiki_rev": null})),
+            true,
+            true,
+        ),
+        (
+            "text_rev",
+            wiki,
+            Some(json!({"wiki_rev": rev.to_string()})),
+            true,
+            true,
+        ),
+        (
+            "float_rev",
+            wiki,
+            Some(json!({"wiki_rev": rev as f64})),
+            true,
+            true,
+        ),
+        ("no_json", wiki, None, true, true),
+        (
+            "failed",
+            wiki,
+            Some(json!({"kind": "wiki", "wiki_rev": old})),
+            false,
+            false,
+        ),
+        // The payload alone says it is wiki, e.g. one copied to a sibling as "steam".
+        (
+            "as_steam",
+            steam,
+            Some(json!({"kind": "wiki", "wiki_rev": old})),
+            true,
+            true,
+        ),
+        (
+            "no_kind",
+            None,
+            Some(json!({"kind": "wiki", "wiki_rev": old})),
+            true,
+            true,
+        ),
+        ("store", steam, Some(json!({"type": "game"})), true, false),
+    ];
+    for (id, kind, details, ok, _) in &cases {
+        seed_named(&pool, &[(*id, *id, None)]).await;
+        sqlx::query(
+            "INSERT INTO game_feed_cache
+                (game_id, details_kind, details_json, details_ok, details_fetched_at)
+             VALUES ($1, $2, $3, $4, now())",
+        )
+        .bind(*id)
+        .bind(*kind)
+        .bind(details.as_ref())
+        .bind(*ok)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    rebuild_queue(&st).await.unwrap();
+
+    for (id, _, _, _, due) in &cases {
+        let now: bool = sqlx::query_scalar(
+            "SELECT next_due_at <= now() FROM game_warm_queue WHERE game_id = $1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(now, *due, "{id}");
+    }
 }

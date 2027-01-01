@@ -3,6 +3,7 @@
 mod common;
 use axum::http::StatusCode;
 use common::*;
+use fraglink_server::catalogue_filter::load_store_signals;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -409,4 +410,52 @@ async fn name_only_adult_hides_without_store_flags(pool: PgPool) {
         .json();
     let ids = ids_in(&cat);
     assert!(!ids.contains(&"hentai_memory".into()), "{ids:?}");
+}
+
+type SignalRow = (String, Option<String>, Option<String>, Vec<i32>);
+
+async fn signal_rows(pool: &PgPool) -> Vec<SignalRow> {
+    let signals = load_store_signals(&state(pool.clone())).await.ok().unwrap();
+    let mut rows: Vec<SignalRow> = signals
+        .into_iter()
+        .map(|(id, s)| (id, s.typ, s.steam_name, s.descriptors))
+        .collect();
+    rows.sort();
+    rows
+}
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn store_signals_follow_details_and_survive_a_failed_refresh(pool: PgPool) {
+    seed_details(&pool, "full", Some(1), "demo", "Full Demo", &[3, 4]).await;
+    sqlx::query(
+        "INSERT INTO game_feed_cache (game_id, details_json, details_ok)
+         VALUES ('bare', $1, true), ('no_ids', $2, true), ('never', NULL, false)",
+    )
+    .bind(json!({"type": "game"}))
+    .bind(json!({"name": "No Ids", "content_descriptors": {}}))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let text = |s: &str| Some(s.to_string());
+    let want: Vec<SignalRow> = vec![
+        ("bare".into(), text("game"), None, vec![]),
+        ("full".into(), text("demo"), text("Full Demo"), vec![3, 4]),
+        ("no_ids".into(), None, text("No Ids"), vec![]),
+    ];
+    assert_eq!(signal_rows(&pool).await, want);
+
+    // What a failed refresh writes: the last good details stay.
+    sqlx::query("UPDATE game_feed_cache SET details_ok = false, details_json = details_json")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(signal_rows(&pool).await, want);
+
+    // A later good fetch replaces them.
+    seed_details(&pool, "full", Some(1), "game", "Full", &[]).await;
+    assert_eq!(
+        signal_rows(&pool).await[1],
+        ("full".into(), text("game"), text("Full"), vec![])
+    );
 }
