@@ -293,6 +293,51 @@ function syncNowRows(root, pres, emptyText) {
     } else if (!$(".ma-row", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
   });
 }
+/* The banner art and the Games table's "Now" follow the header's presence too. */
+const liveGame = pres => pres && pres.status !== "offline" && pres.game_name ? pres : null;
+function lastPlayedHtml(pres, id, last) {
+  const g = liveGame(pres);
+  return g && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
+}
+function syncPlayedCells(root, pres) {
+  $$("[data-gbody] [data-played]", root).forEach(td => {
+    const html = lastPlayedHtml(pres, td.dataset.played, td.dataset.at);
+    if (td.innerHTML !== html) td.innerHTML = html;
+  });
+}
+/* The banner shows the listed game being played, else the main game. A game that leaves the
+   header may have just been hidden, so when it is the main game too, ask what is still listed. */
+function profileBanner(handle, pres, main) {
+  let game = liveGame(pres), art = null, drawn = "", asked = 0;
+  const url = () => {
+    const g = game && !isUnlisted(game.game_id) ? game : main;
+    return (g && gartUrl(g.game_id)) || "/assets/hero-fraglink.webp";
+  };
+  const draw = () => {
+    const next = url();
+    if (art && next !== drawn) art.style.backgroundImage = `url(${drawn = next})`;
+  };
+  const recheck = async () => {
+    const n = ++asked;
+    let games = [];
+    try {
+      games = (await api("/users/" + encodeURIComponent(handle) + "/profile?show=games&limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ), { keepSession: true })).games || [];
+    } catch (e) { /* can't tell, so show no game */ }
+    if (n !== asked) return;
+    main = games.find(g => g.listed !== false);
+    draw();
+  };
+  return {
+    url,
+    attach(el) { art = el; drawn = url(); },
+    show(next) {
+      const was = game;
+      game = liveGame(next);
+      if (was && main && was.game_id === main.game_id && (!game || game.game_id !== was.game_id)) recheck();
+      draw();
+    },
+  };
+}
 /* Keeps that line, and onShow's copy of the presence, current while the profile is open; nothing
    else on the page is redrawn.
    What it shows always comes from /presence, which follows the profile's privacy rules (the
@@ -3005,10 +3050,10 @@ pages.profile = async () => {
   await loadIcons(ids);
   document.title = (p.display_name || p.handle) + " · Fraglink";
   const self = p.relation === "self";
-  const live = pres && pres.status !== "offline" && pres.game_name;
+  let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
   const listedGames = (p.games || []).filter(g => g.listed !== false);
   const main = listedGames[0];
-  const bannerG = live && !isUnlisted(pres.game_id) ? { game_id: pres.game_id, name: pres.game_name } : main;
+  const banner = profileBanner(p.handle, pres, main);
   const total = p.overall ? p.overall.total_min : 0;
 
   let actions = "";
@@ -3036,7 +3081,7 @@ pages.profile = async () => {
   const loc = p.location || p.country ? [p.location ? esc(p.location) : esc(countryName(p.country)), flag(p.country)].filter(Boolean).join(" ") : "";
   const links = connIconsHtml(p.linked);
   const compactHead = !!subPath;
-  const head = `<section class="pbanner${compactHead ? " pbanner-sub" : ""}"><div class="art" style="background-image:url(${bannerG && gartUrl(bannerG.game_id) ? gartUrl(bannerG.game_id) : "/assets/hero-fraglink.webp"})"></div><div class="fd"></div><div class="grain"></div>
+  const head = `<section class="pbanner${compactHead ? " pbanner-sub" : ""}"><div class="art" style="background-image:url(${banner.url()})"></div><div class="fd"></div><div class="grain"></div>
     <div class="wrap"><div class="pid">
       <div class="av big">${avatar(p.avatar, 132)}</div>
       <div class="pinfo"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
@@ -3099,7 +3144,7 @@ pages.profile = async () => {
   } else {
     const w7 = x => x.tenths_7d != null ? (x.tenths_7d > 0 ? h1(x.tenths_7d) : "-") : hours(x.minutes_7d);
     const row = g => `<tr><td><span class="gico">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}</span>${g.listed === false && !self ? `<span class="empty">${esc(g.name)}</span>` : gameLink(g.game_id, g.name)}${g.tier && g.tier !== "tracked" && g.tier !== "imported" ? ` <span class="tier">${esc(g.tier)}</span>` : ""}</td>
-      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm">${live && pres.game_id === g.game_id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(g.last_played_at)}</td></tr>`;
+      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm" data-played="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}">${lastPlayedHtml(shownPres, g.game_id, g.last_played_at)}</td></tr>`;
     // One page of the table at a given page size. The profile answer holds GPAGE rows, enough for either.
     gamesBody = per => `
       <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played in the past 7 days</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
@@ -3162,7 +3207,6 @@ pages.profile = async () => {
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const actCap = () => overviewMobile() ? 4 : 6;
-  let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
   const activityRows = cap => {
     let html = nowRowHtml(shownPres, false);
     let lastDay = "", shown = html ? 1 : 0;
@@ -3320,6 +3364,7 @@ pages.profile = async () => {
   const drawLower = () => {
   $("[data-lower]", root).innerHTML = retroView() ? retroLower() : liveLower();
   if (retroView()) wireRetroLower();
+  syncPlayedCells(root, shownPres); // the live layout's Games table was built at load
   $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
     $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
     const week = b.dataset.mp === "week";
@@ -3385,10 +3430,16 @@ pages.profile = async () => {
   }
   };
   drawLower();
+  banner.attach($(".pbanner .art", root));
   intro(root, "profile:" + p.handle.toLowerCase(), ".pstats > div:not(:last-child) > b");
   syncPulse(root);
   const noActivity = p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared.";
-  watchProfileStatus(root, p, next => { shownPres = next; syncNowRows(root, next, noActivity); });
+  watchProfileStatus(root, p, next => {
+    shownPres = next;
+    banner.show(next);
+    syncPlayedCells(root, next);
+    syncNowRows(root, next, noActivity);
+  });
   wireConnIcons(root);
   wireProfileMenu(root);
   const onTab = $(".stabs a.on", root);

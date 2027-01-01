@@ -251,6 +251,90 @@ test('only the Now row of Recent activity follows the presence', () => {
   }
 });
 
+/* The banner and Games table helpers, with the server's answer to "what is still listed" queued. */
+function follower() {
+  const h = { asks: [], queue: [], writes: 0 };
+  const ctx = vm.createContext({
+    GPAGE: 50, TZ: 'UTC', encodeURIComponent,
+    isUnlisted: g => !g || g === 'unlisted',
+    gartUrl: id => (id && id !== 'unlisted' ? `/art/${id}` : null),
+    lastPlayed: at => at || '-',
+    api: p => { h.asks.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
+    $$: (s, root) => root.cells,
+  });
+  vm.runInContext(between('/* The banner art and the Games table', '/* Keeps that line, and onShow'), ctx);
+  h.start = (pres, main) => {
+    const banner = ctx.profileBanner('bob', pres, main);
+    let css = `url(${banner.url()})`;
+    banner.attach({ style: { set backgroundImage(v) { css = v; h.writes++; }, get backgroundImage() { return css; } } });
+    h.art = () => css;
+    return banner;
+  };
+  h.answer = async games => { h.queue.shift().ok({ games }); await tick(); };
+  h.ctx = ctx;
+  return h;
+}
+const playing = id => ({ status: 'online', game_id: id, game_name: id });
+const HERO = 'url(/assets/hero-fraglink.webp)';
+
+test('the banner follows the shown game and falls back to the main game', () => {
+  const h = follower(), banner = h.start(playing('a'), { game_id: 'main' });
+  banner.show(playing('a'));
+  assert.equal(h.writes, 0, 'an unchanged banner is left alone');
+  banner.show(playing('b'));
+  assert.equal(h.art(), 'url(/art/b)');
+  for (const gone of [{ status: 'online' }, { ...playing('b'), status: 'offline' }, null, playing('unlisted')]) {
+    banner.show(playing('b'));
+    banner.show(gone);
+    assert.equal(h.art(), 'url(/art/main)', JSON.stringify(gone));
+  }
+  assert.equal(h.asks.length, 0, 'no request unless the main game leaves the header');
+});
+
+test('a hidden main game does not stay in the banner', async () => {
+  const h = follower(), banner = h.start(playing('a'), { game_id: 'a' });
+  banner.show({ status: 'online' });
+  assert.match(h.asks[0], /^\/users\/bob\/profile\?show=games&/);
+  await h.answer([{ game_id: 'x', listed: false }, { game_id: 'b' }]);
+  assert.equal(h.art(), 'url(/art/b)');
+
+  banner.show(playing('b'));
+  banner.show(playing('c'));
+  assert.equal(h.art(), 'url(/art/c)');
+  await h.answer([]);
+  banner.show(null);
+  assert.equal(h.art(), HERO);
+});
+
+test('quitting a main game that is still listed keeps its art; a failed or late check does not bring one back', async () => {
+  const h = follower(), banner = h.start(playing('a'), { game_id: 'a' });
+  banner.show({ status: 'online' });
+  await h.answer([{ game_id: 'a' }]);
+  assert.equal(h.art(), 'url(/art/a)');
+  assert.equal(h.writes, 0);
+
+  banner.show(playing('a'));
+  banner.show({ status: 'online' });
+  banner.show(playing('a'));
+  banner.show(null);
+  const [old, latest] = h.queue;
+  latest.no(new Error('gone'));
+  await tick();
+  old.ok({ games: [{ game_id: 'a' }] });
+  await tick();
+  assert.equal(h.art(), HERO);
+});
+
+test('the Games table marks only the shown game as Now', () => {
+  const h = follower();
+  const cell = (id, at) => ({ dataset: { played: id, at }, innerHTML: at || '-' });
+  const root = { cells: [cell('a', 'Mon'), cell('b', '')] };
+  const text = pres => { h.ctx.syncPlayedCells(root, pres); return root.cells.map(c => c.innerHTML.replace(/<[^>]*>/g, '')); };
+  assert.deepEqual(text(playing('a')), ['Now', '-']);
+  assert.deepEqual(text(playing('b')), ['Mon', 'Now']);
+  for (const gone of [{ status: 'online' }, { ...playing('a'), status: 'offline' }, null]) assert.deepEqual(text(gone), ['Mon', '-']);
+});
+
 test('redrawing the header adds no document listeners', () => {
   assert.doesNotMatch(between('function fillHeaderRight', 'async function logout'), /document\.addEventListener/);
 });
