@@ -1046,8 +1046,12 @@ function saveButton(btn) {
       btn.classList.remove("save-busy");
       btn.classList.add("save-success");
       status.innerHTML = '<i class="fx-tick"></i><span>Saved</span>';
-      // Short original labels still need room for the tick. Use the tick alone if necessary.
-      if (status.scrollWidth > btn.clientWidth - 2) {
+      // Measure the status content itself; flex children can shrink without increasing scrollWidth.
+      const label = status.querySelector("span");
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      const needed = 14 + 7 + range.getBoundingClientRect().width;
+      if (needed > btn.clientWidth - 4) {
         status.classList.add("save-compact");
       }
       if (wasFocused && btn.isConnected) btn.focus({ preventScroll: true });
@@ -3472,7 +3476,7 @@ pages.profile = async () => {
     return (!p.history_visible && !p.games_visible) || !topGames.length ? games : sec("Most played", `<table class="gt mp-table">
       <thead><tr><th class="rk">#</th><th>Game</th><th class="bar">Relative activity</th><th class="n mp-week">Past 7 days</th><th class="n">Total</th><th class="n">Last played</th></tr></thead>
       <tbody>${topGames.map((g, i) => mpRow(g, i, false)).join("")}</tbody>
-      <tfoot><tr><td colspan="3">Across all ${nf.format(p.games_total || topGames.length)} games</td><td class="n mp-week">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
+      <tfoot><tr><td colspan="3">${(p.games_total || topGames.length) === 1 ? "Across 1 game" : "Across all " + nf.format(p.games_total || topGames.length) + " games"}</td><td class="n mp-week">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</td><td class="n">${totalLabel(p.overall && p.overall.total_min)}</td><td></td></tr></tfoot>
     </table>`, `<div class="mp-head"><div class="seg mp-seg"><button type="button" class="on" data-mp="all">All time</button><button type="button" data-mp="week">Past 7 days</button></div><a class="more" href="/u/${encodeURIComponent(p.handle)}/games">All ${nf.format(p.games_total || topGames.length)} games →</a></div>`, "mp");
   };
 

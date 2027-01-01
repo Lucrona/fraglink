@@ -103,13 +103,14 @@ html body[data-page][data-page] .frm small{font-size:13px}
 /* Save feedback stays on the button without changing its width. */
 html body form[data-f="name"] button.dl,html body form[data-f="about"] button.dl,
 html body form[data-f="rig"] button.dl,html body form[data-f="gprefs"] button.dl,
-html body form[data-f="tz"] button.dl,html body [data-save-dob]{min-width:96px}
+html body form[data-f="tz"] button.dl,html body [data-save-dob]{min-width:112px}
+html body form[data-f="email"] button,html body form[data-f="pw"] button,html body [data-spotify] button{min-width:112px}
 html body button.save-active{position:relative}
 html body button.save-active > .save-original{visibility:hidden}
 html body button .save-state{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:0;white-space:nowrap;pointer-events:none}
 html body button.save-active.save-busy[disabled]{opacity:1;cursor:progress}
 html body button.save-success{background:#3DDC84!important;border-color:#3DDC84!important;color:#102015!important}
-html body button .save-state .fx-tick{font-style:normal;flex:none}
+html body button .save-state .fx-tick{font-style:normal;flex:none;margin-right:7px}
 html body button .save-state.save-compact > span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 html body button .save-state.save-compact .fx-tick{margin-right:0}
 .save-spinner{display:inline-block;width:15px;height:15px;box-sizing:border-box;border:2px solid currentColor;border-right-color:transparent;border-radius:50%}
@@ -119,3 +120,21 @@ html body button .save-state.save-compact .fx-tick{margin-right:0}
 
 /* Friends page: the avatar dot carries the status; its label is plain text. */
 html body[data-page][data-page][data-page][data-page] .fr .nm .st.fp-list-status{display:inline-block;border:0;background:none;box-shadow:none;padding:0;border-radius:0;font-size:14px;font-weight:400;line-height:1.4;color:#B8C2CE;white-space:nowrap}
+
+/* Keep Home rows close to the earlier heights with the larger text. */
+html body[data-page][data-page][data-page][data-page] #home-in .qa a,html body[data-page][data-page][data-page][data-page] #home-in .qa a *,html body[data-page][data-page][data-page][data-page] #home-in .friends .fi .who,html body[data-page][data-page][data-page][data-page] #home-in .friends .fi .who a,html body[data-page][data-page][data-page][data-page] #home-in .friends .fi .what,html body[data-page][data-page][data-page][data-page] #home-in .friends .fi .what span{line-height:1.3}
+@media (max-width:768px){
+ html body[data-page][data-page][data-page][data-page] #home-in table.ct tr.rg-row{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;gap:0 10px;padding:9px 12px;align-items:center}
+ html body[data-page][data-page][data-page][data-page] #home-in table.ct tr.rg-row td.g{grid-column:1!important;grid-row:1 / span 2;align-items:center}
+ html body[data-page][data-page][data-page][data-page] #home-in table.ct tr.rg-row .gi > div > .glink{line-height:20px}
+ html body[data-page][data-page][data-page][data-page] #home-in table.ct tr.rg-row .rg-m{line-height:18px;margin-top:0}
+ html body[data-page][data-page][data-page][data-page] #home-in table.ct tr.rg-row td.n{line-height:20px}
+}
+@media (max-width:768px){
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr{grid-template-columns:32px minmax(0,1fr) auto}
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr > .fp-avatar{width:32px;height:32px}
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr .nm{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:2px 8px;min-width:0}
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr .nm > span:first-child{min-width:0;overflow-wrap:anywhere}
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr .nm > .fp-list-status{margin-left:auto;flex:none}
+ html body[data-page][data-page][data-page][data-page] [data-flist] .fr .gm.ingame{display:flex;align-items:center;gap:5px;min-width:0}
+}
