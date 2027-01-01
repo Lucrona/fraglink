@@ -8,6 +8,11 @@ use fraglink_server::game_warm::{
     PICK_BATCH,
 };
 use sqlx::PgPool;
+use tokio::sync::Mutex;
+
+/// The pick SQL counter is process-global and tests run in parallel, so every
+/// test that calls `pick_due_batch` holds this for its whole body.
+static PICK_LOCK: Mutex<()> = Mutex::const_new(());
 
 async fn seed_named(pool: &PgPool, rows: &[(&str, &str, Option<i32>)]) {
     for (id, name, app) in rows {
@@ -26,6 +31,7 @@ async fn seed_named(pool: &PgPool, rows: &[(&str, &str, Option<i32>)]) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn pick_is_priority_among_due_games(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let st = state(pool.clone());
     // Views: alpha=10, beta=5, gamma=1. alpha is fresh (not due); beta and gamma are due.
     sqlx::query("INSERT INTO game_page_views (game_id, views) VALUES ('alpha', 10), ('beta', 5), ('gamma', 1)")
@@ -70,6 +76,7 @@ async fn pick_is_priority_among_due_games(pool: PgPool) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn rebuild_queue_uses_views_then_players_and_skips_never(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let st = state_with(pool.clone(), |c| c.wikipedia_url = None);
     seed_named(
         &pool,
@@ -137,6 +144,7 @@ async fn rebuild_queue_uses_views_then_players_and_skips_never(pool: PgPool) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn pick_query_count_is_constant_regardless_of_cache_size(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let st = state(pool.clone());
 
     async fn seed_queue(st: &fraglink_server::AppState, n: i32, due_rank: i32) {
