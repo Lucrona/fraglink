@@ -299,15 +299,22 @@ pub fn add_steam_apps(
     // Reversed: of two apps sharing a folder, detection picks the last one.
     for app in det.steam.apps().iter().rev().filter(|a| a.installed) {
         let id = det.steam_id(app.appid);
+        // Compare in the same form as the entry paths: on Windows display_dir()
+        // resolves the real casing (and 8.3 short names) of the folder.
+        let app_prefix = {
+            let d = normalize_path(&display_dir(&app.dir));
+            let d = d.strip_prefix("//?/").unwrap_or(&d).to_string();
+            format!("{}/", d.trim_end_matches('/'))
+        };
         let inside = |e: &Entry| {
             [e.game_path.as_deref(), Some(e.detect_path.as_str())]
                 .into_iter()
                 .flatten()
                 .any(|p| {
-                    // display_dir() may return the canonical Windows form `\\?\C:\...`
                     let p = normalize_path(p);
                     let p = p.strip_prefix("//?/").unwrap_or(&p).to_string();
-                    format!("{}/", p.trim_end_matches('/')).starts_with(&app.prefix)
+                    let p = format!("{}/", p.trim_end_matches('/'));
+                    p.starts_with(&app.prefix) || p.starts_with(&app_prefix)
                 })
         };
         // The same install under a store id detection no longer uses: an old

@@ -743,9 +743,15 @@ impl Engine {
                     det.steam.apps().iter().any(|a| {
                         det.steam_id(a.appid) == game_id
                             && paths.iter().any(|p| {
-                                let p = crate::signatures::normalize_path(p);
-                                let p = p.strip_prefix("//?/").unwrap_or(&p).to_string();
-                                format!("{}/", p.trim_end_matches('/')).starts_with(&a.prefix)
+                                let n = crate::signatures::normalize_path(p);
+                                let n = n.strip_prefix("//?/").unwrap_or(&n).to_string();
+                                let n = format!("{}/", n.trim_end_matches('/'));
+                                let d = crate::signatures::normalize_path(
+                                    &crate::catalog::display_dir(&a.dir),
+                                );
+                                let d = d.strip_prefix("//?/").unwrap_or(&d).to_string();
+                                n.starts_with(&a.prefix)
+                                    || n.starts_with(&format!("{}/", d.trim_end_matches('/')))
                             })
                     })
                 };
