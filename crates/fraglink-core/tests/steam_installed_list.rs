@@ -296,3 +296,108 @@ fn a_saved_path_under_the_old_steam_id_is_kept() {
     assert_eq!(mine[0].game_path.as_deref(), Some(custom.as_str()));
     assert!(!out.iter().any(|e| e.id == old));
 }
+
+#[test]
+fn exclusions_follow_the_game_when_detection_lists_change() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path();
+    let (appid, slug) = detectable_app(&detector(lib));
+    manifest(lib, appid, "Listed Game", "Listed", Some(4));
+    let env = SimEnv::new("C:/none.exe:1", Arc::new(|| 0)).unwrap();
+    let mut e = Engine::new(
+        Store::open_in_memory().unwrap(),
+        Box::new(env),
+        fixed_offset_day_fn(0),
+    )
+    .unwrap();
+    e.detector.steam = SteamIndex::from_libraries(&[lib.to_path_buf()]);
+    let old = format!("steam:{appid}");
+    e.tracker
+        .store
+        .upsert_game(&old, "Listed Game", "signature", Some(appid), 1)
+        .unwrap();
+    e.tracker.store.set_game_excluded(&old, true).unwrap();
+    e.reload_rules().unwrap();
+    assert!(e.detector.excluded_games.contains(&old));
+    assert!(!e.detector.excluded_games.contains(&slug));
+
+    let db = fraglink_core::detectable::DetectableDb::from_json(include_bytes!(
+        "fixtures/detectable_steam.json"
+    ))
+    .unwrap();
+    e.set_detectable(db);
+    assert!(e.detector.excluded_games.contains(&slug));
+
+    let ov = fraglink_core::overrides::Overrides::from_json(&format!(
+        r#"{{"schema":1,"version":"t","rules":[],"aliases":[{{"from":"{slug}","to":"renamed_game"}}]}}"#
+    ))
+    .unwrap();
+    e.set_overrides(ov);
+    assert!(e.detector.excluded_games.contains("renamed_game"));
+
+    let exe = lib.join("steamapps/common/Listed/Game.exe");
+    let procs = [ProcInfo {
+        pid: 1,
+        name: "Game.exe".into(),
+        path: Some(exe.to_string_lossy().into_owned()),
+    }];
+    assert!(e.detector.detect(&procs, None).is_empty());
+
+    e.set_game_excluded("renamed_game", false, 2).unwrap();
+    assert!(!e.detector.excluded_games.contains("renamed_game"));
+    assert_eq!(e.detector.detect(&procs, None)[0].game_id, "renamed_game");
+}
+
+#[test]
+fn re_enabling_a_steam_game_clears_the_exclusion_of_a_folded_launcher_row() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path();
+    manifest(lib, UNKNOWN, "Unlisted Game", "Unlisted", Some(4));
+    let env = SimEnv::new("C:/none.exe:1", Arc::new(|| 0)).unwrap();
+    let mut e = Engine::new(
+        Store::open_in_memory().unwrap(),
+        Box::new(env),
+        fixed_offset_day_fn(0),
+    )
+    .unwrap();
+    e.detector.steam = SteamIndex::from_libraries(&[lib.to_path_buf()]);
+    let dir = lib
+        .join("steamapps/common/Unlisted")
+        .to_string_lossy()
+        .into_owned();
+    e.detector.libs.insert(InstalledGame {
+        store: Launcher::Ubisoft,
+        key: "9".into(),
+        name: "Unlisted Game Deluxe".into(),
+        prefix: format!("{}/", dir.replace('\\', "/").to_lowercase()),
+        install_dir: dir,
+        launch_exe: None,
+        sig_id: None,
+        launch_code: Some("9".into()),
+    });
+    for (id, name) in [
+        ("ubisoft:9", "Unlisted Game Deluxe"),
+        ("ubisoft:10", "Other"),
+    ] {
+        e.tracker
+            .store
+            .upsert_game(id, name, "signature", None, 1)
+            .unwrap();
+        e.tracker.store.set_game_excluded(id, true).unwrap();
+    }
+    e.reload_rules().unwrap();
+
+    let id = format!("steam:{UNKNOWN}");
+    let shown = |e: &Engine| {
+        list(&e.detector, &e.tracker.store.list_games().unwrap())
+            .into_iter()
+            .find(|x| x.id == id)
+            .unwrap()
+    };
+    assert!(shown(&e).excluded);
+
+    e.set_game_excluded(&id, false, 2).unwrap();
+    assert!(!shown(&e).excluded);
+    assert!(!e.detector.excluded_games.contains("ubisoft:9"));
+    assert!(e.detector.excluded_games.contains("ubisoft:10"));
+}

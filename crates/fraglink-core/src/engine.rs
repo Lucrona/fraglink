@@ -292,6 +292,10 @@ impl Engine {
     /// Swap in a newer detectable list (downloaded by the app).
     pub fn set_detectable(&mut self, db: crate::detectable::DetectableDb) {
         self.detector.detectable = std::sync::Arc::new(db);
+        // game ids may have changed: keep "Don't track" on the current ids
+        if let Err(e) = self.reload_rules() {
+            log::warn!("reload detection rules after game list update: {e:#}");
+        }
     }
 
     /// Swap in newer override rules (downloaded by the app).
@@ -305,6 +309,9 @@ impl Engine {
             }
         }
         self.detector.overrides = o;
+        if let Err(e) = self.reload_rules() {
+            log::warn!("reload detection rules after override update: {e:#}");
+        }
     }
 
     /// Display name from the override rules (staff renames), if any.
