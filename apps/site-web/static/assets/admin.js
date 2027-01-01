@@ -13,6 +13,11 @@ const hrs = min => (Math.round((min || 0) / 6) / 10).toLocaleString("en") + " h"
 const bytes = b => b == null ? "-" : b > 1e9 ? (b / 1e9).toFixed(1) + " GB" : (b / 1e6).toFixed(0) + " MB";
 const pct = (a, b) => b ? Math.round(a / b * 100) : 0;
 const rolePill = r => r ? `<span class="pill ${esc(r)}">${esc(r)}</span>` : "";
+/* The website is signed in by its cookie; HQ loads this file with its own window.FL, which keeps
+   the bearer header there. */
+const upload = (url, file) => fetch(url, { method: "POST", credentials: "same-origin", body: file,
+  headers: Object.assign({ "Content-Type": file.type || "application/octet-stream" },
+    window.FL.cookieAuth ? { "X-Fraglink-CSRF": "1" } : { Authorization: "Bearer " + token() }) });
 function msg(el, text, ok) { el.className = "alert " + (ok ? "ok" : "err"); el.textContent = text; el.hidden = false; }
 async function act(btn, fn) {
   if (btn) btn.disabled = true;
@@ -1166,7 +1171,7 @@ async function news(arg) {
   $("#nf-up").addEventListener("click", e => act(e.target, async () => {
     const file = $("#nf-file").files[0]; if (!file) throw new Error("Pick an image first.");
     if (file.size > 5 * 1024 * 1024) throw new Error("That image is over 5 MB.");
-    const r = await fetch(window.FL.API + "/admin/news-image", { method: "POST", headers: { Authorization: "Bearer " + token(), "Content-Type": file.type || "application/octet-stream" }, body: file });
+    const r = await upload(window.FL.API + "/admin/news-image", file);
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.message || "Upload failed (HTTP " + r.status + ").");
     f.image.value = j.url; prev();
@@ -1351,7 +1356,7 @@ async function renderMedia(id, g) {
     }).catch(x => msg(out, x.message)));
     $("[data-up]", p).addEventListener("click", e => act(e.target, async () => {
       const file = $("[data-file]", p).files[0]; if (!file) throw new Error("Pick an image first.");
-      const r = await fetch(window.FL.API + gid + (k === "icon" ? "/icon" : "/art"), { method: "POST", headers: { Authorization: "Bearer " + token(), "Content-Type": file.type || "application/octet-stream" }, body: file });
+      const r = await upload(window.FL.API + gid + (k === "icon" ? "/icon" : "/art"), file);
       const j = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(j.message || "Upload failed (HTTP " + r.status + ").");
       await pick();
@@ -1677,7 +1682,7 @@ async function bulkFixes() {
       if (!confirm(`Upload ${files.length} ${k === "icon" ? "icon" : "cover"}${files.length === 1 ? "" : "s"}? Each replaces the current one.`)) return;
       await runAll(files, $("#upmsg"), async x => {
         if (x.file.size > 1048576) throw new Error("over 1 MB");
-        const r = await fetch(window.FL.API + "/admin/games/" + encodeURIComponent(x.id) + (k === "icon" ? "/icon" : "/art"), { method: "POST", headers: { Authorization: "Bearer " + token(), "Content-Type": x.file.type || "application/octet-stream" }, body: x.file });
+        const r = await upload(window.FL.API + "/admin/games/" + encodeURIComponent(x.id) + (k === "icon" ? "/icon" : "/art"), x.file);
         if (!r.ok) { let m = r.status + ""; try { m = (await r.json()).error || m; } catch (_) { /* not json */ } throw new Error(m); }
       });
     };

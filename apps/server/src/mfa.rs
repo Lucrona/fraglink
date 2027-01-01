@@ -275,7 +275,7 @@ async fn second_step(
     State(st): State<AppState>,
     headers: HeaderMap,
     Json(r): Json<SecondStepReq>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(HeaderMap, Json<Value>)> {
     api::login_limit(&st, &headers)?;
     let hash = auth::hash_token(r.mfa_token.trim());
     let row: Option<(
@@ -340,8 +340,13 @@ async fn second_step(
     let cancelled = cancel_deletion(&st, uid).await?;
     let token = auth::issue_token_ctx(&st, uid, &kind, device.as_deref(), &ctx).await?;
     new_signin_notice(&st, &user, &ctx).await;
-    Ok(Json(
-        json!({ "token": token, "user": user, "deletion_cancelled": cancelled }),
+    let mut cookies = HeaderMap::new();
+    if kind == "web" {
+        crate::web::set_session_cookies(&mut cookies, &st, &token, crate::web::WEB_COOKIE_SECS);
+    }
+    Ok((
+        cookies,
+        Json(json!({ "token": token, "user": user, "deletion_cancelled": cancelled })),
     ))
 }
 
@@ -511,7 +516,17 @@ async fn disable(
         .execute(&st.db)
         .await?;
     auth::revoke_pending(&st, a.user.id).await?;
+    // as when turning it on: every other browser and app sign-in ends; this session stays
+    sqlx::query(
+        "UPDATE auth_tokens SET revoked_at = now()
+         WHERE user_id = $1 AND id <> $2 AND revoked_at IS NULL",
+    )
+    .bind(a.user.id)
+    .bind(a.token_id)
+    .execute(&st.db)
+    .await?;
     crate::hq::revoke_user(&st, a.user.id).await?;
+    st.hub.kick_revoked(&st.db, a.user.id).await;
     tracing::info!(user = %a.user.id, "two-step sign-in disabled");
     Ok(Json(json!({ "enabled": false })))
 }

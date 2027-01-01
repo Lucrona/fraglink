@@ -1,5 +1,5 @@
-/* Fraglink website: plain JS, no build step. Talks to the server's JSON API with a
-   bearer token (kept in localStorage after sign-in). Pages pick their code via <body data-page>. */
+/* Fraglink website: plain JS, no build step. Talks to the server's JSON API, signed in by an
+   HttpOnly cookie this script can't read. Pages pick their code via <body data-page>. */
 (function () {
 "use strict";
 const API = "/api/v1", TK = "fl_token", UK = "fl_user";
@@ -12,7 +12,6 @@ const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const htab = (title, right) => `<span class="tab">${title}</span>${right || ""}`;
-const token = () => localStorage.getItem(TK);
 /* No inline handlers (the site's Content-Security-Policy blocks them): broken images and a couple
    of buttons are handled here instead, by data attributes. */
 document.addEventListener("error", e => {
@@ -71,15 +70,43 @@ const WH = (() => {
   if (ok) addEventListener("load", () => new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(place); }).observe(document.body, { childList: true }));
   return { ok, scan };
 })();
+/* session:start */
 const me = () => { try { return JSON.parse(localStorage.getItem(UK)); } catch (e) { return null; } };
+const signedInCookie = () => /(^|;\s*)fl_signed_in=1(;|$)/.test(document.cookie);
+/* null when signed out, else a value that changes with the account (not a secret). */
+const token = () => signedInCookie() ? String((me() || {}).id || "signed-in") : null;
+const cachedUser = u => ({ id: u.id, handle: u.handle, display_name: u.display_name, email: u.email, staff_role: u.staff_role || null, avatar: u.avatar, email_verified: u.email_verified, mail_live: u.mail_live, timezone: u.timezone || null });
+function setSession(u) { localStorage.removeItem(TK); localStorage.setItem(UK, JSON.stringify(u)); }
+function clearSession() {
+  localStorage.removeItem(TK); localStorage.removeItem(UK);
+  document.cookie = "fl_signed_in=; Path=/; Max-Age=0";
+}
+/* Settles before anything signed-in is asked for. */
+const sessionReady = (async () => {
+  /* Older versions kept the token in localStorage: swap it for the cookie, then forget it. Any
+     other answer (or none) keeps it, to try again on the next page. */
+  const old = localStorage.getItem(TK);
+  if (old) {
+    try {
+      const r = await fetch(API + "/auth/cookie-session", { method: "POST", credentials: "same-origin", cache: "no-store",
+        headers: { Authorization: "Bearer " + old, "X-Fraglink-CSRF": "1" } });
+      if (r.ok || r.status === 401) localStorage.removeItem(TK);
+    } catch (e) { /* offline */ }
+  }
+  if (!signedInCookie()) { localStorage.removeItem(UK); return; }
+  if (me()) return;
+  try {
+    const r = await fetch(API + "/me", { credentials: "same-origin", cache: "no-store" });
+    if (r.ok) setSession(cachedUser((await r.json()).user));
+    else if (r.status === 401) clearSession();
+  } catch (e) { /* offline */ }
+})().catch(() => {});
+/* session:end */
 /* Zone for every day and time shown: the one saved in Settings > Account > Time zone, else the
    browser's (the server resolves weeks the same way, see week.rs `zone`). */
 const okZone = z => { if (!z) return false; try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch (e) { return false; } };
 const SAVED0 = (() => { const z = (me() || {}).timezone; return okZone(z) ? z : null; })();
 const ZONE = SAVED0 || TZ || undefined;
-function setSession(t, u) { localStorage.setItem(TK, t); localStorage.setItem(UK, JSON.stringify(u)); }
-function clearSession() { localStorage.removeItem(TK); localStorage.removeItem(UK); }
-
 
 /** Neutral two-button confirm: Cancel and Confirm are equal weight (no primary). */
 function confirmEqual(message) {
@@ -114,12 +141,14 @@ async function api(path, opt) {
   opt = opt || {};
   const early = !opt.method && EARLY.get(path);
   if (early) { EARLY.delete(path); return early; }
-  const h = {}, t = token();
-  if (t) h.Authorization = "Bearer " + t;
+  await sessionReady;
+  const method = opt.method || "GET", h = {}, t = token();
+  // the session cookie goes by itself; this header shows the write came from our own script
+  if (method !== "GET" && method !== "HEAD") h["X-Fraglink-CSRF"] = "1";
   if (opt.body !== undefined) h["Content-Type"] = "application/json";
   let r;
   try {
-    r = await fetch(API + path, { method: opt.method || "GET", headers: h, cache: "no-store",
+    r = await fetch(API + path, { method, headers: h, credentials: "same-origin", cache: "no-store",
       body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined });
   } catch (e) { const er = new Error("Can't reach Fraglink right now. Check your connection and try again."); er.status = 0; throw er; }
   const txt = await r.text(); let data = null;
@@ -972,7 +1001,11 @@ function fillHeaderRight(right, u, page) {
   }
 }
 async function logout() {
-  try { await api("/auth/logout", { method: "POST", keepSession: true }); } catch (e) { /* token may already be gone */ }
+  try { await api("/auth/logout", { method: "POST", keepSession: true }); }
+  catch (e) {
+    // only the server can drop the cookie, so don't look signed out while it still works
+    if (e.status !== 401) { alert(e.message); return; }
+  }
   clearSession(); location.href = "/";
 }
 function requireLogin() {
@@ -1299,7 +1332,7 @@ async function fillDownload() {
   }
 }
 
-/* ---------- live friends (WebSocket with ?token=, 20s poll fallback) ---------- */
+/* ---------- live friends (WebSocket signed in by the cookie, 20s poll fallback) ---------- */
 const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [], _onPush: [] };
 // returns the remover; it swaps in a new array, so removing during a notify skips nobody
 function onFriendsLive(fn) {
@@ -1332,9 +1365,9 @@ async function refreshFriendsLive() {
   } catch (e) { /* signed out or offline */ }
 }
 function friendsWsUrl() {
-  const t = token(); if (!t) return null;
+  if (!token()) return null;
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  return proto + "//" + location.host + "/api/v1/ws?token=" + encodeURIComponent(t);
+  return proto + "//" + location.host + "/api/v1/ws";
 }
 function startFriendsLive() {
   if (!token() || LIVE_FRIENDS._ws || LIVE_FRIENDS._poll) return;
@@ -2822,7 +2855,7 @@ function hideYourActivity() {
 }
 // Signed out or switched account in another tab, or back to a page kept from before that.
 let yaShownFor = null;
-addEventListener("storage", e => { if ((e.key === TK || e.key === null) && token() !== yaShownFor) hideYourActivity(); });
+addEventListener("storage", e => { if ((e.key === UK || e.key === null) && token() !== yaShownFor) hideYourActivity(); });
 addEventListener("pageshow", e => { if (e.persisted && token() !== yaShownFor) hideYourActivity(); });
 let yaAsked = null; // one request per page view, shared by the page's own redraws
 async function showYourActivity(root, slug, d) {
@@ -2980,7 +3013,7 @@ pages.login = () => {
   const f = $("#login"), err = $("#err"), mf = $("#mfa");
   if (qs("signedout")) showOk(err, "You're signed out.");
   let ticket = null;
-  const done = r => { setSession(r.token, r.user); location.href = safeNext(qs("next")) || "/"; };
+  const done = r => { setSession(r.user); location.href = safeNext(qs("next")) || "/"; };
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true; const b = $("button", f); b.disabled = true;
     try {
@@ -3021,7 +3054,7 @@ pages.signup = () => {
     const b = $("button", f); b.disabled = true;
     try {
       const r = await api("/auth/signup", { method: "POST", body: { email: f.email.value.trim(), handle: f.handle.value.trim(), password: f.password.value, birth_date, turnstile: turnstileToken(f) } });
-      setSession(r.token, r.user);
+      setSession(r.user);
       location.href = "/u/" + encodeURIComponent(r.user.handle) + "?welcome=1" + (r.user.email ? "&sent=1" : "");
     } catch (x) {
       if (x.code === "too_young") {
@@ -3107,6 +3140,8 @@ pages.reset = () => {
     b.disabled = true;
     try {
       await api("/auth/reset", { method: "POST", body: { token: t, password: f.password.value } });
+      // this browser's own sign-in: only the server can drop its cookie
+      if (token()) await api("/auth/logout", { method: "POST", keepSession: true }).catch(() => {});
       clearSession(); f.reset();
       finish(true, "Your password has been changed.", "You've been signed out everywhere else, including the app. Sign in with your new password.",
         `<a class="btn dl" href="/login">Sign in</a>`);
@@ -3124,7 +3159,7 @@ pages.verify = async () => {
     const r = await api("/auth/verify", { method: "POST", body: { token: t } });
     if (r.verified) {
       showOk(m, "Thanks, your email is confirmed.");
-      const u = me(); if (u) setSession(token(), Object.assign(u, { email_verified: true }));
+      const u = me(); if (u) setSession(Object.assign(u, { email_verified: true }));
       $$(".verify-bar:not(.delete-bar)").forEach(el => el.remove());
       sessionStorage.removeItem("fl_vb_closed");
     }
@@ -4156,7 +4191,7 @@ pages.settings = async () => {
   let m;
   try { m = await api("/me"); } catch (e) { if (!token()) return requireLogin(); root.innerHTML = `<div class="alert err">${esc(e.message)}</div>`; return; }
   let u = m.user;
-  const keep = () => setSession(token(), Object.assign(me() || {}, { id: u.id, handle: u.handle, display_name: u.display_name, email: u.email, avatar: u.avatar, email_verified: u.email_verified, mail_live: u.mail_live, staff_role: u.staff_role || null, timezone: u.timezone || null }));
+  const keep = () => setSession(Object.assign(me() || {}, { id: u.id, handle: u.handle, display_name: u.display_name, email: u.email, avatar: u.avatar, email_verified: u.email_verified, mail_live: u.mail_live, staff_role: u.staff_role || null, timezone: u.timezone || null }));
   keep(); renderHeader(); verifyBar();
   const tabs = () => {
     const t = BASE_TABS.slice();
@@ -4524,7 +4559,7 @@ pages.settings = async () => {
       if (file.size > 2 * 1024 * 1024) return bad(pane, new Error("Images can be up to 2 MB."));
       cropEditor(file, async crop => {
         const q = `?x=${crop.x}&y=${crop.y}&size=${crop.size}`;
-        const r = await fetch(API + "/me/avatar" + q, { method: "POST", headers: { Authorization: "Bearer " + token(), "Content-Type": "application/octet-stream" }, body: file });
+        const r = await fetch(API + "/me/avatar" + q, { method: "POST", credentials: "same-origin", headers: { "X-Fraglink-CSRF": "1", "Content-Type": "application/octet-stream" }, body: file });
         const j = await r.json().catch(() => null); if (!r.ok) throw new Error((j && j.message) || "Upload failed (HTTP " + r.status + ").");
         await refresh(); render(); ok($("#pane"), "Picture updated.");
       }).catch(x => bad(pane, x));
@@ -4566,7 +4601,7 @@ pages.settings = async () => {
           state.success();
         } catch (x) { state.error(); alert(x.message); if (x.code === "account_paused") location.href = "/login"; }
       } else if (b.matches("[data-export]")) {
-        const r = await fetch(API + "/export.zip?tz=" + encodeURIComponent(TZ), { headers: { Authorization: "Bearer " + token() } });
+        const r = await fetch(API + "/export.zip?tz=" + encodeURIComponent(TZ), { credentials: "same-origin" });
         if (!r.ok) { const j = await r.json().catch(() => null); throw new Error((j && j.message) || "Export failed (HTTP " + r.status + ")."); }
         const a = document.createElement("a"); a.href = URL.createObjectURL(await r.blob()); a.download = "fraglink-export.zip"; a.click();
       }
@@ -4677,7 +4712,7 @@ pages.admin = async () => {
   let who;
   try { who = await api("/admin/me", { keepSession: true }); } catch (e) { return; }
   document.title = "Admin · Fraglink";
-  window.FL = { api, esc, $, $$, hours, dur, since, fullDate, shortMonthFmt, token, me, showErr, showOk, icon, loadIcons, initial, API };
+  window.FL = { api, esc, $, $$, hours, dur, since, fullDate, shortMonthFmt, token, me, showErr, showOk, icon, loadIcons, initial, API, cookieAuth: true };
   const s = document.createElement("script");
   s.src = "/assets/admin.js?v=" + (document.querySelector('script[src*="app.js"]').src.split("v=")[1] || "");
   s.onload = () => window.FLAdmin(who);
@@ -4730,7 +4765,7 @@ const newsPath = pg => `/news?page=${pg}&per=${NEWS_PER}`;
 
 /* ---------- boot ---------- */
 document.addEventListener("DOMContentLoaded", async () => {
-  await featuresReady;
+  await Promise.all([featuresReady, sessionReady]);
   renderHeader();
   if (!applyFeatures()) return;
   const year = new Date().getFullYear();
@@ -4741,7 +4776,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
   if (f) Promise.resolve(f()).catch(e => { console.error(e); }).finally(ready); else ready();
   // keep the header in sync with the real account (handle/display name changes)
-  if (token() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(token(), { id: m.user.id, handle: m.user.handle, display_name: m.user.display_name, email: m.user.email, staff_role: m.user.staff_role || null, avatar: m.user.avatar, email_verified: m.user.email_verified, mail_live: m.user.mail_live, timezone: m.user.timezone || null }); renderHeader(); verifyBar(); /* saved zone changed (another device, or first visit after sign-in): redraw with it */ if ((m.user.timezone || null) !== SAVED0 && okZone(m.user.timezone || "UTC")) location.reload(); }).catch(() => { if (!token()) { renderHeader(); hideYourActivity(); } });
+  if (token() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(cachedUser(m.user)); renderHeader(); verifyBar(); /* saved zone changed (another device, or first visit after sign-in): redraw with it */ if ((m.user.timezone || null) !== SAVED0 && okZone(m.user.timezone || "UTC")) location.reload(); }).catch(() => { if (!token()) { renderHeader(); hideYourActivity(); } });
   else verifyBar();
   if (token()) {
     startFriendsLive();
@@ -4860,7 +4895,7 @@ const WOWPOP = (() => {
       }
       $(".cp-in", box).innerHTML = body(d, { ...c, handle }); WOWAV.fill(box, handle); WH.scan(); if (typeof syncWowCardFromDetails === "function") syncWowCardFromDetails(c, d);
       const im = $(".cp-rd", box);
-      if (im) { const t = localStorage.getItem(TK), r = await fetch(`${API}/users/${encodeURIComponent(handle)}/wow/${encodeURIComponent(c.id)}/render.png`, { headers: t ? { authorization: "Bearer " + t } : {} });
+      if (im) { const r = await fetch(`${API}/users/${encodeURIComponent(handle)}/wow/${encodeURIComponent(c.id)}/render.png`, { credentials: "same-origin" });
         if (r.ok && box === me) { im.src = URL.createObjectURL(await r.blob()); im.onload = () => URL.revokeObjectURL(im.src); im.hidden = false; } } }
     catch (x) { if (box === me) { if (c.game_id === "wow_forever") { $(".cp-in", box).innerHTML = body({ name: c.name, level: c.level, class: c.class, race: c.race, region: c.region, realm: wowRealm(c), game_id: "wow_forever", armory_unavailable: true, gear: [], stats: [], avatar_src: c.avatar_src }, { ...c, handle }); WOWAV.fill(box, handle); }
       else if (options.deep || x.status === 404) close(); else $(".cp-in", box).innerHTML = `<p class="empty cp-pad">Couldn't load this character.</p>`; } }

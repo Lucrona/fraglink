@@ -68,6 +68,7 @@ async fn web_login_dashboard_and_forms(pool: PgPool) {
         &app,
         axum::http::Request::post("/api/v1/hours/import")
             .header("cookie", format!("fl_session={cookie}"))
+            .header("x-fraglink-csrf", "1")
             .header("content-type", "application/json")
             .body(axum::body::Body::from(
                 r#"{"game_name":"World of Warcraft","minutes":60}"#,
