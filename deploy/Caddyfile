@@ -59,6 +59,16 @@ import /etc/caddy/beta-gate.caddy
 	}
 }
 
+# The built pages keep the "Private preview" strip only on beta, with a template condition
+# (apps/site-web/layout.html). Import this ONLY where Caddy serves our own site files, never
+# next to reverse_proxy: the server's pages carry people's names, and it evaluates the same
+# condition itself.
+(beta_strip) {
+	templates {
+		mime text/html
+	}
+}
+
 # Access log for update downloads only (everything else is skipped).
 (updates_log) {
 	@not_updates not path /updates/*
@@ -118,8 +128,8 @@ playfraglink.com {
 	}
 	# the server also answers the sitemap, the profile page (/u/*: u.html from the site files
 	# with that profile's robots, canonical and preview tags; see apps/server/src/seo.rs),
-	# and public game pages (/games/<slug>; /games itself stays a static file).
-	@server path /api/* /icons/* /pair /auth/* /web/* /logout /sitemap.xml /sitemaps/* /u/* /games/*
+	# and the Games list and public game pages (/games, /games/<slug>).
+	@server path /api/* /icons/* /pair /auth/* /web/* /logout /sitemap.xml /sitemaps/* /u/* /games /games/*
 	handle @server {
 		reverse_proxy 127.0.0.1:8787 {
 			header_up X-Real-IP {vars.fraglink_real_ip}
@@ -160,6 +170,7 @@ playfraglink.com {
 		root * /var/www/fraglink-beta
 		rewrite * /admin.html
 		header Cache-Control "no-store"
+		import beta_strip
 		file_server {
 			status 404
 		}
@@ -168,6 +179,7 @@ playfraglink.com {
 		root * /var/www/fraglink-beta
 		rewrite * /news.html
 		header Cache-Control "no-cache"
+		import beta_strip
 		file_server
 	}
 	handle {
@@ -176,11 +188,13 @@ playfraglink.com {
 		header Cache-Control "no-cache"
 		header /assets/* Cache-Control "public, max-age=86400"
 		header /flags/* Cache-Control "public, max-age=604800"
+		import beta_strip
 		file_server
 	}
 	handle_errors {
 		root * /var/www/fraglink-beta
 		rewrite * /404.html
+		import beta_strip
 		file_server
 	}
 	import updates_log updates-https.log
@@ -230,6 +244,7 @@ Disallow: /
 		root * /var/www/fraglink-beta
 		rewrite * /admin.html
 		header Cache-Control "no-store"
+		import beta_strip
 		file_server {
 			status 404
 		}
@@ -238,18 +253,21 @@ Disallow: /
 		root * /var/www/fraglink-beta
 		rewrite * /u.html
 		header Cache-Control "no-cache"
+		import beta_strip
 		file_server
 	}
 	handle /games/* {
 		root * /var/www/fraglink-beta
 		rewrite * /games-one.html
 		header Cache-Control "no-cache"
+		import beta_strip
 		file_server
 	}
 	handle /news/* {
 		root * /var/www/fraglink-beta
 		rewrite * /news.html
 		header Cache-Control "no-cache"
+		import beta_strip
 		file_server
 	}
 	handle {
@@ -258,11 +276,13 @@ Disallow: /
 		header Cache-Control "no-cache"
 		header /assets/* Cache-Control "public, max-age=86400"
 		header /flags/* Cache-Control "public, max-age=604800"
+		import beta_strip
 		file_server
 	}
 	handle_errors {
 		root * /var/www/fraglink-beta
 		rewrite * /404.html
+		import beta_strip
 		file_server
 	}
 }

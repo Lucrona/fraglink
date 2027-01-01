@@ -64,6 +64,7 @@ pub mod realms;
 pub mod retire;
 pub mod seo;
 pub mod sig;
+pub mod ssr;
 pub mod status;
 pub mod steam;
 pub mod steam_remap;
@@ -120,6 +121,9 @@ pub struct AppState {
     pub games_tab: Arc<std::sync::Mutex<Option<(std::time::Instant, serde_json::Value)>>>,
     /// Built `GET /api/v1/games/catalogue` body (JSON + gzip + ETag), 5 minutes.
     pub catalogue_cache: Arc<Mutex<Option<crate::game_history::CatalogueCache>>>,
+    /// The cached catalogue body read back into rows, keyed by its ETag, for the
+    /// server-rendered `/games` list and games sitemap.
+    pub(crate) catalogue_rows: Arc<Mutex<Option<crate::game_history::CachedRows>>>,
     /// Last public supported-game count, filled with the catalogue cache.
     pub catalogue_count: Arc<Mutex<Option<(std::time::Instant, i64)>>>,
     /// One catalogue rebuild at a time.
@@ -167,6 +171,7 @@ impl AppState {
             home_public_gen: Arc::new(AtomicU64::new(0)),
             games_tab: Arc::new(std::sync::Mutex::new(None)),
             catalogue_cache: Arc::new(Mutex::new(None)),
+            catalogue_rows: Arc::new(Mutex::new(None)),
             catalogue_count: Arc::new(Mutex::new(None)),
             catalogue_build: Arc::new(tokio::sync::Mutex::new(())),
             catalogue_gen: Arc::new(AtomicU64::new(0)),

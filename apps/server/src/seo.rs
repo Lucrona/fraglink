@@ -1,5 +1,6 @@
 //! Search engines: the sitemap (an index plus paged files) and the profile page HTML with
-//! per-profile robots, canonical and preview tags.
+//! per-profile robots, canonical and preview tags, and (for indexable profiles) the
+//! content a signed-out visitor sees (see [`crate::ssr`]).
 //!
 //! Only profiles that are public (adults, or under-18s who switched their profile to public
 //! themselves), not test accounts, not banned, deleted, leaving or under age review, are ever
@@ -7,7 +8,7 @@
 //! Test, unknown, deleted and leaving accounts answer 404 exactly like an unknown name, so the
 //! page never tells anyone a hidden account exists.
 
-use crate::web::esc;
+use crate::ssr::esc;
 use crate::AppState;
 use axum::extract::{Path, State};
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -18,6 +19,8 @@ use serde_json::Value;
 
 /// Profiles per sitemap file (the protocol allows 50,000).
 pub const PROFILES_PER_FILE: i64 = 5000;
+/// Games per sitemap file (the protocol's limit).
+pub const GAMES_PER_FILE: usize = 50_000;
 /// The public pages in the sitemap (path on the canonical site).
 pub const PAGES: &[&str] = &[
     "/",
@@ -40,6 +43,7 @@ macro_rules! indexable {
          AND u.delete_after IS NULL AND u.age_review_at IS NULL"
     };
 }
+pub(crate) use indexable;
 const SEO_START: &str = "<!--seo-->";
 const SEO_END: &str = "<!--/seo-->";
 
@@ -80,12 +84,38 @@ async fn profile_count(st: &AppState) -> Result<i64, crate::error::AppError> {
     )
 }
 
+/// Slugs of the game pages search engines may index: the public Games list (no 18+).
+async fn game_slugs(st: &AppState) -> Result<Vec<String>, crate::error::AppError> {
+    let rows = crate::game_history::public_rows(st).await?;
+    // asked fresh, as the list may have been built before a game was flagged
+    let adult = crate::game_flags::adult_ids(st).await?;
+    Ok(rows
+        .iter()
+        .filter(|g| !adult.contains(&g.id))
+        .map(|g| g.slug.clone())
+        .collect())
+}
+
+/// The names of the games sitemap files for `n` games.
+fn game_files(n: usize) -> Vec<String> {
+    match n {
+        0 => vec![],
+        n if n <= GAMES_PER_FILE => vec!["games.xml".into()],
+        n => (1..=n.div_ceil(GAMES_PER_FILE))
+            .map(|i| format!("games-{i}.xml"))
+            .collect(),
+    }
+}
+
 async fn index(State(st): State<AppState>) -> Result<Response, crate::error::AppError> {
     let n = profile_count(&st).await?;
     let files = (n + PROFILES_PER_FILE - 1) / PROFILES_PER_FILE;
     let b = base(&st);
     let mut s = String::from("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<sitemapindex xmlns=\"http://www.sitemaps.org/schemas/sitemap/0.9\">\n");
     s += &format!("<sitemap><loc>{b}/sitemaps/pages.xml</loc></sitemap>\n");
+    for f in game_files(game_slugs(&st).await?.len()) {
+        s += &format!("<sitemap><loc>{b}/sitemaps/{f}</loc></sitemap>\n");
+    }
     for i in 1..=files {
         s += &format!("<sitemap><loc>{b}/sitemaps/profiles-{i}.xml</loc></sitemap>\n");
     }
@@ -103,6 +133,20 @@ async fn file(
         let mut s = String::from(head);
         for p in PAGES {
             s += &format!("<url><loc>{b}{p}</loc></url>\n");
+        }
+        return Ok(xml(s + "</urlset>\n"));
+    }
+    if file.starts_with("games") {
+        let slugs = game_slugs(&st).await?;
+        let Some(i) = game_files(slugs.len()).iter().position(|f| *f == file) else {
+            return Ok(StatusCode::NOT_FOUND.into_response());
+        };
+        let mut s = String::from(head);
+        for slug in slugs.iter().skip(i * GAMES_PER_FILE).take(GAMES_PER_FILE) {
+            s += &format!(
+                "<url><loc>{b}/games/{}</loc></url>\n",
+                esc(&crate::ssr::segment(slug))
+            );
         }
         return Ok(xml(s + "</urlset>\n"));
     }
@@ -192,16 +236,68 @@ pub fn profile_head(base: &str, seo: &ProfileSeo) -> String {
                  <meta property=\"og:title\" content=\"{t}\">\n<meta property=\"og:description\" content=\"{d}\">\n\
                  <meta property=\"og:url\" content=\"{u}\">\n<meta property=\"og:image\" content=\"{base}/assets/og-card.png\">\n\
                  <meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n\
-                 <meta name=\"twitter:card\" content=\"summary_large_image\">",
+                 {tw}",
                 t = esc(&title),
                 d = esc(&desc),
                 u = esc(&url),
+                tw = crate::ssr::twitter(&title, &desc, &format!("{base}/assets/og-card.png")),
             )
         }
-        _ => "<title>Profile · Fraglink</title>\n<meta name=\"robots\" content=\"noindex\">\n\
-              <meta name=\"description\" content=\"Time well played. Fraglink is a lightweight gaming tracker for Windows.\">"
-            .to_string(),
+        _ => {
+            let (title, desc) = (
+                "Profile · Fraglink",
+                "Time well played. Fraglink is a lightweight gaming tracker for Windows.",
+            );
+            format!(
+                "<title>{title}</title>\n<meta name=\"robots\" content=\"noindex\">\n\
+                 <meta name=\"description\" content=\"{desc}\">\n\
+                 <meta property=\"og:title\" content=\"{title}\"><meta property=\"og:description\" content=\"{desc}\">{}",
+                crate::ssr::social(base, title, desc)
+            )
+        }
     }
+}
+
+/// What an indexable profile's overview says in its HTML.
+async fn profile_block(
+    st: &AppState,
+    handle: &str,
+) -> Result<Option<String>, crate::error::AppError> {
+    let Some(p) = crate::profile::public_summary(st, handle).await? else {
+        return Ok(None);
+    };
+    let name = esc(&p.display_name);
+    let since = p
+        .member_since
+        .with_timezone(&crate::week::parse_tz(&st.cfg.public_week_tz));
+    let mut out = format!(
+        "<h1>{name} (@{h})</h1><p>{name}'s gaming profile on Fraglink.</p><dl><dt>Member since</dt><dd><time datetime=\"{iso}\">{day}</time></dd>",
+        h = esc(&p.handle),
+        iso = since.format("%Y-%m-%d"),
+        day = since.format("%-d %B %Y"),
+    );
+    let Some(games) = p.games else {
+        return Ok(Some(out + "</dl>"));
+    };
+    out += &format!(
+        "<dt>Total time played</dt><dd>{}</dd></dl>",
+        crate::ssr::time(games.total_min)
+    );
+    if !games.top.is_empty() {
+        let ids: Vec<&str> = games.top.iter().map(|g| g.0.as_str()).collect();
+        let slugs = crate::game_pages::page_slugs(st, &ids).await?;
+        out += "<h2>Most played games</h2><ol>";
+        for ((_, game, minutes), slug) in games.top.iter().zip(slugs) {
+            let game = esc(game);
+            let game = match slug {
+                Some(s) => format!("<a href=\"/games/{}\">{game}</a>", crate::ssr::segment(&s)),
+                None => game,
+            };
+            out += &format!("<li>{game}: {}</li>", crate::ssr::time(*minutes));
+        }
+        out += "</ol>";
+    }
+    Ok(Some(out))
 }
 
 /// Stable character links contain a Fraglink UUID, not a mutable character name.
@@ -257,7 +353,7 @@ fn character_head(base: &str, handle: &str, c: &Value) -> String {
     } else {
         format!("{base}/assets/og-card.png")
     };
-    format!("<title>{t}</title><meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"{d}\">\n<link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"profile\"><meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\"><meta property=\"og:image\" content=\"{i}\"><meta name=\"twitter:card\" content=\"summary_large_image\">",t=esc(&title),d=esc(&desc),u=esc(&url),i=esc(&image))
+    format!("<title>{t}</title><meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"{d}\">\n<link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"profile\"><meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\"><meta property=\"og:image\" content=\"{i}\">{tw}",t=esc(&title),d=esc(&desc),u=esc(&url),i=esc(&image),tw=crate::ssr::twitter(&title,&desc,&image))
 }
 
 fn profile_subpath_ok(rest: &str) -> bool {
@@ -316,6 +412,7 @@ async fn profile_page(
 ) -> Response {
     if !profile_subpath_ok(&rest) {
         let page = std::fs::read_to_string(st.cfg.site_dir.join("404.html"))
+            .map(|p| crate::ssr::for_host(p, &headers))
             .unwrap_or_else(|_| "Not found".into());
         let mut r = (
             StatusCode::NOT_FOUND,
@@ -372,17 +469,28 @@ async fn profile_page(
         seo = ProfileSeo::NoIndex;
     }
     let page = match std::fs::read_to_string(st.cfg.site_dir.join("u.html")) {
-        Ok(p) => p,
+        Ok(p) => crate::ssr::for_host(p, &headers),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let mut head = character_head.unwrap_or_else(|| profile_head(base(&st), &seo));
     head.push_str(preload.as_deref().unwrap_or(""));
-    let html = match (page.find(SEO_START), page.find(SEO_END)) {
+    let mut html = match (page.find(SEO_START), page.find(SEO_END)) {
         (Some(a), Some(z)) if a < z => {
             format!("{}{head}{}", &page[..a], &page[z + SEO_END.len()..])
         }
         _ => page,
     };
+    // `seo` is Index only for the overview. In maintenance the profile API is closed, so
+    // the page says nothing either.
+    if let ProfileSeo::Index { handle, .. } = &seo {
+        if !crate::features::on(&st, "maintenance").await && crate::ssr::allowed(&st, &headers) {
+            match profile_block(&st, handle).await {
+                Ok(Some(inner)) => html = crate::ssr::insert(html, "<div id=\"profile\">", &inner),
+                Ok(None) => {}
+                Err(e) => tracing::warn!("profile page content: {}", e.message),
+            }
+        }
+    }
     let status = match seo {
         ProfileSeo::Missing => StatusCode::NOT_FOUND,
         _ => StatusCode::OK,

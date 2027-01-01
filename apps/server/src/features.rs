@@ -321,6 +321,7 @@ fn open_in_maintenance(path: &str) -> bool {
         || path.starts_with("/api/v1/art/")
         || path.starts_with("/icons/")
         || path.starts_with("/u/")
+        || path == "/games"
         || path.starts_with("/games/")
 }
 
