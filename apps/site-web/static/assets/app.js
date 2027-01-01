@@ -3056,8 +3056,11 @@ pages.profile = async () => {
 
     const friendStatus = f => {
       if (f.game_name) {
-        const ico = f.game_id ? iconLink(f.game_id, f.game_name) : `<span class="gi" title="${esc(f.game_name)}">${initial(f.game_name)}</span>`;
-        return `<div class="gm-st">${ico}${friendGameHtml(f.game_id, f.game_name)}</div>`;
+        // a listed game is already an icon and a link; only plain text needs the icon added
+        const game = friendGameHtml(f.game_id, f.game_name);
+        if (game.startsWith("<a ")) return `<div class="gm-st">${game}</div>`;
+        const ico = f.game_id ? icon(f.game_id, f.game_name) : `<span class="gi" title="${esc(f.game_name)}">${initial(f.game_name)}</span>`;
+        return `<div class="gm-st">${ico}${game}</div>`;
       }
       const listen = f.status !== "offline" ? listenOf(f) : "";
       if (listen) return `<div class="gm-st listen" role="img" aria-label="${esc("Listening to " + listen)}" title="${esc(listen)}">${spotifyIco()}<span class="gn">${esc(listen)}</span></div>`;
