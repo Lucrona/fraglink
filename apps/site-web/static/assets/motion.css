@@ -1,6 +1,6 @@
 /* Motion, every width. Only transform and opacity move (plus the row hover colour), so nothing
    shifts the layout. Reduced motion gets none of it: everything is simply in its final state.
-   app.js adds .fx-grow and <fx-num> on the first look at a page only. */
+   app.js holds groups at zero until they first scroll into view, once per page view. */
 fx-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 fx-digits{white-space:nowrap}
 
@@ -17,7 +17,7 @@ fx-digits{white-space:nowrap}
 
   /* bars grow from zero, 60 ms apart */
   .fx-grow .bars .b{transform-origin:50% 100%;animation:fx-grow-y 700ms cubic-bezier(.2,.7,.3,1) backwards;animation-delay:0ms}
-  .fx-grow .hb i,.fx-grow .msbar i{transform-origin:0 50%;animation:fx-grow-x 700ms cubic-bezier(.2,.7,.3,1) backwards;animation-delay:var(--fx-delay,0ms)}
+  .fx-grow .hb i,:is(.fx-grow .msbar,.fx-grow.msbar) i{transform-origin:0 50%;animation:fx-grow-x 700ms cubic-bezier(.2,.7,.3,1) backwards;animation-delay:var(--fx-delay,0ms)}
   .fx-grow .bars .d:nth-child(2) .b,.fx-grow :is(tr,.mpr):nth-of-type(2) .hb i{animation-delay:60ms}
   .fx-grow .bars .d:nth-child(3) .b,.fx-grow :is(tr,.mpr):nth-of-type(3) .hb i{animation-delay:120ms}
   .fx-grow .bars .d:nth-child(4) .b,.fx-grow :is(tr,.mpr):nth-of-type(4) .hb i{animation-delay:180ms}
@@ -69,6 +69,11 @@ fx-digits{white-space:nowrap}
 @media (prefers-reduced-motion:no-preference){
   .save-spinner{animation:fx-spin 700ms linear infinite}
   @keyframes fx-spin{to{transform:rotate(360deg)}}
+}
+@media screen and (prefers-reduced-motion:no-preference){
+  .fx-wait .bars .b{transform-origin:50% 100%;transform:scaleY(0)}
+  .fx-wait .hb i,:is(.fx-wait .msbar,.fx-wait.msbar) i{transform-origin:0 50%;transform:scaleX(0)}
+  fx-num.fx-wait fx-d{animation:none;transform:translateY(.8em) scale(.85);opacity:0}
 }
 @media (prefers-reduced-motion:reduce){
   .fx-tick::before,.fx-tick::after,button.fx-shake,.save-spinner{animation:none!important}

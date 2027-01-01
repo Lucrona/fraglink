@@ -1090,7 +1090,6 @@ function showSaved(el, msg) {
 /* Opening animations run once per page view, including reloads and returning to a page.
    Live refreshes of the same page never start them again. */
 const introSeen = new Set();
-let introStops = [];
 function firstLook(key) {
   if (introSeen.has(key)) return false;
   introSeen.add(key);
@@ -1098,67 +1097,131 @@ function firstLook(key) {
 }
 /* Digits slide up one by one, over about 800 ms. Screen readers get the final value all along. */
 function popIn(el) {
-  if (!motionOk() || !el.isConnected) return;
+  if (!motionOk() || !el.isConnected) return null;
   const text = el.firstChild;
-  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return;
+  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return null;
   const chars = Array.from(text.nodeValue), step = Math.min(100, 440 / Math.max(1, chars.length - 1));
   const box = document.createElement("fx-num");
+  box.classList.add("fx-wait");
   box.innerHTML = `<fx-sr>${esc(text.nodeValue)}</fx-sr><fx-digits aria-hidden="true">${chars.map((c, i) => `<fx-d style="animation-delay:${Math.round(i * step)}ms">${esc(c)}</fx-d>`).join("")}</fx-digits>`;
   el.replaceChild(box, text);
-  setTimeout(() => { if (box.parentNode === el) el.replaceChild(text, box); }, 840);
-}
-function growBars(container) {
-  if (!container || !motionOk()) return;
-  const bars = $$(".bars .b,.hb i,.msbar i", container);
-  if (!bars.length) return;
-  container.classList.add("fx-grow");
-  setTimeout(() => container.classList.remove("fx-grow"), 700 + 60 * 12 + 100);
+  const cancel = () => { if (box.parentNode === el) el.replaceChild(text, box); };
+  return {
+    cancel,
+    start() {
+      if (box.parentNode !== el) return;
+      box.classList.remove("fx-wait");
+      setTimeout(cancel, 840);
+    }
+  };
 }
 /* Wait until each chart or number is on screen. Groups are the containers from the first draw,
    so content that a live refresh replaces later appears without animating. */
+const introPending = new Set();
+let introMutations = null;
+function pruneIntros() {
+  introPending.forEach(stop => stop.prune());
+}
 function intro(root, key, totals) {
   if (!root || !motionOk() || !firstLook(key)) return;
+  if (!("IntersectionObserver" in window)) return;
   const items = new Map();
-  if (totals) $$(totals, root).forEach(el => items.set(el, () => popIn(el)));
+  if (totals) $$(totals, root).forEach(el => {
+    const digits = popIn(el);
+    if (digits) items.set(el, digits);
+  });
   const groups = new Set();
   $$(".bars .b,.hb i,.msbar i", root).forEach(bar => {
-    let group = bar.closest(".bars,table,.mss,.msbar,.card,section") || bar.parentElement;
-    // The chart animation selector expects fx-grow above .bars.
-    if (group.matches(".bars")) group = group.parentElement || group;
+    let group = bar.closest(".bars,table,.mss,.msbar,.nextms,.mpr,.card,section") || bar.parentElement;
+    // Observe an unscaled container above the bars themselves.
+    if (group.matches(".bars,.mpr")) group = group.parentElement || group;
     groups.add(group);
   });
-  // A big table can extend beyond the screen; observe its first visible rows instead.
+  const addBars = (el, delay = null) => {
+    el.classList.add("fx-wait");
+    items.set(el, {
+      cancel: () => el.classList.remove("fx-wait"),
+      start: () => {
+        if (delay !== null) $$(".hb i", el).forEach(bar => bar.style.setProperty("--fx-delay", delay + "ms"));
+        el.classList.remove("fx-wait");
+        el.classList.add("fx-grow");
+        setTimeout(() => el.classList.remove("fx-grow"), 700 + (delay === null ? 720 : delay) + 100);
+      }
+    });
+  };
+  // A big table can extend beyond the screen; observe its rows separately for phones.
   groups.forEach(group => {
     if (group.matches("table")) {
       const rows = Array.from(group.querySelectorAll("tbody tr")).filter(row => row.querySelector(".hb i"));
-      rows.forEach((row, i) => items.set(row, () => {
-        if (!motionOk()) return;
-        row.classList.add("fx-grow");
-        $$(".hb i", row).forEach(bar => bar.style.setProperty("--fx-delay", Math.min(i, 12) * 60 + "ms"));
-        setTimeout(() => row.classList.remove("fx-grow"), 700 + Math.min(i, 12) * 60 + 100);
-      }));
-    } else items.set(group, () => growBars(group));
+      rows.forEach((row, i) => addBars(row, Math.min(i, 12) * 60));
+    } else addBars(group);
   });
-  if (!("IntersectionObserver" in window)) {
-    items.forEach(run => run());
+  if (!items.size) return;
+  let observer;
+  const drop = el => {
+    observer.unobserve(el);
+    items.delete(el);
+  };
+  const stop = () => {
+    observer.disconnect();
+    items.forEach(item => item.cancel());
+    items.clear();
+    introPending.delete(stop);
+    if (!introPending.size && introMutations) {
+      introMutations.disconnect();
+      introMutations = null;
+    }
+  };
+  try {
+    observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        const el = entry.target, item = items.get(el);
+        if (!item) return;
+        if (!el.isConnected) {
+          drop(el);
+          item.cancel();
+        } else if (entry.isIntersecting && (entry.intersectionRatio >= 0.3 ||
+            (entry.rootBounds && entry.boundingClientRect.height > entry.rootBounds.height &&
+             entry.intersectionRect.height >= entry.rootBounds.height * 0.3))) {
+          drop(el);
+          if (motionOk()) item.start(); else item.cancel();
+        }
+      });
+      if (!items.size) stop();
+    }, { threshold: [0, 0.1, 0.2, 0.3] });
+  } catch (e) {
+    items.forEach(item => item.cancel());
     return;
   }
-  const observer = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      const run = items.get(entry.target);
-      observer.unobserve(entry.target);
-      items.delete(entry.target);
-      if (run && motionOk()) run();
+  stop.prune = () => {
+    items.forEach((item, el) => {
+      if (!el.isConnected) {
+        drop(el);
+        item.cancel();
+      }
     });
-  }, { threshold: 0.15 });
-  items.forEach((run, el) => observer.observe(el));
-  introStops.push(() => { observer.disconnect(); items.clear(); });
+    if (!items.size) stop();
+  };
+  introPending.add(stop);
+  items.forEach((item, el) => observer.observe(el));
+  if (!introMutations && "MutationObserver" in window) {
+    introMutations = new MutationObserver(records => {
+      if (records.some(record => record.removedNodes.length)) pruneIntros();
+    });
+    introMutations.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  }
+  stop.prune();
 }
+const reducedIntro = matchMedia("(prefers-reduced-motion: reduce)");
+if (reducedIntro.addEventListener) reducedIntro.addEventListener("change", e => {
+  if (e.matches) Array.from(introPending).forEach(stop => stop());
+});
+window.addEventListener("pagehide", () => {
+  Array.from(introPending).forEach(stop => stop());
+});
 window.addEventListener("pageshow", e => {
   if (!e.persisted) return;
-  introStops.forEach(stop => stop());
-  introStops = [];
+  Array.from(introPending).forEach(stop => stop());
   introSeen.clear();
   introReplays.forEach(run => run());
 });
