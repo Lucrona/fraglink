@@ -457,12 +457,21 @@ test('a hidden main game does not stay in the banner', async () => {
   assert.equal(h.art(), HERO);
 });
 
-test('quitting a main game that is still listed keeps its art; a failed or late check does not bring one back', async () => {
+test('quitting the main game shows the default art until it is confirmed still listed', async () => {
   const h = follower(), banner = h.start(playing('a'), { game_id: 'a' });
   banner.show({ status: 'online' });
+  assert.equal(h.art(), HERO, 'it may have been hidden while being played');
+  banner.show({ status: 'online' });
+  assert.equal(h.art(), HERO, 'and stays off while the check hangs');
+  assert.equal(h.asks.length, 1);
   await h.answer([{ game_id: 'a' }]);
   assert.equal(h.art(), 'url(/art/a)');
-  assert.equal(h.writes, 0);
+
+  banner.show(playing('a'));
+  banner.show({ status: 'online' });
+  h.queue.shift().no(new Error('gone'));
+  await tick();
+  assert.equal(h.art(), HERO, 'a failed check keeps the default art');
 
   banner.show(playing('a'));
   banner.show({ status: 'online' });
@@ -473,7 +482,7 @@ test('quitting a main game that is still listed keeps its art; a failed or late 
   await tick();
   old.ok({ games: [{ game_id: 'a' }] });
   await tick();
-  assert.equal(h.art(), HERO);
+  assert.equal(h.art(), HERO, 'a superseded answer does not bring it back');
 });
 
 test('revoked access shows the default art, unlike going offline', async () => {

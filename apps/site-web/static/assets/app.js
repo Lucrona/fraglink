@@ -328,9 +328,9 @@ function syncPlayedCells(root, pres) {
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
-   header may have just been hidden, and so may the main game meanwhile, so falling back from live
-   art asks what is still listed. Until the answer it shows the default art, unless the main game's
-   art is what's already on screen.
+   header may have just been hidden, and so may the main game meanwhile, even if they are the same
+   game, so every fallback from live art shows the default art until it has asked what is still
+   listed.
    No presence at all (private or blocked, unlike offline) means the default art. */
 function profileBanner(handle, pres, main) {
   let game = liveGame(pres), art = null, drawn = "", asked = 0, revoked = false;
@@ -365,7 +365,7 @@ function profileBanner(handle, pres, main) {
       const was = game;
       game = liveGame(next);
       const left = was && !isUnlisted(was.game_id) && (!game || isUnlisted(game.game_id));
-      if (left && !(main && main.game_id === was.game_id)) main = undefined;
+      if (left) main = undefined;
       // back in view: the main game was forgotten, so ask again
       if (revoked || left) recheck();
       revoked = false;
