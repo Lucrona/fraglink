@@ -11,6 +11,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Gaming Preferences on the website profile: Genres, Usually on, Voice chat and Region, editable in Settings › Account & profile.
 
 ### Improvements
+- Status dots are now the same size and colour across the website.
 - Profile status, the banner art and the Now entries in Recent activity and Games update live.
 - A little more movement on the website: hour totals and bars ease in, menus open from their button, and the green dot pulses while someone is in a game.
 - The links at the bottom of every page are now centred.

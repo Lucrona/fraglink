@@ -6,10 +6,16 @@ html body .favl.fp-avatar{display:flex;overflow:visible}
 html body .fr > .fp-avatar{width:30px;height:30px}
 html body .fr .fp-avatar > .av,html body .fr .fp-avatar > .fa{width:100%;height:100%;box-sizing:border-box}
 body.retro .fr > .fp-avatar,.retro body .fr > .fp-avatar,html body .retro .fr > .fp-avatar{width:32px;height:32px}
-html body .dot.fp-dot{display:inline-block;box-sizing:content-box;width:10px;height:10px;min-width:10px;min-height:10px;flex:none;border:0;border-radius:50%;background:#3DDC84;color:transparent;box-shadow:0 0 0 2px var(--fp-ring);position:relative;vertical-align:middle;font-size:0;line-height:0;z-index:2}
-html body .dot.fp-dot.away{background:#FFB020}
-html body .dot.fp-dot.offline{background:#6B7785}
-html body .fp-avatar > .dot.fp-dot.fp-corner{position:absolute;width:12px;height:12px;min-width:12px;min-height:12px;right:-2px;bottom:-2px}
+:root{--presence-online:#3DDC84;--presence-away:#FFB020;--presence-offline:#6B7785}
+/* One definition for every presence and status dot, including legends. Heading punctuation is excluded. */
+html body[data-page][data-page][data-page][data-page] :is(.sdot,.pd,.sd,.dot:is(.fp-dot,.online,.playing,.away,.offline,.off),.status > span.dot,.hero-status > span.dot,.fa > .dot,.cst .dot,.legend i,.fr-leg .dot,.st-list .dot){display:inline-block;box-sizing:content-box;width:10px;height:10px;min-width:10px;max-width:10px;min-height:10px;max-height:10px;flex:none;padding:0;border:0;border-radius:50%;background:var(--presence-online);color:transparent;box-shadow:none;position:relative;vertical-align:middle;font-size:0;line-height:0}
+html body[data-page][data-page][data-page][data-page] :is(.sdot,.pd,.sd,.dot:is(.fp-dot,.online,.playing,.away,.offline,.off),.status > span.dot,.hero-status > span.dot,.fa > .dot,.cst .dot,.legend i,.fr-leg .dot,.st-list .dot).away{background:var(--presence-away)}
+html body[data-page][data-page][data-page][data-page] :is(.sdot,.pd,.sd,.dot:is(.fp-dot,.online,.playing,.away,.offline,.off),.status > span.dot,.hero-status > span.dot,.fa > .dot,.cst .dot,.legend i,.fr-leg .dot,.st-list .dot):is(.offline,.off){background:var(--presence-offline)}
+html body[data-page][data-page][data-page][data-page] .fp-avatar > .dot.fp-corner,html body[data-page][data-page][data-page][data-page] .fa > .dot,html body[data-page][data-page][data-page][data-page] .favl > .pd{position:absolute;width:12px;height:12px;min-width:12px;max-width:12px;min-height:12px;max-height:12px;box-shadow:0 0 0 2px var(--fp-ring);right:-2px;bottom:-2px;z-index:2}
+html body[data-page][data-page][data-page][data-page] .status.listen .sdot{display:none}
+html body[data-page][data-page][data-page][data-page] .st-list li .dot{background:var(--presence-offline)}
+html body[data-page][data-page][data-page][data-page] .st-list li.up .dot{background:var(--presence-online)}
+html body[data-page][data-page][data-page][data-page] .st-list li.down .dot{background:#ff4d4d}
 html body .profile .flist .fp-text,html body .profile .fr.pfr .fp-phone{font-size:14px;font-weight:400;min-width:0;overflow-wrap:anywhere}
 html body .profile .flist .fp-text.off,html body .profile .fr.pfr .fp-phone.off{color:#A7B1BD}
 html body .fp-text > .fgame,html body .fp-phone > .fgame{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}

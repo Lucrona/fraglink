@@ -265,7 +265,6 @@ footer .sp{margin-left:auto;color:#8E9094;font-size:13px}
 .pinfo h1 small{font-family:"Fraglink Mono";font-size:14px;color:#B3B5B8;margin-left:8px;letter-spacing:.02em;font-weight:400}
 .status{margin-top:12px;display:flex;align-items:center;gap:9px;font-size:15px;line-height:1.3}
 .status.play{color:#F1F0ED}
-.status .sdot{width:9px;height:9px;border-radius:50%;background:#3FBF5A;flex:none}
 .status b{font-weight:600}
 .pinfo .meta{margin-top:7px;font-size:13.5px;color:#C4C6C8}
 .links{display:flex;gap:8px;margin-top:14px;flex-wrap:wrap}
@@ -413,7 +412,6 @@ table.ct th.bar,table.ct td.bar{width:220px}
 table.ct td.rk{width:46px;font-family:"Fraglink Mono";font-size:13px;color:var(--mu2);padding-right:0}
 .legend{display:flex;gap:12px;margin-left:auto;font-size:13px;color:#B3B5B8}
 .legend span{display:flex;align-items:center;gap:5px}
-.legend i{width:8px;height:8px;border-radius:50%;display:inline-block}
 .ch .legend + .more{margin-left:16px}
 
 .feed .fi{display:grid;grid-template-columns:32px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 16px;border-bottom:1px solid var(--line)}
@@ -461,7 +459,6 @@ table.ct td.rk{width:46px;font-family:"Fraglink Mono";font-size:13px;color:var(-
 .crumb2{padding:16px 0 0;font-size:13px;color:#9A9CA0}
 .crumb2 a{color:#B5D6F2}
 .crumb2 span{margin:0 6px;color:#7f8287}
-.sdot{width:8px;height:8px;border-radius:50%;background:#3FBF5A;display:inline-block;flex:none}
 .appstat{margin-top:12px;padding-top:10px;border-top:1px solid var(--line);display:flex;align-items:center;gap:8px;font-size:13px;color:#C4C6C8}
 .appstat b{font-weight:500;color:var(--tx)}
 .appstat .trk{margin-left:auto;color:#8FD19E;font-size:13px}
@@ -482,7 +479,6 @@ table.gt td.bar .hb{background:rgba(255,255,255,.06)}
 .pright{display:flex;flex-direction:column;align-items:flex-end;gap:14px}
 .pacts{display:flex;gap:8px}
 .pacts .btn{height:34px}
-.status .sdot{background:#3FBF5A}
 
 table.gt .hb, table.ct .hb, .gl .hb{height:8px;background:rgba(255,255,255,.08)}
 table.gt .hb i{background:#8b8e94}
@@ -542,17 +538,11 @@ table.gt th.bar{font-weight:500}
 .ch .pills + .btn{margin-left:10px}
 .friends .fi{grid-template-columns:36px minmax(0,1fr) auto;padding:10px 16px}
 .friends .favl{width:36px;height:36px;font-size:15px}
-.favl .pd{position:absolute;right:-3px;bottom:-3px;width:11px;height:11px;border-radius:50%;border:2px solid #15171b}
-.pd.away{background:#D6B36A}
-.pd.off{background:#5c5f64}
-.pd.on{background:#3FBF5A}
-.pd.game{background:#FF9418}
 .friends .when{font-size:13px;color:#B3B5B8}
 .yw .in{grid-template-columns:380px minmax(0,1fr) 320px}
 .yw .nm .go{white-space:nowrap}
 .yw a.nm{white-space:nowrap}
 .userpill .pav{width:28px;height:28px;border-radius:2px;background:#3d424a;display:flex;align-items:center;justify-content:center;font-family:"Space Grotesk";font-weight:500;font-size:14px;color:#fff}
-.sdot.off{background:#6a6d72}
 .appstat .trk.off{color:#B3B5B8}
 
 /* onboarding */

@@ -45,8 +45,11 @@ test('polish pass removes duplicate copy and keeps profile status and rank styli
   assert.match(css, /\.hero \.hl\{[^}]*background:none/);
   assert.match(css, /\.art-panel \.nums b span\{[^}]*font-size:24px/);
   assert.match(css, /\.art-panel \.nums small\{[^}]*font-size:14px/);
-  assert.match(css, /\.status \.dot/);
-  assert.match(css, /#22C55E/);
+  const shared = fs.readFileSync(path.join(root, 'static', 'assets', 'readable.css'), 'utf8');
+  assert.match(shared, /\.hero-status > span\.dot/);
+  assert.match(shared, /width:10px;height:10px/);
+  assert.match(shared, /width:12px;height:12px/);
+  assert.match(shared, /--presence-online:#3DDC84;--presence-away:#FFB020;--presence-offline:#6B7785/);
   assert.match(css, /#F59E0B/);
   assert.match(css, /\.mss \.msbar/);
 });
