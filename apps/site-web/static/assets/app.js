@@ -262,6 +262,113 @@ function presenceLine(p, withDur) {
   const s = p.status === "away" ? "Away" : "Online";
   return { html: `<span class="st-txt">${s}</span>`, title: s, kind: p.status };
 }
+/* The profile header's status line. */
+function heroStatus(pres) {
+  const line = presenceLine(pres, true);
+  return { line, cls: `status hero-status${line.kind === "listen" ? " listen" : ""}`, title: line.title, html: presenceMark(line, pres) + presenceHtml(line) };
+}
+/* Keeps that line current while the profile is open; nothing else on the page is redrawn.
+   What it shows always comes from /presence, which follows the profile's privacy rules (the
+   friends list doesn't apply all of them). For a friend, the live friends socket says when to
+   ask, with a slow check behind it; everyone else asks every 30 s while the tab is visible. */
+const STATUS_TICK_MS = 30000, STATUS_FRIEND_MS = 300000, STATUS_HUNG_MS = 30000;
+let statusWatchStop = null;
+// the socket's hello and /friends order their keys differently
+const presenceSig = p => JSON.stringify(p || null, (k, v) => v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort()) : v);
+function watchProfileStatus(root, p) {
+  if (statusWatchStop) statusWatchStop();
+  const el = $(".pinfo .hero-status", root);
+  if (!el || !p.presence) return;
+  const owner = token(), friend = !!owner && p.relation === "friend";
+  const path = "/users/" + encodeURIComponent(p.handle) + "/presence";
+  let pres = p.presence, shown = heroStatus(pres).html, fetched = Date.now(), wait = 0;
+  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen;
+  const here = () => token() === owner && el.isConnected && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase());
+  const pause = () => { clearTimeout(timer); timer = 0; };
+  let width = innerWidth; // a new width wraps differently, so measure afresh
+  const onResize = () => { if (innerWidth !== width) { width = innerWidth; el.style.minHeight = ""; } };
+  addEventListener("resize", onResize);
+  const stop = () => {
+    stopped = true;
+    pause();
+    document.removeEventListener("visibilitychange", onVisible);
+    removeEventListener("pagehide", pause);
+    removeEventListener("pageshow", onVisible);
+    removeEventListener("resize", onResize);
+  };
+  const draw = async () => {
+    const n = seq, next = pres;
+    if (next) await loadIcons([next.game_id]);
+    if (stopped || n !== seq) return;
+    const s = next ? heroStatus(next) : null;
+    if (s && s.html === shown) return;
+    // the line never gets shorter while the page is open, so nothing below it jumps up
+    el.style.minHeight = el.offsetHeight + "px";
+    el.style.visibility = s ? "" : "hidden";
+    if (!s) { el.innerHTML = shown = ""; el.removeAttribute("title"); return; }
+    const focused = el.contains(document.activeElement);
+    el.className = s.cls; el.title = s.title; el.innerHTML = shown = s.html;
+    const link = focused && $("a", el);
+    if (link) link.focus({ preventScroll: true });
+  };
+  const check = async () => {
+    if (stopped) return;
+    if (!here()) return stop();
+    // a change heard while hidden, backing off or mid-request is asked about afterwards
+    if (document.visibilityState !== "visible" || (wait && Date.now() - fetched < wait) || (busySince && Date.now() - busySince < STATUS_HUNG_MS)) { stale = true; return; }
+    stale = false;
+    const n = ++seq;
+    busySince = Date.now();
+    try {
+      const r = await api(path, { keepSession: true });
+      if (stopped || n !== seq || !here()) return;
+      pres = r.presence; fetched = Date.now(); wait = 0;
+      await draw();
+    } catch (e) {
+      if (stopped || n !== seq) return;
+      if (e.status === 401 || e.status === 403 || e.status === 404) { pres = null; await draw(); stop(); }
+      else if (e.status === 429) { fetched = Date.now(); wait = STATUS_FRIEND_MS; }
+    } finally {
+      if (n === seq) { busySince = 0; if (stale && !stopped && !wait && document.visibilityState === "visible") check(); }
+    }
+  };
+  const schedule = () => {
+    pause();
+    if (stopped || document.visibilityState !== "visible") return;
+    timer = setTimeout(async () => {
+      if (!here()) return stop();
+      if (stale || Date.now() - fetched >= (wait || (friend ? STATUS_FRIEND_MS : STATUS_TICK_MS)) - 1000) await check();
+      else await draw(); // the play time counts up in between
+      schedule();
+    }, STATUS_TICK_MS);
+  };
+  const onVisible = () => {
+    if (stopped) return;
+    if (document.visibilityState !== "visible") return pause();
+    if (stale || Date.now() - fetched >= (wait || 5000)) check();
+    schedule();
+  };
+  document.addEventListener("visibilitychange", onVisible);
+  addEventListener("pagehide", pause);
+  addEventListener("pageshow", onVisible);
+  const heard = live => {
+    if (stopped) return;
+    const f = ((live.list && live.list.friends) || []).find(x => x.handle.toLowerCase() === p.handle.toLowerCase());
+    const now = presenceSig(f && f.presence);
+    // the first snapshot only matters if it already differs from what the page loaded with
+    const changed = friendSeen === undefined
+      ? !f || !f.presence || f.presence.status !== (pres && pres.status) || f.presence.game_id !== (pres && pres.game_id)
+      : now !== friendSeen;
+    friendSeen = now;
+    if (changed) check();
+  };
+  if (friend) {
+    onFriendsLive(heard);
+    if (LIVE_FRIENDS.list) heard(LIVE_FRIENDS); // the socket answered before the profile did
+  }
+  schedule();
+  statusWatchStop = stop;
+}
 function genreParts(s) {
   return String(s || "").split(/\s*[,·]\s*/).map(x => shortGenre(x)).filter(Boolean);
 }
@@ -2804,8 +2911,7 @@ pages.profile = async () => {
   else if (p.relation === "friend") actions = `<span class="btn" aria-disabled="true">Friends</span> <button class="btn" type="button" data-share>Share</button>`;
   else if (p.relation === "public" && !token()) actions = `<a class="btn pri" href="/login?next=${encodeURIComponent(location.pathname)}">Add friend</a> <button class="btn" type="button" data-share>Share</button>`;
 
-  const st = pres ? pres.status : null;
-  const line = presenceLine(pres, true);
+  const hero = heroStatus(pres), line = hero.line;
   let sub = pres ? `<span class="status hero-status" title="${esc(line.title)}">${presenceMark(line, pres)}${line.html}</span>` : "";
   if (p.friend_count != null) sub += (sub ? " · " : "") + `${p.friend_count} friend${p.friend_count === 1 ? "" : "s"}`;
   const badges = (p.linked || []).filter(l => BRAND[l.provider]).length ? `<div class="lbadges">${p.linked.filter(l => BRAND[l.provider]).map(l => {
@@ -2826,7 +2932,7 @@ pages.profile = async () => {
     <div class="wrap"><div class="pid">
       <div class="av big">${avatar(p.avatar, 132)}</div>
       <div class="pinfo"><h1><span class="pname"${prevs.length ? ` tabindex="0" data-tip="${esc("Previously known as: " + prevs.join(", "))}"` : ""}>${esc(p.display_name || p.handle)}</span> <small>@${esc(p.handle)}</small></h1>
-        <div class="status hero-status${line.kind === "listen" ? " listen" : ""}" title="${esc(line.title)}">${presenceMark(line, pres)}${presenceHtml(line)}</div>
+        <div class="${hero.cls}" title="${esc(hero.title)}">${hero.html}</div>
         <div class="meta">${[p.member_since ? "Member since " + fullDate.format(new Date(p.member_since)) : "", p.friend_count != null ? p.friend_count + " friend" + (p.friend_count === 1 ? "" : "s") : ""].filter(Boolean).join(" · ")}</div>
         ${links}
       </div>
@@ -3171,6 +3277,7 @@ pages.profile = async () => {
   }
   };
   drawLower();
+  watchProfileStatus(root, p);
   wireConnIcons(root);
   wireProfileMenu(root);
   const onTab = $(".stabs a.on", root);
