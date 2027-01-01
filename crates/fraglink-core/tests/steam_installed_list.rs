@@ -264,3 +264,35 @@ fn dont_track_saved_under_the_old_steam_id_still_holds() {
     e.set_game_excluded(&slug, false, 2).unwrap();
     assert!(!e.detector.excluded_games.contains(&slug));
 }
+
+#[test]
+fn a_saved_path_under_the_old_steam_id_is_kept() {
+    let tmp = tempfile::tempdir().unwrap();
+    let lib = tmp.path();
+    let (appid, slug) = detectable_app(&detector(lib));
+    manifest(lib, appid, "Listed Game", "Listed", Some(4));
+    let det = detector(lib);
+    let old = format!("steam:{appid}");
+    let custom = lib
+        .join("steamapps/common/Listed/Custom.exe")
+        .to_string_lossy()
+        .into_owned();
+    let rows = [GameRow {
+        id: old.clone(),
+        name: "Listed Game".into(),
+        source: "auto".into(),
+        steam_appid: Some(appid),
+        excluded: false,
+        total_seconds: 60,
+        sessions: 1,
+        last_played: None,
+    }];
+    let settings = BTreeMap::from([(format!("game_path:{old}"), custom.clone())]);
+    let mut out = catalog::build(&det.sigs, &det.steam, &det.libs, &rows, &settings);
+    catalog::add_steam_apps(&mut out, &det, &rows, &settings);
+    let out = catalog::merge_dupes(out, &det.overrides);
+    let mine: Vec<_> = out.iter().filter(|e| e.id == slug).collect();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].game_path.as_deref(), Some(custom.as_str()));
+    assert!(!out.iter().any(|e| e.id == old));
+}

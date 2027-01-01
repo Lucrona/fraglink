@@ -182,6 +182,11 @@ pub fn slug(name: &str) -> String {
     s.trim_end_matches('-').chars().take(48).collect()
 }
 
+/// A launcher record id (`ubisoft:...`, `ea:...`), not a manual tag.
+fn is_store_row(id: &str) -> bool {
+    id.contains(':') && !id.starts_with("manual:") && !id.starts_with("steam:")
+}
+
 impl Engine {
     pub fn new(store: Store, env: Box<dyn Environment>, day: DayFn) -> Result<Self> {
         let detector = Detector::new(SignatureDb::builtin(), SteamIndex::default());
@@ -721,8 +726,32 @@ impl Engine {
                 let appid = r
                     .steam_appid
                     .or_else(|| r.id.strip_prefix("steam:").and_then(|a| a.parse().ok()));
+                // a Ubisoft / EA record of the same install, folded in by its folder
+                let same_folder = is_store_row(&r.id) && {
+                    let settings = self.tracker.store.all_settings().unwrap_or_default();
+                    let paths: Vec<String> = ["game_path:", "exe_path:"]
+                        .iter()
+                        .filter_map(|k| settings.get(&format!("{k}{}", r.id)).cloned())
+                        .chain(
+                            det.libs
+                                .games()
+                                .iter()
+                                .filter(|g| g.fallback_id() == r.id)
+                                .map(|g| g.install_dir.clone()),
+                        )
+                        .collect();
+                    det.steam.apps().iter().any(|a| {
+                        det.steam_id(a.appid) == game_id
+                            && paths.iter().any(|p| {
+                                let p = crate::signatures::normalize_path(p);
+                                let p = p.strip_prefix("//?/").unwrap_or(&p).to_string();
+                                format!("{}/", p.trim_end_matches('/')).starts_with(&a.prefix)
+                            })
+                    })
+                };
                 let same = appid.is_some_and(|a| det.steam_id(a) == game_id)
-                    || det.overrides.resolve(&r.id) == game_id;
+                    || det.overrides.resolve(&r.id) == game_id
+                    || same_folder;
                 if same {
                     self.tracker.store.set_game_excluded(&r.id, false)?;
                 }

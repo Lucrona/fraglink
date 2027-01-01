@@ -358,7 +358,6 @@ pub fn add_steam_apps(
             new.installed = true;
             new.source = "steam".into();
             new.steam_appid = Some(app.appid);
-            new.game_path.get_or_insert_with(|| display_dir(&app.dir));
         }
         let mut i = 0;
         while i < out.len() {
@@ -369,6 +368,10 @@ pub fn add_steam_apps(
             } else {
                 i += 1;
             }
+        }
+        // the Steam folder only when neither this id nor a folded old id has a saved path
+        if new.installed && new.source == "steam" && new.game_path.is_none() {
+            new.game_path = Some(display_dir(&app.dir));
         }
         new.excluded |= excluded_before;
         new.can_launch = launch_for(&new, &det.libs).is_some();
