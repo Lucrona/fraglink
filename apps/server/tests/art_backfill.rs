@@ -15,6 +15,11 @@ use std::time::Duration;
 const FOUND: u32 = 9_200_001;
 const MISS: u32 = 9_200_002;
 
+/// The pick SQL counter is process-global and tests run in parallel, so every
+/// test that calls `pick_due`, directly or through the worker, holds this for
+/// its whole body.
+static PICK_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 struct Cdn {
     bodies: Arc<Mutex<HashMap<u32, Vec<u8>>>>,
     base: String,
@@ -126,6 +131,7 @@ async fn wait_status(app: &axum::Router, token: &str, want: &str) -> serde_json:
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn pick_query_count_is_constant_regardless_of_queue_size(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let st = state(pool.clone());
 
     seed_queue(&pool, 50, 40).await;
@@ -154,6 +160,7 @@ async fn pick_query_count_is_constant_regardless_of_queue_size(pool: PgPool) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn staff_start_stops_and_resumes_one_run(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let cdn = start_cdn().await;
     cdn.put(FOUND, banner_png());
     let dir = tempfile::tempdir().unwrap();
@@ -328,6 +335,7 @@ async fn staff_start_stops_and_resumes_one_run(pool: PgPool) {
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
 async fn start_fills_missing_catalogue_games_and_skips_fresh_misses(pool: PgPool) {
+    let _guard = PICK_LOCK.lock().await;
     let cdn = start_cdn().await;
     cdn.put(FOUND, banner_png());
     let dir = tempfile::tempdir().unwrap();
