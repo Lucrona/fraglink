@@ -1965,7 +1965,7 @@ function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
       <div class="side">
         ${appStat}
       </div>` : `<div class="mid"><div class="lbl"><b>Hours per day</b><span>Past 7 days</span></div>
-        <div class="bars">${barsHtml(days, 70)}</div>
+        <div class="bars">${barsHtml(days, 48)}</div>
         <div class="dl7">${(days.length ? days : DOW.map(d => ({ dow: d }))).map(d => `<span class="${dayStamp(d) ? "today" : ""}">${esc((d.dow || "").toUpperCase())}</span>`).join("")}</div>
       </div>
       <div class="side"><div class="lbl"><b>Most played · past 7 days</b><span>You</span></div>
@@ -3338,7 +3338,7 @@ pages.profile = async () => {
     WOWAV.fill(box, p.handle);
   });
   const days = weekDays(p);
-  const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 110)}</div><div class="dl7">${days.map(d => `<span class="${dayStamp(d) ? "today" : ""}">${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`, "week") : "";
+  const weekCard = p.history_visible ? sec("Past 7 days", `<div class="weekbars"><div class="bars">${barsHtml(days, 48)}</div><div class="dl7">${days.map(d => `<span class="${dayStamp(d) ? "today" : ""}">${d.dow}</span>`).join("")}</div></div>`, `<span class="sub2">${esc((p.overall && p.overall.week_label) || "")} · <b class="num">${p.overall && p.overall.tenths_7d != null ? h1(p.overall.tenths_7d) : ""}</b></span>`, "week") : "";
   const pane = ["games", "activity", "friends", "media"].includes(subPath) ? subPath : "overview";
 /* retro:start */
   /* A live section inside the retro layout: styled by the live CSS, not retro.css (css_scope.py). */

@@ -543,13 +543,16 @@ table.achs td:nth-child(2){width:34%}
 .mact .ma-row span{flex:1;min-width:0}.mact .ma-tm{color:#8ea2b8}
 .pbar i{min-width:0}
 .flag,.inset img,.inset .gico{display:inline-block!important}
-/* Miniprofile: the image centred at 1.25x (575 x 125; the PNG is 460 x 100, so it's scaled
-   modestly), then for the owner the embed text and copy rows stacked full width underneath. */
+/* Miniprofile: the image centred at its own 460 x 100 (content-box, so the border doesn't shrink
+   it; narrow screens scale it down), then for the owner the embed text and copy rows stacked full
+   width underneath. */
 .mp{display:block;text-align:center}
+.body.mp{padding:10px}
 .mp .sigprev{display:inline-block;max-width:100%}
-.mp .sigimg,.mp .sigprev .sigph{width:575px;max-width:100%;height:auto;margin:0 auto}
-.mp .sigprev .sigph{height:125px}
-.mp .mpt{margin:12px 0 6px;text-align:center}
+.mp .sigprev .sigimg{box-sizing:content-box;width:460px;max-width:calc(100% - 2px);height:auto;margin:0 auto}
+.mp .sigprev .sigph{width:462px;height:102px;margin:0 auto}
+.mp .mpt{margin:8px 0 4px;text-align:center}
+.mp .mpt:last-child{margin-bottom:0}
 .mp .mpcodes{text-align:left;width:100%}
 .mp .mpcodes .code{margin:4px 0}.mp .mpcodes b{width:56px;flex:none}
 /* details: calmer */

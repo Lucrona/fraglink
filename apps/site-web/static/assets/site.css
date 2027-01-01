@@ -361,8 +361,6 @@ table.ct td.g .sub{margin-top:1px;color:#A9ABAE}
 .gl td.gen,.gl td.plat{white-space:nowrap;color:#C4C6C8}
 .gl td.rk{width:48px}
 table.gt tfoot td,table.ct tfoot td{background:#181a1e;font-weight:500}
-.weekbars{padding:18px 22px 16px}
-.weekbars .bars,.weekbars .bars .d{height:136px}
 .msbar{height:4px;background:rgba(255,255,255,.07);margin:16px 18px 0}
 .msbar i{display:block;height:100%;background:var(--or)}
 .msgrid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;padding:14px 18px 0}
@@ -424,7 +422,6 @@ table.gt td .gico,table.gt td .gico img,table.gt td .gico .gi{width:22px;height:
 .yw .mid{padding:14px 22px 12px;border-left:1px solid var(--line);border-right:1px solid var(--line)}
 .yw .lbl{display:flex;justify-content:space-between;font-size:12.5px;color:#B3B5B8;margin-bottom:8px}
 .yw .lbl b{font-weight:500;color:#DCDDDB;letter-spacing:.02em}
-.yw .bars,.yw .bars .d{height:96px}
 .yw .side{padding:14px 18px 12px}
 .yw .mpr{display:grid;grid-template-columns:20px 1fr auto;gap:10px;align-items:center;padding:6px 0;font-size:13.5px}
 .yw .mpr .hb{grid-column:2/4;height:4px}
@@ -761,14 +758,17 @@ table.achs td:nth-child(2){width:34%}
 .achs .an{display:flex;flex-direction:column}.achs .an small{display:block}
 .act.mact .ma-row span{min-width:0}.act.mact .ma-tm{color:var(--mu)}
 .pbar i{min-width:0}
-.flag,.inset img,.inset .gico{display:inline-block!important}/* Miniprofile: the image centred at 1.25x (575 x 125; the PNG is 460 x 100, so it's scaled
-   modestly), then for the owner the embed text and copy rows stacked full width underneath. */
+.flag,.inset img,.inset .gico{display:inline-block!important}/* Miniprofile: the image centred at its own 460 x 100 (content-box, so the border doesn't shrink
+   it; narrow screens scale it down), then for the owner the embed text and copy rows stacked full
+   width underneath. */
 
 .body.mp{display:block;text-align:center}
+.body.mp{padding:10px}
 .mp .sigprev{display:inline-block;max-width:100%}
-.mp .sigimg,.mp .sigprev .sigph{width:575px;max-width:100%;height:auto;margin:0 auto}
-.mp .sigprev .sigph{height:125px}
-.mp .mpt{margin:12px 0 6px;text-align:center}
+.mp .sigprev .sigimg{box-sizing:content-box;width:460px;max-width:calc(100% - 2px);height:auto;margin:0 auto}
+.mp .sigprev .sigph{width:462px;height:102px;margin:0 auto}
+.mp .mpt{margin:8px 0 4px;text-align:center}
+.mp .mpt:last-child{margin-bottom:0}
 .mp .mpcodes{text-align:left;width:100%}
 .mp .mpcodes .code{margin:4px 0}.mp .mpcodes b{width:56px;flex:none}/* details: calmer */
 
