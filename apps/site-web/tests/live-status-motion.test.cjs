@@ -12,8 +12,8 @@ const between = (a, b) => app.slice(app.indexOf(a), app.indexOf(b));
 const tick = async () => { for (let i = 0; i < 20; i++) await null; };
 
 /* The status watcher on a fake page: a clock, one timer, visibility and the friends socket. */
-function harness(relation) {
-  const h = { now: 0, calls: [], queue: [], listeners: {}, timer: null, visibility: 'visible', token: 't' };
+function harness(relation, initial = { status: 'online' }) {
+  const h = { now: 1e9, calls: [], queue: [], listeners: {}, timer: null, visibility: 'visible', token: 't' };
   const el = {
     isConnected: true, offsetHeight: 20, style: {}, innerHTML: '', className: '', title: '',
     contains: () => false, removeAttribute: () => { el.title = ''; },
@@ -29,17 +29,19 @@ function harness(relation) {
       addEventListener: (k, fn) => { h.listeners[k] = fn; }, removeEventListener: k => { delete h.listeners[k]; },
     },
     addEventListener: (k, fn) => { h.listeners[k] = fn; }, removeEventListener: k => { delete h.listeners[k]; },
-    setTimeout: fn => { h.timer = fn; return 1; }, clearTimeout: () => { h.timer = null; },
+    // the icon wait is its own timer; the other one is the watcher's tick
+    setTimeout: (fn, ms) => { if (ms === 3000) h.iconTimer = fn; else h.timer = fn; return 1; }, clearTimeout: () => { h.timer = null; },
     api: p => { h.calls.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
-    loadIcons: async () => {}, syncPulse: () => {},
+    loadIcons: () => (h.iconsHang ? new Promise(() => {}) : Promise.resolve()), syncPulse: () => {},
     renderHeader: () => {},
-    presenceLine: p => ({ html: p.game_name || p.status, title: '', kind: 'x' }),
+    presenceLine: p => ({ html: p.game_name || ctx.listenText(p) || p.status, title: '', kind: 'x' }),
     presenceMark: () => '', presenceHtml: l => l.html,
   });
   // the real listener registry
   vm.runInContext(between('const LIVE_FRIENDS', 'function applyFriendsSnapshot'), ctx);
+  vm.runInContext(between('function listenText', 'function listenOf'), ctx);
   vm.runInContext(between("/* The profile header's status line. */", 'function genreParts'), ctx);
-  ctx.watchProfileStatus({}, { handle: 'bob', relation, presence: { status: 'online' } });
+  ctx.watchProfileStatus({}, { handle: 'bob', relation, presence: initial });
   h.el = el;
   h.wait = async ms => { h.now += ms; const fn = h.timer; h.timer = null; if (fn) fn(); await tick(); };
   h.answer = async presence => { h.queue.shift().ok({ presence }); await tick(); };
@@ -86,6 +88,61 @@ test('a friend asks when the socket says something changed, and never loses a ch
   assert.equal(h.calls.length, 2);
   await h.show('visible');
   assert.equal(h.calls.length, 3);
+});
+
+test('a request that never settles does not stop the polling, and its late answer is ignored', async () => {
+  const h = harness('public');
+  await h.wait(30000);
+  await h.wait(30000);
+  await h.wait(30000);
+  assert.equal(h.calls.length, 3);
+  const [first, , third] = h.queue;
+  third.ok({ presence: { status: 'online', game_name: 'New' } });
+  await tick();
+  first.ok({ presence: { status: 'online', game_name: 'Old' } });
+  await tick();
+  assert.equal(h.el.innerHTML, 'New');
+});
+
+test('a friend\'s hung request is asked again without waiting for the slow check', async () => {
+  const h = harness('friend');
+  await h.friend({ status: 'online' });
+  await h.friend({ status: 'away' });
+  assert.equal(h.calls.length, 1);
+  await h.wait(30000);
+  assert.equal(h.calls.length, 2);
+  await h.answer({ status: 'online' }); // the hung one, too late to count
+  await h.answer({ status: 'away' });
+  assert.equal(h.el.innerHTML, 'away');
+  await h.wait(30000);
+  assert.equal(h.calls.length, 2, 'back to the slow check');
+});
+
+test('an icon fetch that never settles delays neither the words nor the polling', async () => {
+  const h = harness('public');
+  h.iconsHang = true;
+  await h.wait(30000);
+  await h.answer({ status: 'online', game_id: 'a', game_name: 'A' });
+  h.iconTimer();
+  await tick();
+  assert.equal(h.el.innerHTML, 'A');
+  await h.wait(30000);
+  assert.equal(h.calls.length, 2);
+});
+
+test('the first friends snapshot notices a track that started, stopped or changed', async () => {
+  const on = (track, artist = 'X') => ({ status: 'online', listening_to: { track, artist } });
+  const off = { status: 'online' };
+  for (const [page, snapshot, asks] of [
+    [off, on('a'), 1], [on('a'), off, 1], [on('a'), on('b'), 1], [on('a'), on('a', 'Y'), 1],
+    [on('a'), on('a'), 0], [off, off, 0],
+    // a game hides the track, so a different one changes nothing on the line
+    [{ ...on('a'), game_id: 'g', game_name: 'G' }, { ...on('b'), game_id: 'g', game_name: 'G' }, 0],
+  ]) {
+    const h = harness('friend', page);
+    await h.friend(snapshot);
+    assert.equal(h.calls.length, asks, JSON.stringify([page, snapshot]));
+  }
 });
 
 test('a profile that turns private or disappears is cleared without collapsing the line', async () => {

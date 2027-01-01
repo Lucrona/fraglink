@@ -271,7 +271,7 @@ function heroStatus(pres) {
    What it shows always comes from /presence, which follows the profile's privacy rules (the
    friends list doesn't apply all of them). For a friend, the live friends socket says when to
    ask, with a slow check behind it; everyone else asks every 30 s while the tab is visible. */
-const STATUS_TICK_MS = 30000, STATUS_FRIEND_MS = 300000, STATUS_HUNG_MS = 30000;
+const STATUS_TICK_MS = 30000, STATUS_FRIEND_MS = 300000, STATUS_HUNG_MS = 30000, STATUS_ICON_MS = 3000;
 let statusWatchStop = null;
 // the socket's hello and /friends order their keys differently
 const presenceSig = p => JSON.stringify(p || null, (k, v) => v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort()) : v);
@@ -299,8 +299,9 @@ function watchProfileStatus(root, p) {
   };
   const draw = async () => {
     const n = seq, next = pres;
-    if (next) await loadIcons([next.game_id]);
-    if (stopped || n !== seq) return;
+    // a slow icon must not hold the words back; a later redraw picks it up
+    if (next) await Promise.race([loadIcons([next.game_id]), new Promise(done => setTimeout(done, STATUS_ICON_MS))]);
+    if (stopped || n !== seq || next !== pres) return;
     const s = next ? heroStatus(next) : null;
     if (s && s.html === shown) return;
     // the line never gets shorter while the page is open, so nothing below it jumps up
@@ -337,10 +338,12 @@ function watchProfileStatus(root, p) {
   const schedule = () => {
     pause();
     if (stopped || document.visibilityState !== "visible") return;
-    timer = setTimeout(async () => {
+    // the next tick never waits on this one's requests, which may not come back
+    timer = setTimeout(() => {
       if (!here()) return stop();
-      if (stale || Date.now() - fetched >= (wait || (friend ? STATUS_FRIEND_MS : STATUS_TICK_MS)) - 1000) await check();
-      else await draw(); // the play time counts up in between
+      const hung = busySince && Date.now() - busySince >= STATUS_HUNG_MS;
+      if (stale || hung || Date.now() - fetched >= (wait || (friend ? STATUS_FRIEND_MS : STATUS_TICK_MS)) - 1000) check();
+      draw(); // the play time counts up in between
       schedule();
     }, STATUS_TICK_MS);
   };
@@ -359,7 +362,7 @@ function watchProfileStatus(root, p) {
     const now = presenceSig(f && f.presence);
     // the first snapshot only matters if it already differs from what the page loaded with
     const changed = friendSeen === undefined
-      ? !f || !f.presence || f.presence.status !== (pres && pres.status) || f.presence.game_id !== (pres && pres.game_id)
+      ? !f || !f.presence || f.presence.status !== (pres && pres.status) || f.presence.game_id !== (pres && pres.game_id) || listenText(f.presence) !== listenText(pres)
       : now !== friendSeen;
     friendSeen = now;
     if (changed) check();
