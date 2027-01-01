@@ -161,12 +161,12 @@ impl Detector {
         }
     }
 
-    fn steam_id(&self, appid: u32) -> String {
+    pub(crate) fn steam_id(&self, appid: u32) -> String {
         let base = steam_catalogue_id(&self.sigs, &self.detectable, appid);
         self.overrides.resolve(&base).to_string()
     }
 
-    fn steam_name(&self, appid: u32) -> String {
+    pub(crate) fn steam_name(&self, appid: u32) -> String {
         if let Some(g) = self.sigs.by_steam_appid(appid) {
             return g.name.clone();
         }

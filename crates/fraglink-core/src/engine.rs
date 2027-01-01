@@ -244,6 +244,22 @@ impl Engine {
     pub fn reload_rules(&mut self) -> Result<()> {
         self.detector.tags = self.tracker.store.manual_tags()?;
         self.detector.excluded_games = self.tracker.store.excluded_game_ids()?;
+        // "Don't track" saved under an older id of a Steam game (e.g. `steam:1167630`
+        // before the game list gave it `teardown`) still applies under its current id.
+        let mut carried = Vec::new();
+        for r in self.tracker.store.list_games().unwrap_or_default() {
+            if !r.excluded {
+                continue;
+            }
+            let appid = r
+                .steam_appid
+                .or_else(|| r.id.strip_prefix("steam:").and_then(|a| a.parse().ok()));
+            if let Some(a) = appid {
+                carried.push(self.detector.steam_id(a));
+            }
+            carried.push(self.detector.overrides.resolve(&r.id).to_string());
+        }
+        self.detector.excluded_games.extend(carried);
         self.detector.excluded_exes = self.tracker.store.excluded_exes()?;
         // an excluded game must not come back through a pinned identity
         let excluded = &self.detector.excluded_games;
@@ -677,16 +693,40 @@ impl Engine {
             .unwrap_or_else(|| game_id.to_string());
         if !self.tracker.store.set_game_excluded(game_id, excluded)? {
             // not in the games table yet (e.g. from the signature list): add it first
-            let sig_name = self
-                .detector
+            let det = &self.detector;
+            let appid = det
+                .steam
+                .apps()
+                .iter()
+                .map(|a| a.appid)
+                .find(|a| det.steam_id(*a) == game_id);
+            let known_name = det
                 .sigs
                 .get(game_id)
                 .map(|g| g.name.clone())
+                .or_else(|| appid.map(|a| det.steam_name(a)))
                 .unwrap_or(name);
             self.tracker
                 .store
-                .upsert_game(game_id, &sig_name, "signature", None, now)?;
+                .upsert_game(game_id, &known_name, "signature", appid, now)?;
             self.tracker.store.set_game_excluded(game_id, excluded)?;
+        }
+        if !excluded {
+            // also lift "Don't track" saved earlier under an older id of the same Steam game
+            let det = &self.detector;
+            for r in self.tracker.store.list_games()? {
+                if !r.excluded || r.id == game_id {
+                    continue;
+                }
+                let appid = r
+                    .steam_appid
+                    .or_else(|| r.id.strip_prefix("steam:").and_then(|a| a.parse().ok()));
+                let same = appid.is_some_and(|a| det.steam_id(a) == game_id)
+                    || det.overrides.resolve(&r.id) == game_id;
+                if same {
+                    self.tracker.store.set_game_excluded(&r.id, false)?;
+                }
+            }
         }
         if excluded {
             self.tracker

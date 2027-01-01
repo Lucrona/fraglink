@@ -22,6 +22,9 @@ pub struct SteamApp {
     pub prefix: String,
     /// The install folder as Steam wrote it (original casing), for display.
     pub dir: String,
+    /// Fully installed, so it may be listed in Options > Games. Detection uses every
+    /// app: a game whose update is pending or half done can still be running.
+    pub installed: bool,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -41,6 +44,22 @@ pub fn is_tool_app(appid: u32, name: &str) -> bool {
         250820,  // SteamVR
         431960,  // Wallpaper Engine
         1493710, // Proton Experimental
+        223850,  // 3DMark
+        365670,  // Blender
+        388080,  // Borderless Gaming
+        629520,  // Soundpad
+        993090,  // Lossless Scaling
+        1905180, // OBS Studio
+    ];
+    // Name endings only, so a game that merely mentions one of these is kept.
+    const SUFFIXES: &[&str] = &[
+        " sdk",
+        " soundtrack",
+        " artbook",
+        " art book",
+        " benchmark",
+        " modding tools",
+        " authoring tools",
     ];
     let n = name.to_lowercase();
     TOOLS.contains(&appid)
@@ -48,7 +67,7 @@ pub fn is_tool_app(appid: u32, name: &str) -> bool {
         || n.contains("redistributable")
         || n.starts_with("steam linux runtime")
         || n.contains("dedicated server")
-        || n.ends_with(" sdk")
+        || SUFFIXES.iter().any(|s| n.ends_with(s))
 }
 
 /// Parse `libraryfolders.vdf` (both the modern and the pre-2021 format).
@@ -93,6 +112,28 @@ pub fn parse_app_manifest(text: &str) -> Option<(u32, String, String)> {
     Some((appid, name, installdir))
 }
 
+/// Installed for Options > Games. `StateFlags` is a bitmask: bit 4 is
+/// StateFullyInstalled. A game that is installed and waiting for or running an
+/// update can lose bit 4 (e.g. 1026 = UpdateRequired | UpdateStarted), so the
+/// update bits count too while the install folder is still there. A first
+/// download or a paused/partial install has neither and is not listed.
+/// A manifest without the field counts when its install folder is there.
+fn fully_installed(manifest: &str, library: &Path, installdir: &str) -> bool {
+    const FULLY_INSTALLED: u64 = 4;
+    // UpdateRequired | UpdateRunning | UpdatePaused | UpdateStarted | UpdateStopping
+    const UPDATE: u64 = 2 | 256 | 512 | 1024 | 8_388_608;
+    let flags = vdf::parse(manifest).ok().and_then(|doc| {
+        let v = doc.get("AppState")?.get_str("StateFlags")?;
+        v.trim().parse::<u64>().ok()
+    });
+    let dir_there = || library.join("steamapps/common").join(installdir).is_dir();
+    match flags {
+        Some(f) if f & FULLY_INSTALLED != 0 => true,
+        Some(f) => f & UPDATE != 0 && dir_there(),
+        None => dir_there(),
+    }
+}
+
 fn prefix_for(library: &str, installdir: &str) -> String {
     let mut lib = normalize_path(library);
     while lib.ends_with('/') {
@@ -132,6 +173,7 @@ impl SteamIndex {
                 "{}/steamapps/common/{installdir}",
                 library.trim_end_matches(['\\', '/'])
             ),
+            installed: true,
         };
         if let Some(&i) = self.by_appid.get(&appid) {
             self.apps[i] = app;
@@ -161,7 +203,16 @@ impl SteamIndex {
                     continue;
                 };
                 if let Some((appid, name, dir)) = parse_app_manifest(&text) {
+                    let installed = fully_installed(&text, lib, &dir);
+                    // a leftover half-install in one library must not replace the
+                    // complete one in another
+                    if !installed && idx.get(appid).is_some_and(|a| a.installed) {
+                        continue;
+                    }
                     idx.insert(&lib.to_string_lossy(), appid, &name, &dir);
+                    if let Some(&i) = idx.by_appid.get(&appid) {
+                        idx.apps[i].installed = installed;
+                    }
                 }
             }
         }

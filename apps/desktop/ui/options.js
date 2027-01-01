@@ -69,7 +69,7 @@
 
   document.addEventListener('change', e => {
     const t = e.target;
-    if (t.id === 'g-sort') { sortBy = SORTS.includes(t.value) ? t.value : 'az'; localStorage.setItem('fl_games_sort', sortBy); renderTree(); return; }
+    if (t.id === 'g-sort') { sortBy = SORTS.includes(t.value) ? t.value : 'az'; localStorage.setItem('fl_games_sort', sortBy); renderTree(); loadIconsSoon(); return; }
     if (t.matches('[data-pv], [data-pv-top]')) { savePrivacy(t); return; }
     if (t.matches('[data-sp=show]')) { saveSpotifyToggle(t); return; }
     const el = t.closest('[data-key]');
@@ -123,12 +123,32 @@
   const icons = {};
   const GENERIC = '<svg viewBox="0 0 16 16"><rect x="1" y="3" width="14" height="10" rx="3" fill="#3b4a66" stroke="#0b1424"/><circle cx="5" cy="8" r="1.6" fill="#cfd8e8"/><circle cx="11" cy="7" r="1" fill="#cfd8e8"/><circle cx="12" cy="9.4" r="1" fill="#cfd8e8"/></svg>';
   const iconHtml = id => `<i class="gi">${icons[id] ? `<img src="${icons[id]}" alt="">` : GENERIC}</i>`;
-  async function loadIcons() {
-    if (!catalog || !FLB.gameIcons) return;
-    const ids = shown().map(g => g.id).filter(id => !(id in icons)).slice(0, 60);
-    if (!ids.length) return;
-    try { const m = await FLB.gameIcons(ids, false); for (const id of ids) icons[id] = m && m[id] || null; renderTree(); renderDetail(); } catch (e) { console.warn('icons', e); }
+  // Only the rows on screen (plus a little margin), one batch at a time, at most 50
+  // ids per call. Scrolling, sorting or expanding the list loads the rows that come into view.
+  let loadingIcons = false;
+  let iconTimer = null;
+  function visibleIds() {
+    const t = $('#tree'); const box = t.getBoundingClientRect();
+    return $$('#tree .leaf').filter(l => { const r = l.getBoundingClientRect(); return r.bottom >= box.top - 60 && r.top <= box.bottom + 60; }).map(l => l.dataset.g);
   }
+  async function loadIcons() {
+    if (loadingIcons || !catalog || !FLB.gameIcons) return;
+    loadingIcons = true;
+    try {
+      for (;;) {
+        const ids = [...new Set([...visibleIds(), ...(gsel ? [gsel] : [])])].filter(id => !(id in icons)).slice(0, 50);
+        if (!ids.length) break;
+        const m = await FLB.gameIcons(ids, false);
+        for (const id of ids) icons[id] = m && m[id] || null;
+        renderTree();
+        // only the icon: a later batch must not reset a field being typed in
+        if (gsel && ids.includes(gsel)) $('#gd-icon').innerHTML = iconHtml(gsel);
+      }
+    } catch (e) { console.warn('icons', e); }
+    loadingIcons = false;
+  }
+  const loadIconsSoon = () => { clearTimeout(iconTimer); iconTimer = setTimeout(loadIcons, 80); };
+  $('#tree').addEventListener('scroll', loadIconsSoon, { passive: true });
   function renderDetail() {
     const g = catalog && catalog.find(x => x.id === gsel);
     $('#gd-name').textContent = 'Select Game';
@@ -456,7 +476,7 @@
   };
   document.addEventListener('click', e => {
     const c = e.target.closest('.op-tabs button'); if (c) { show(c.dataset.page); return; }
-    const n = e.target.closest('[data-node]'); if (n) { open[n.dataset.node] = !open[n.dataset.node]; renderTree(); return; }
+    const n = e.target.closest('[data-node]'); if (n) { open[n.dataset.node] = !open[n.dataset.node]; renderTree(); loadIconsSoon(); return; }
     const l = e.target.closest('[data-g]'); if (l) { gsel = l.dataset.g; renderTree(); renderDetail(); return; }
     const d = e.target.closest('[data-do]'); if (d && acts[d.dataset.do]) acts[d.dataset.do]();
     const w = e.target.closest('[data-web]'); if (w && FLB.openWebsite) FLB.openWebsite(w.dataset.web).catch(fail);
