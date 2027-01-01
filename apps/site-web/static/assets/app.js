@@ -282,7 +282,7 @@ function watchProfileStatus(root, p) {
   const owner = token(), friend = !!owner && p.relation === "friend";
   const path = "/users/" + encodeURIComponent(p.handle) + "/presence";
   let pres = p.presence, shown = heroStatus(pres).html, fetched = Date.now(), wait = 0;
-  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen;
+  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen, unhear;
   const here = () => token() === owner && el.isConnected && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase());
   const pause = () => { clearTimeout(timer); timer = 0; };
   let width = innerWidth; // a new width wraps differently, so measure afresh
@@ -295,6 +295,7 @@ function watchProfileStatus(root, p) {
     removeEventListener("pagehide", pause);
     removeEventListener("pageshow", onVisible);
     removeEventListener("resize", onResize);
+    if (unhear) unhear();
   };
   const draw = async () => {
     const n = seq, next = pres;
@@ -364,7 +365,7 @@ function watchProfileStatus(root, p) {
     if (changed) check();
   };
   if (friend) {
-    onFriendsLive(heard);
+    unhear = onFriendsLive(heard);
     if (LIVE_FRIENDS.list) heard(LIVE_FRIENDS); // the socket answered before the profile did
   }
   schedule();
@@ -853,7 +854,11 @@ async function fillDownload() {
 
 /* ---------- live friends (WebSocket with ?token=, 20s poll fallback) ---------- */
 const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [] };
-function onFriendsLive(fn) { LIVE_FRIENDS._onChange.push(fn); }
+// returns the remover; it swaps in a new array, so removing during a notify skips nobody
+function onFriendsLive(fn) {
+  LIVE_FRIENDS._onChange.push(fn);
+  return () => { LIVE_FRIENDS._onChange = LIVE_FRIENDS._onChange.filter(f => f !== fn); };
+}
 function friendsLiveNotify() {
   renderHeader();
   LIVE_FRIENDS._onChange.forEach(fn => { try { fn(LIVE_FRIENDS); } catch (e) { console.error(e); } });

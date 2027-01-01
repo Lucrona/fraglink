@@ -32,17 +32,25 @@ function harness(relation) {
     setTimeout: fn => { h.timer = fn; return 1; }, clearTimeout: () => { h.timer = null; },
     api: p => { h.calls.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
     loadIcons: async () => {}, syncPulse: () => {},
-    LIVE_FRIENDS: { list: null }, onFriendsLive: fn => { h.socket = fn; },
+    renderHeader: () => {},
     presenceLine: p => ({ html: p.game_name || p.status, title: '', kind: 'x' }),
     presenceMark: () => '', presenceHtml: l => l.html,
   });
+  // the real listener registry
+  vm.runInContext(between('const LIVE_FRIENDS', 'function applyFriendsSnapshot'), ctx);
   vm.runInContext(between("/* The profile header's status line. */", 'function genreParts'), ctx);
   ctx.watchProfileStatus({}, { handle: 'bob', relation, presence: { status: 'online' } });
   h.el = el;
   h.wait = async ms => { h.now += ms; const fn = h.timer; h.timer = null; if (fn) fn(); await tick(); };
   h.answer = async presence => { h.queue.shift().ok({ presence }); await tick(); };
   h.show = async v => { h.visibility = v; h.listeners.visibilitychange(); await tick(); };
-  h.friend = async presence => { h.socket({ list: { friends: [{ handle: 'bob', presence }] } }); await tick(); };
+  h.run = code => vm.runInContext(code, ctx);
+  h.listening = () => h.run('LIVE_FRIENDS._onChange.length');
+  h.watch = who => ctx.watchProfileStatus({}, { handle: 'bob', relation: who, presence: { status: 'online' } });
+  h.friend = async presence => {
+    h.run(`LIVE_FRIENDS.list = ${JSON.stringify({ friends: [{ handle: 'bob', presence }] })}; friendsLiveNotify()`);
+    await tick();
+  };
   return h;
 }
 
@@ -52,7 +60,7 @@ test('everyone else asks every 30 s, only while the tab is visible', async () =>
   assert.deepEqual(h.calls, ['/users/bob/presence']);
   await h.answer({ status: 'online', game_name: 'Hades' });
   assert.equal(h.el.innerHTML, 'Hades');
-  assert.equal(h.socket, undefined);
+  assert.equal(h.listening(), 0);
   await h.show('hidden');
   assert.equal(h.timer, null, 'nothing is scheduled while hidden');
   h.now += 600000;
@@ -103,6 +111,23 @@ test('leaving the profile or signing out stops the watcher', async () => {
     assert.equal(h.calls.length, 0);
     assert.deepEqual(Object.keys(h.listeners), []);
   }
+});
+
+test('a stopped watcher takes its friends listener with it, and only its own', async () => {
+  const h = harness('friend');
+  h.watch('friend');
+  h.watch('friend');
+  assert.equal(h.listening(), 1, 'one listener after visiting several profiles');
+  h.watch('public');
+  assert.equal(h.listening(), 0);
+
+  // stopping from inside a notify must not skip the listener after it
+  h.watch('friend');
+  h.run('var others = 0; onFriendsLive(() => { others++; })');
+  h.el.isConnected = false;
+  await h.friend({ status: 'offline' });
+  assert.equal(h.run('others'), 1);
+  assert.equal(h.listening(), 1);
 });
 
 test('the friends panel shows a listed game with one icon and one link', () => {
