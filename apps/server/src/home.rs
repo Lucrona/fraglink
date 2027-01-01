@@ -65,8 +65,9 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
                 tracing::error!(error = ?e, "desktop heartbeat lookup failed");
                 e
             })?;
-    let device_seen: Option<DateTime<Utc>> = sqlx::query_scalar(
-        "SELECT last_used_at FROM auth_tokens
+    // The most recently used sign-in of the app: when it checked in, and which version it runs.
+    let device: Option<(DateTime<Utc>, Option<String>)> = sqlx::query_as(
+        "SELECT last_used_at, app_version FROM auth_tokens
          WHERE user_id = $1 AND kind = 'device' AND revoked_at IS NULL
            AND (expires_at IS NULL OR expires_at > now())
          ORDER BY last_used_at DESC LIMIT 1",
@@ -78,6 +79,7 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
         tracing::error!(error = ?e, "desktop session lookup failed");
         e
     })?;
+    let device_seen = device.as_ref().map(|(seen, _)| *seen);
     let now = Utc::now();
     let idle = presence::IDLE_TIMEOUT_SECS as i64;
     let hb_fresh = row
@@ -98,19 +100,24 @@ async fn desktop_client_state(st: &AppState, user: Uuid) -> ApiResult<Value> {
     } else {
         "not_connected"
     };
-    let version: Option<String> = sqlx::query_scalar(
-        "SELECT client_version FROM sessions
-         WHERE user_id = $1 AND client_version IS NOT NULL AND client_version <> ''
-         ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1",
-    )
-    .bind(user)
-    .fetch_optional(&st.db)
-    .await
-    .map_err(|e| {
-        tracing::error!(error = ?e, "desktop version lookup failed");
-        e
-    })?
-    .flatten();
+    // Newer app builds don't send a version with their sessions, so the sign-in's version
+    // wins; sessions only answer when that sign-in never reported one.
+    let version = match device.and_then(|(_, v)| v) {
+        Some(v) => Some(v),
+        None => sqlx::query_scalar::<_, Option<String>>(
+            "SELECT client_version FROM sessions
+             WHERE user_id = $1 AND client_version IS NOT NULL AND client_version <> ''
+             ORDER BY ended_at DESC NULLS LAST, started_at DESC LIMIT 1",
+        )
+        .bind(user)
+        .fetch_optional(&st.db)
+        .await
+        .map_err(|e| {
+            tracing::error!(error = ?e, "desktop version lookup failed");
+            e
+        })?
+        .flatten(),
+    };
     // Has this account ever had the app? A device sign-in (remembered on the user) or any
     // session the app recorded.
     let had_app = had_app(st, user).await?;
