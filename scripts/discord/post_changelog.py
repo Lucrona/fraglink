@@ -556,8 +556,13 @@ def short_line(text):
     s = re.sub(r"https?://\S+", "", s)
     s = " ".join(s.replace("**", "").replace("__", "").replace("`", "").split())
     s = re.sub(r"^(?:[-*+•]|✨|🛠️?|🐛)\s*", "", s).strip()
-    s = re.split(r"(?<=[.!?])\s+(?=[A-Z])", s, maxsplit=1)[0]
+    for m in re.finditer(r"(?<=[.!?])\s+(?=[A-Z])", s):
+        before = s[:m.start()]
+        if before.count('"') % 2 == 0 and before.count("“") == before.count("”"):
+            s = before
+            break
     s = s.rstrip(" .;,:")
+    s = re.sub(r'\.(["”])$', r"\1", s)
     if len(s.split()) > 15 or len(s) > 110:
         prefix, colon, rest = s.partition(": ")
         if colon and len(rest.split()) >= 1:
@@ -566,10 +571,13 @@ def short_line(text):
             else:
                 s = s.replace("; ", ", ")
         if len(s.split()) > 15 or len(s) > 110:
+            m = re.search(r"\s+when\s+", s)
+            if m and len(s[:m.start()].split()) >= 5 and s[:m.start()].count('"') % 2 == 0 and ": " not in s[:m.start()]:
+                s = s[:m.start()]
             # Prefer the first complete clause, unless it is too short to say anything.
-            for m in re.finditer(r",\s+|;\s+|\s+[—–]\s+", s):
+            for m in re.finditer(r",\s+(?:with|including|so|when|while|instead|where|which)\s+|;\s+|\s+[—–]\s+", s):
                 first = s[:m.start()]
-                if len(first.split()) >= 3:
+                if len(first.split()) >= 3 and first.count('"') % 2 == 0:
                     s = first
                     break
     words = s.split()
@@ -592,10 +600,21 @@ def short_line(text):
             if out[i].lower() in ("and", "while", "when", "with", "so", "because"):
                 out = out[:i]
                 break
+    cut = len(out) < len(words)
+    prefix = s.partition(": ")[0]
+    if cut and ": " in s and 1 <= len(prefix.split()) <= 4:
+        first = s.split(", ", 1)[0]
+        if first != s and len(first.split()) <= 16 and len(first) <= 110 and first.count('"') % 2 == 0:
+            return first.rstrip(" ,;:.-")
+        return prefix
     s = " ".join(out).rstrip(" ,;:.-")
     if s.count("(") > s.count(")"):
         s = s[:s.rfind("(")].rstrip(" ,;:") or s.replace("(", "")
-    return s
+    if s.count('"') % 2:
+        s = s[:s.rfind('"')].rstrip(" ,;:.-") or s.replace('"', "")
+    if s.count("“") > s.count("”"):
+        s = s[:s.rfind("“")].rstrip(" ,;:.-") or s.replace("“", "")
+    return s + ("…" if cut else "")
 
 
 def highlight_lines(public):
