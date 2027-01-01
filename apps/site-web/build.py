@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build the website into dist/: wrap pages/*.html in layout.html and copy static/.
 Usage: python3 build.py   (no dependencies)"""
-import hashlib, os, re, shutil, sys
+import hashlib, json, os, re, shutil, sys
+from xml.sax.saxutils import escape as xml_escape
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
@@ -26,7 +27,12 @@ h = hashlib.sha256()
 for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "readable.css", "motion.css", "phone.css", "desk-all.css", "app.js", "admin.js", "hero.js", "skel.js"):
     h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
-layout = open(os.path.join(HERE, "layout.html")).read()
+ih = hashlib.sha256()
+for f in ("favicon.svg", "favicon-32.png", "favicon-48.png", "favicon-96.png", "favicon-192.png", "apple-touch-icon.png"):
+    with open(os.path.join(DIST, "assets", f), "rb") as fh:
+        ih.update(fh.read())
+iv = ih.hexdigest()[:10]
+layout = open(os.path.join(HERE, "layout.html")).read().replace("{{iv}}", iv)
 # The "Private preview" strip: a Caddy `templates` condition (inside HTML comments) that keeps it
 # on beta only. The server evaluates the same markers (apps/server/src/ssr.rs); keep them in step.
 BETA_BLOCK = re.compile(r"<!--\{\{if regexMatch [^\n]*?\.Req\.Host\}\}-->\n.*?\n<!--\{\{end\}\}-->\n?", re.S)
@@ -40,14 +46,29 @@ DESC = "Time well played. Fraglink is a small Windows tray app that tracks your 
 INDEXABLE = {"home": "/", "download": "/download", "news": None, "privacy": "/privacy", "terms": "/terms", "faq": "/faq", "games": "/games", "changelog": "/changelog", "contact": "/contact", "status": "/status", "media": "/media"}
 LIVE_PAGES = {"home", "profile", "games", "game", "download"}
 OG_IMG = CANON + "/assets/og-card.png"
+OG_ALT = "Fraglink, a lightweight gaming tracker for Windows. See what your friends are playing and track your gaming hours."
+LOGO = f"{CANON}/assets/favicon-192.png?v={iv}"
+HOME_LD = json.dumps({
+    "@context": "https://schema.org",
+    "@graph": [
+        {"@type": "WebSite", "@id": CANON + "/#website", "name": "Fraglink",
+         "alternateName": "Fraglink app", "url": CANON + "/",
+         "publisher": {"@id": CANON + "/#organization"}},
+        {"@type": "Organization", "@id": CANON + "/#organization", "name": "Fraglink",
+         "url": CANON + "/",
+         "logo": {"@type": "ImageObject", "url": LOGO, "contentUrl": LOGO, "width": 192, "height": 192}},
+    ],
+}, ensure_ascii=True, separators=(",", ":"))
 def seo_tags(page, title, desc):
     og = (f'<meta property="og:type" content="website">\n<meta property="og:site_name" content="Fraglink">\n'
           f'<meta property="og:title" content="{title}">\n<meta property="og:description" content="{desc}">\n'
           f'<meta property="og:image" content="{OG_IMG}">\n<meta property="og:image:width" content="1200">\n'
-          f'<meta property="og:image:height" content="630">\n<meta name="twitter:card" content="summary_large_image">')
-    if page in ("games", "game", "profile"):  # the server replaces these on /u/* and /games/*
+          f'<meta property="og:image:height" content="630">\n<meta property="og:image:alt" content="{OG_ALT}">\n<meta name="twitter:card" content="summary_large_image">')
+    if page in ("home", "download", "games", "game", "profile"):  # the server replaces these on /u/* and /games/*
         og += (f'\n<meta name="twitter:title" content="{title}">\n<meta name="twitter:description" content="{desc}">\n'
-               f'<meta name="twitter:image" content="{OG_IMG}">')
+               f'<meta name="twitter:image" content="{OG_IMG}">\n<meta name="twitter:image:alt" content="{OG_ALT}">')
+    if page == "home":
+        og += '\n<script type="application/ld+json">' + HOME_LD.replace("<", '\\u003c') + '</script>'
     if page not in INDEXABLE:  # sign-in, settings, friends, reset, admin, 404, profile template...
         return '<meta name="robots" content="noindex">\n' + og
     path = INDEXABLE[page]
@@ -91,6 +112,24 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     open(dest, "w").write(out)
 # playfraglink.com's robots.txt (beta.playfraglink.com answers its own "Disallow: /" in Caddy)
 open(os.path.join(DIST, "robots.txt"), "w").write(open(os.path.join(HERE, "robots.txt")).read())
+
+# Standalone image sitemap, listed in robots.txt; the main sitemap is served by the server.
+IMAGE_PAGES = {
+    "/": [LOGO, OG_IMG, CANON + "/assets/shot42-friends.png", CANON + "/assets/shot42-games.png", CANON + "/assets/shot42-toast.png"],
+    "/download": [OG_IMG, CANON + "/assets/shot42-friends.png"],
+    "/games": [OG_IMG],
+    "/media": [LOGO, CANON + "/assets/media/fraglink-logo-white.png", CANON + "/assets/shot-friends.png", CANON + "/assets/shot-games.png", CANON + "/assets/shot-toast.png"],
+}
+image_map = ['<?xml version="1.0" encoding="UTF-8"?>',
+             '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1">']
+for page_path, images in IMAGE_PAGES.items():
+    image_map.append(f"  <url>\n    <loc>{xml_escape(CANON + page_path)}</loc>")
+    for image in images:
+        image_map.append(f"    <image:image><image:loc>{xml_escape(image)}</image:loc></image:image>")
+    image_map.append("  </url>")
+image_map.append("</urlset>")
+with open(os.path.join(DIST, "image-sitemap.xml"), "w", encoding="utf-8") as fh:
+    fh.write('\n'.join(image_map) + '\n')
 for root, _, files in os.walk(DIST):
     for f in files:
         if f.endswith((".html", ".js", ".css")):

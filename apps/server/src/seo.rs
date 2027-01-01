@@ -235,11 +235,12 @@ pub fn profile_head(base: &str, seo: &ProfileSeo) -> String {
                  <meta property=\"og:type\" content=\"profile\">\n<meta property=\"og:site_name\" content=\"Fraglink\">\n\
                  <meta property=\"og:title\" content=\"{t}\">\n<meta property=\"og:description\" content=\"{d}\">\n\
                  <meta property=\"og:url\" content=\"{u}\">\n<meta property=\"og:image\" content=\"{base}/assets/og-card.png\">\n\
-                 <meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n\
+                 <meta property=\"og:image:width\" content=\"1200\">\n<meta property=\"og:image:height\" content=\"630\">\n<meta property=\"og:image:alt\" content=\"{alt}\">\n\
                  {tw}",
                 t = esc(&title),
                 d = esc(&desc),
                 u = esc(&url),
+                alt = crate::ssr::OG_ALT,
                 tw = crate::ssr::twitter(&title, &desc, &format!("{base}/assets/og-card.png")),
             )
         }
@@ -353,7 +354,21 @@ fn character_head(base: &str, handle: &str, c: &Value) -> String {
     } else {
         format!("{base}/assets/og-card.png")
     };
-    format!("<title>{t}</title><meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"{d}\">\n<link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"profile\"><meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\"><meta property=\"og:image\" content=\"{i}\">{tw}",t=esc(&title),d=esc(&desc),u=esc(&url),i=esc(&image),tw=crate::ssr::twitter(&title,&desc,&image))
+    let image_meta = if c["render"] == true {
+        format!(
+            "<meta property=\"og:image:alt\" content=\"{}\">",
+            esc(&format!(
+                "{}'s World of Warcraft character on Fraglink",
+                c["name"].as_str().unwrap_or("")
+            ))
+        )
+    } else {
+        format!(
+            "<meta property=\"og:image:width\" content=\"1200\"><meta property=\"og:image:height\" content=\"630\"><meta property=\"og:image:alt\" content=\"{}\">",
+            crate::ssr::OG_ALT
+        )
+    };
+    format!("<title>{t}</title><meta name=\"robots\" content=\"noindex\"><meta name=\"description\" content=\"{d}\">\n<link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"profile\"><meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\"><meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\"><meta property=\"og:image\" content=\"{i}\">{image_meta}{tw}",t=esc(&title),d=esc(&desc),u=esc(&url),i=esc(&image),image_meta=image_meta,tw=crate::ssr::twitter(&title,&desc,&image))
 }
 
 fn profile_subpath_ok(rest: &str) -> bool {
