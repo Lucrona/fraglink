@@ -315,16 +315,39 @@ function syncNowRows(root, pres, emptyText) {
     capActivity(box);
   });
 }
-/* The banner art and the Games table's "Now" follow the header's presence too. */
+/* The banner art and the Games table's "Now" follow the header's presence too, as do the played dates. */
 const liveGame = pres => pres && pres.status !== "offline" && pres.game_name ? pres : null;
 function lastPlayedHtml(pres, id, last) {
   const g = liveGame(pres);
   return g && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
 }
-function syncPlayedCells(root, pres) {
-  $$("[data-gbody] [data-played]", root).forEach(td => {
-    const html = lastPlayedHtml(pres, td.dataset.played, td.dataset.at);
-    if (td.innerHTML !== html) td.innerHTML = html;
+/* Remembers when the sessions watched on this page ended, as their loaded dates are older.
+   at() gives the later of that and the server's date. No presence (private or blocked) forgets it
+   all and notes nothing. */
+function playedTracker(pres) {
+  const ended = new Map();
+  const idOf = p => { const g = liveGame(p); return g && g.game_id; };
+  let live = idOf(pres);
+  return {
+    see(next) {
+      if (!next) ended.clear();
+      else if (live && live !== idOf(next)) ended.set(live, new Date().toISOString());
+      live = idOf(next);
+    },
+    at(id, last) {
+      const end = ended.get(id);
+      return end && !(Date.parse(last) >= Date.parse(end)) ? end : last;
+    },
+  };
+}
+/* data-at keeps the server's date; only the text changes. */
+function syncPlayedCells(root, pres, played) {
+  const put = (el, html) => { if (el.innerHTML !== html) el.innerHTML = html; };
+  $$("[data-gbody] [data-played]", root).forEach(td => put(td, lastPlayedHtml(pres, td.dataset.played, played.at(td.dataset.played, td.dataset.at))));
+  // Most played: the Last played column, and the line under the name on phones
+  $$("[data-last]", root).forEach(el => {
+    const d = el.dataset, at = played.at(d.last, d.at);
+    put(el, d.total == null ? lastPlayed(at) : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
@@ -3086,6 +3109,7 @@ pages.profile = async () => {
   document.title = (p.display_name || p.handle) + " · Fraglink";
   const self = p.relation === "self";
   let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
+  const played = playedTracker(pres);
   const listedGames = (p.games || []).filter(g => g.listed !== false);
   const main = listedGames[0];
   const banner = profileBanner(p.handle, pres, main);
@@ -3179,7 +3203,7 @@ pages.profile = async () => {
   } else {
     const w7 = x => x.tenths_7d != null ? (x.tenths_7d > 0 ? h1(x.tenths_7d) : "-") : hours(x.minutes_7d);
     const row = g => `<tr><td><span class="gico">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}</span>${g.listed === false && !self ? `<span class="empty">${esc(g.name)}</span>` : gameLink(g.game_id, g.name)}${g.tier && g.tier !== "tracked" && g.tier !== "imported" ? ` <span class="tier">${esc(g.tier)}</span>` : ""}</td>
-      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm" data-played="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}">${lastPlayedHtml(shownPres, g.game_id, g.last_played_at)}</td></tr>`;
+      <td class="n">${w7(g)}</td><td class="n">${hours(g.total_min)}</td><td class="n hide-sm" data-played="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}">${lastPlayedHtml(shownPres, g.game_id, played.at(g.game_id, g.last_played_at))}</td></tr>`;
     // One page of the table at a given page size. The profile answer holds GPAGE rows, enough for either.
     gamesBody = per => `
       <div class="gtb">${searchBox("Search games", "gq")}<span class="seg" role="tablist" aria-label="Which games to show"><button type="button" class="btn sm on" data-gf="all">All games</button><button type="button" class="btn sm" data-gf="week">Played in the past 7 days</button></span><span class="mut" data-gcount>${p.games_total} game${p.games_total === 1 ? "" : "s"} shown</span></div>
@@ -3192,7 +3216,10 @@ pages.profile = async () => {
   }
   games = sec("Games", ...gamesArgs);
   let topGames = [], topMax = 1;
-  const mpRow = (g, i, week) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${mpSub(g, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / (week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`;
+  const mpRow = (g, i, week, mx = week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) => {
+    const at = played.at(g.game_id, g.last_played_at), data = `data-last="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}"`;
+    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last" ${data}>${lastPlayed(at)}</td></tr>`;
+  };
   const mostPlayedCard = () => {
     topGames = (p.games || []).slice(0, overviewMobile() ? 5 : 8);
     topMax = Math.max(1, ...topGames.map(g => g.total_min || 0));
@@ -3394,7 +3421,7 @@ pages.profile = async () => {
   $("[data-lower]", root).innerHTML = retroView() ? retroLower() : liveLower();
   if (retroView()) wireRetroLower();
   $$(".mact", root).forEach(capActivity);
-  syncPlayedCells(root, shownPres); // the live layout's Games table was built at load
+  syncPlayedCells(root, shownPres, played); // the live layout's tables were built at load
   $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
     $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
     const week = b.dataset.mp === "week";
@@ -3403,7 +3430,7 @@ pages.profile = async () => {
     const mx = Math.max(1, ...rows.map(g => week ? (g.tenths_7d || 0) : (g.total_min || 0)));
     const tb = root.querySelector("[data-pane=overview] table.gt tbody");
     if (!tb) return;
-    tb.innerHTML = rows.map((g, i) => `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub">${mpSub(g, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last">${lastPlayed(g.last_played_at)}</td></tr>`).join("");
+    tb.innerHTML = rows.map((g, i) => mpRow(g, i, week, mx)).join("");
     const table = tb.closest("table"); if (table) table.dataset.mpMode = week ? "week" : "all";
   }));
   WOWAV.fill(root, p.handle);
@@ -3466,8 +3493,9 @@ pages.profile = async () => {
   const noActivity = p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared.";
   watchProfileStatus(root, p, next => {
     shownPres = next;
+    played.see(next);
     banner.show(next);
-    syncPlayedCells(root, next);
+    syncPlayedCells(root, next, played);
     syncNowRows(root, next, noActivity);
   });
   wireConnIcons(root);

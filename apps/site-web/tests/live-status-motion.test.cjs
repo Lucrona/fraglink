@@ -381,7 +381,8 @@ function follower() {
     gartUrl: id => (id && id !== 'unlisted' ? `/art/${id}` : null),
     lastPlayed: at => at || '-',
     api: p => { h.asks.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
-    $$: (s, root) => root.cells,
+    $$: (s, root) => (s === '[data-last]' ? root.last || [] : root.cells),
+    mpSub: (g, week) => [week ? `${g.total_min}m total` : '', g.last_played_at].filter(Boolean).join(' · '),
   });
   vm.runInContext(between('/* The banner art and the Games table', '/* Keeps that line, and onShow'), ctx);
   h.start = (pres, main) => {
@@ -510,10 +511,83 @@ test('the Games table marks only the shown game as Now', () => {
   const h = follower();
   const cell = (id, at) => ({ dataset: { played: id, at }, innerHTML: at || '-' });
   const root = { cells: [cell('a', 'Mon'), cell('b', '')] };
-  const text = pres => { h.ctx.syncPlayedCells(root, pres); return root.cells.map(c => c.innerHTML.replace(/<[^>]*>/g, '')); };
+  const text = pres => { h.ctx.syncPlayedCells(root, pres, { at: (id, last) => last }); return root.cells.map(c => c.innerHTML.replace(/<[^>]*>/g, '')); };
   assert.deepEqual(text(playing('a')), ['Now', '-']);
   assert.deepEqual(text(playing('b')), ['Mon', 'Now']);
   for (const gone of [{ status: 'online' }, { ...playing('a'), status: 'offline' }, null]) assert.deepEqual(text(gone), ['Mon', '-']);
+});
+
+/* Games table cells and Most played rows, followed through presences the way the page does it. */
+function playedPage(first) {
+  const h = follower();
+  h.now = Date.parse('2027-01-01T12:00:00Z');
+  h.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [h.now])); } };
+  const cell = dataset => {
+    let html = '';
+    return { dataset, writes: 0, get innerHTML() { return html; }, set innerHTML(v) { html = v; this.writes++; } };
+  };
+  const old = '2026-12-01T00:00:00Z';
+  const root = {
+    cells: ['a', 'b'].map(id => cell({ played: id, at: old })),
+    last: [cell({ last: 'a', at: old }), cell({ last: 'a', at: old, total: '90', week: '1' }), cell({ last: 'b', at: '' })],
+  };
+  const played = h.ctx.playedTracker(first);
+  h.see = pres => {
+    played.see(pres);
+    h.ctx.syncPlayedCells(root, pres, played);
+    return [...root.cells, ...root.last].map(c => c.innerHTML.replace(/<[^>]*>/g, ''));
+  };
+  return Object.assign(h, { old, root, played });
+}
+
+test('a session that ends while the profile is open dates that game to when it was seen to end', () => {
+  const end = '2027-01-01T12:00:00.000Z';
+  for (const after of [{ status: 'online' }, { status: 'offline' }, { ...playing('a'), status: 'offline' }, playing('unlisted')]) {
+    const h = playedPage({ status: 'online' }), { old } = h;
+    assert.deepEqual(h.see(playing('a')), ['Now', old, old, `90m total · ${old}`, '-']);
+    assert.deepEqual(h.see(after), [end, old, end, `90m total · ${end}`, '-'], JSON.stringify(after));
+    const writes = () => [...h.root.cells, ...h.root.last].map(c => c.writes);
+    const before = writes();
+    h.now += 30000;
+    h.see(after);
+    assert.deepEqual(writes(), before, 'later polls write nothing and keep the end time');
+  }
+});
+
+test('switching games dates the one left, including a game playing when the page loaded', () => {
+  const h = playedPage(playing('a')), first = '2027-01-01T12:00:00.000Z', then = '2027-01-01T13:00:00.000Z';
+  assert.deepEqual(h.see(playing('b')), [first, 'Now', first, `90m total · ${first}`, '-']);
+  h.now += 3600000;
+  assert.deepEqual(h.see({ status: 'online' }), [first, then, first, `90m total · ${first}`, then]);
+  assert.equal(h.see(playing('a'))[0], 'Now');
+  h.now += 3600000;
+  assert.equal(h.see({ status: 'online' })[0], '2027-01-01T14:00:00.000Z');
+});
+
+test('losing sight of the presence invents no date and drops the ones noted', () => {
+  const h = playedPage(playing('a')), { old } = h, loaded = [old, old, old, `90m total · ${old}`, '-'];
+  assert.deepEqual(h.see(null), loaded);
+  assert.deepEqual(h.see({ status: 'online' }), loaded, 'the session was not seen to end');
+  h.see(playing('a'));
+  h.see(playing('b'));
+  assert.deepEqual(h.see(null), loaded);
+  assert.equal(h.played.at('a', old), old, 'nor does a later redraw or page show it');
+});
+
+test('a later page keeps a newer server date over the noted end, and replaces an older one', () => {
+  const h = playedPage(playing('a'));
+  h.see({ status: 'online' });
+  const end = '2027-01-01T12:00:00.000Z';
+  for (const older of [h.old, '', null]) assert.equal(h.played.at('a', older), end);
+  assert.equal(h.played.at('a', '2027-01-01T12:00:05Z'), '2027-01-01T12:00:05Z');
+  assert.equal(h.played.at('b', h.old), h.old);
+});
+
+test('every played date on the profile goes through the noted ends', () => {
+  assert.match(app, /lastPlayedHtml\(shownPres, g\.game_id, played\.at\(g\.game_id, g\.last_played_at\)\)/);
+  assert.match(app, /rows\.map\(\(g, i\) => mpRow\(g, i, week, mx\)\)/);
+  assert.match(app, /<td class="n mp-last" \$\{data\}>\$\{lastPlayed\(at\)\}<\/td>/);
+  assert.match(app, /played\.see\(next\);\s*banner\.show\(next\);\s*syncPlayedCells\(root, next, played\);/);
 });
 
 test('redrawing the header adds no document listeners', () => {

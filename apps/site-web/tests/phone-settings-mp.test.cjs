@@ -10,8 +10,10 @@ const css = read("static", "assets", "option-d.css");
 
 test("All time game rows have no past 7 days line", () => {
   assert.doesNotMatch(app, /weekHours\(g\) \+ " · past 7 days"/);
-  const subs = app.match(/<span class="mp-sub">\$\{mpSub\(g, week\)\}<\/span>/g);
-  assert.strictEqual(subs.length, 2); // first paint and the All time / Past 7 days toggle
+  // one row template, used by the first paint and the All time / Past 7 days toggle
+  assert.match(app, /<span class="mp-sub"[^>]*>\$\{mpSub\(\{ \.\.\.g, last_played_at: at \}, week\)\}<\/span>/);
+  assert.match(app, /topGames\.map\(\(g, i\) => mpRow\(g, i, false\)\)/);
+  assert.match(app, /rows\.map\(\(g, i\) => mpRow\(g, i, week, mx\)\)/);
 });
 
 test("game rows without a last played date show no dash", () => {
