@@ -199,12 +199,9 @@ function dayLabel(d) {
   return utcDay.d.format(x);
 }
 function lastPlayed(iso) {
-  if (!iso) return "-";
-  const k = dayKey(iso), diff = Math.round(dayNo(dayKey(Date.now())) - dayNo(k)), x = new Date(k + "T12:00:00Z");
-  if (diff === 0) return "Today";
-  if (diff > 0 && diff < 7) return utcDay.w.format(x).slice(0, 3);
-  return utcDay.d.format(x);
+  return iso ? dayLabel(iso) : "-";
 }
+const tableValue = v => (v === "–" || v === "-") ? '<span class="table-empty">' + v + '</span>' : v;
 const initial = s => esc((s || "?").trim().charAt(0).toUpperCase() || "?");
 const tint = s => "c" + ((Array.from(s || "").reduce((a, c) => a + c.charCodeAt(0), 0) % 3) + 1);
 const isUnlisted = g => !g || g === "unlisted";
@@ -453,7 +450,7 @@ function syncPlayedCells(root, pres, played) {
   // Most played: the Last played column, and the line under the name on phones
   $$("[data-last]", root).forEach(el => {
     const d = el.dataset, at = played.at(d.last, d.at);
-    put(el, d.total == null ? (at ? lastPlayed(at) : "–") : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
+    put(el, d.total == null ? tableValue(at ? lastPlayed(at) : "–") : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
@@ -2500,7 +2497,7 @@ pages.home = async () => {
       </section>
       <section class="card"><div class="ch"><h2>Your recent games</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}">All my games →</a></div>
         ${recentGames.length ? `<table class="ct"><thead><tr><th>Game</th><th class="n">Last played</th><th class="n">Past 7 days</th><th class="n">Total</th></tr></thead><tbody>
-          ${recentGames.map(g => `<tr class="rg-row"><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}<div>${gameLink(g.game_id, g.name)}<span class="rg-m">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</span></div></div></td><td class="n rg-when">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</td><td class="n rg-week">${weekHours(g)}</td><td class="n rg-tot">${playtimeLabel(g.total_min, g.session_s)}</td></tr>`).join("")}
+          ${recentGames.map(g => `<tr class="rg-row"><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}<div>${gameLink(g.game_id, g.name)}<span class="rg-m">${tableValue(g.last_played_at ? dayLabel(g.last_played_at) : "–")}</span></div></div></td><td class="n rg-when">${tableValue(g.last_played_at ? dayLabel(g.last_played_at) : "–")}</td><td class="n rg-week">${tableValue(weekHours(g))}</td><td class="n rg-tot">${tableValue(playtimeLabel(g.total_min, g.session_s))}</td></tr>`).join("")}
         </tbody></table>` : `<div class="gempty"><p>No games tracked yet.</p><span>Play a PC game with the app running, or import your WoW /played hours.</span></div>`}
       </section>
       <section class="card"><div class="ch"><h2>Most played · past 7 days</h2><span class="sub2">All Fraglink members</span><a class="more" href="/games">All games →</a></div>
@@ -3533,7 +3530,7 @@ pages.profile = async () => {
   let topGames = [], topMax = 1;
   const mpRow = (g, i, week, mx = week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) => {
     const at = played.at(g.game_id, g.last_played_at), data = `data-last="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}"`;
-    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last" ${data}>${at ? lastPlayed(at) : "–"}</td></tr>`;
+    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${tableValue(weekHours(g))}</td><td class="n mp-tot">${tableValue(totalLabel(g.total_min))}</td><td class="n mp-last" ${data}>${tableValue(at ? lastPlayed(at) : "–")}</td></tr>`;
   };
   const mostPlayedCard = () => {
     topGames = (p.games || []).slice(0, 10);
