@@ -321,23 +321,41 @@ function lastPlayedHtml(pres, id, last) {
   const g = liveGame(pres);
   return g && g.game_id === id ? `<span style="color:var(--online)">Now</span>` : lastPlayed(last);
 }
-/* Remembers when the sessions watched on this page ended, as their loaded dates are older.
-   at() gives the later of that and the server's date. No presence (private or blocked) forgets it
-   all and notes nothing. */
-function playedTracker(pres) {
-  const ended = new Map();
+/* The loaded dates go stale when a session watched on this page ends, so the server is asked for
+   that game's again, and changed() redraws. at() gives the newer of that and the date passed in;
+   both are the server's, as when this page saw the session end may be hours after it did. No
+   presence (private or blocked) drops them, asks nothing and voids any answer on its way, and so
+   does leaving the page (here). A game missing from the answer, or a failed request, changes
+   nothing. */
+function playedTracker(handle, pres, here, changed) {
+  const dates = new Map();
   const idOf = p => { const g = liveGame(p); return g && g.game_id; };
-  let live = idOf(pres);
+  const at = (id, last) => {
+    const got = dates.get(id);
+    return got && !(Date.parse(last) >= Date.parse(got)) ? got : last;
+  };
+  let live = idOf(pres), lost = 0;
+  const refresh = async id => {
+    const n = lost;
+    let games = [];
+    try {
+      // newest first, so the game just played is on the first page
+      games = (await api("/users/" + encodeURIComponent(handle) + "/profile?show=games&sort=recent&limit=" + GPAGE + "&tz=" + encodeURIComponent(TZ), { keepSession: true })).games || [];
+    } catch (e) { /* keep the date already shown */ }
+    if (n !== lost || !here()) return;
+    const g = games.find(x => x.game_id === id);
+    if (!g || !g.last_played_at) return;
+    dates.set(id, at(id, g.last_played_at));
+    changed();
+  };
   return {
     see(next) {
-      if (!next) ended.clear();
-      else if (live && live !== idOf(next)) ended.set(live, new Date().toISOString());
+      const was = live;
       live = idOf(next);
+      if (!next) { dates.clear(); lost++; }
+      else if (!isUnlisted(was) && was !== live) refresh(was);
     },
-    at(id, last) {
-      const end = ended.get(id);
-      return end && !(Date.parse(last) >= Date.parse(end)) ? end : last;
-    },
+    at,
   };
 }
 /* data-at keeps the server's date; only the text changes. */
@@ -3109,7 +3127,11 @@ pages.profile = async () => {
   document.title = (p.display_name || p.handle) + " · Fraglink";
   const self = p.relation === "self";
   let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
-  const played = playedTracker(pres);
+  const owner = token();
+  let page = null; // this draw of the profile, once it is on screen
+  const played = playedTracker(p.handle, pres,
+    () => !!page && page.isConnected && token() === owner && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase()),
+    () => syncPlayedCells(root, shownPres, played));
   const listedGames = (p.games || []).filter(g => g.listed !== false);
   const main = listedGames[0];
   const banner = profileBanner(p.handle, pres, main);
@@ -3488,6 +3510,7 @@ pages.profile = async () => {
   };
   drawLower();
   banner.attach($(".pbanner .art", root));
+  page = $(".pbanner", root);
   intro(root, "profile:" + p.handle.toLowerCase(), ".pstats > div:not(:last-child) > b");
   syncPulse(root);
   const noActivity = p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared.";

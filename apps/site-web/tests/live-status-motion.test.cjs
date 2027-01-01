@@ -517,76 +517,121 @@ test('the Games table marks only the shown game as Now', () => {
   for (const gone of [{ status: 'online' }, { ...playing('a'), status: 'offline' }, null]) assert.deepEqual(text(gone), ['Mon', '-']);
 });
 
-/* Games table cells and Most played rows, followed through presences the way the page does it. */
+/* Games table cells and Most played rows, followed through presences the way the page does it,
+   with the server's answers to the date refresh queued. */
+const OLD = '2026-12-01T00:00:00Z', ENDED = '2027-01-01T03:00:00Z';
 function playedPage(first) {
   const h = follower();
-  h.now = Date.parse('2027-01-01T12:00:00Z');
-  h.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [h.now])); } };
+  h.here = true;
+  h.now = Date.parse('2027-01-01T12:00:00Z'); // hours after ENDED, as after a hidden tab
+  h.ctx.Date = class extends Date { constructor(...a) { super(...(a.length ? a : [h.now])); } static now() { return h.now; } };
   const cell = dataset => {
     let html = '';
     return { dataset, writes: 0, get innerHTML() { return html; }, set innerHTML(v) { html = v; this.writes++; } };
   };
-  const old = '2026-12-01T00:00:00Z';
   const root = {
-    cells: ['a', 'b'].map(id => cell({ played: id, at: old })),
-    last: [cell({ last: 'a', at: old }), cell({ last: 'a', at: old, total: '90', week: '1' }), cell({ last: 'b', at: '' })],
+    cells: ['a', 'b'].map(id => cell({ played: id, at: OLD })),
+    last: [cell({ last: 'a', at: OLD }), cell({ last: 'a', at: OLD, total: '90', week: '1' }), cell({ last: 'b', at: '' })],
   };
-  const played = h.ctx.playedTracker(first);
-  h.see = pres => {
-    played.see(pres);
-    h.ctx.syncPlayedCells(root, pres, played);
-    return [...root.cells, ...root.last].map(c => c.innerHTML.replace(/<[^>]*>/g, ''));
-  };
-  return Object.assign(h, { old, root, played });
+  let shown = first;
+  const draw = () => h.ctx.syncPlayedCells(root, shown, played);
+  const played = h.ctx.playedTracker('bob', first, () => h.here, () => draw());
+  const text = () => [...root.cells, ...root.last].map(c => c.innerHTML.replace(/<[^>]*>/g, ''));
+  h.see = pres => { shown = pres; played.see(pres); draw(); return text(); };
+  h.reply = async games => { await h.answer(games); return text(); };
+  h.writesNow = () => [...root.cells, ...root.last].map(c => c.writes);
+  return Object.assign(h, { root, played, text });
 }
+const loaded = [OLD, OLD, OLD, `90m total · ${OLD}`, '-'];
+const dated = [ENDED, OLD, ENDED, `90m total · ${ENDED}`, '-'];
+const row = (id, at) => ({ game_id: id, listed: true, last_played_at: at });
 
-test('a session that ends while the profile is open dates that game to when it was seen to end', () => {
-  const end = '2027-01-01T12:00:00.000Z';
+test('a session seen to end hours late is dated by the server, not by when it was seen', async () => {
   for (const after of [{ status: 'online' }, { status: 'offline' }, { ...playing('a'), status: 'offline' }, playing('unlisted')]) {
-    const h = playedPage({ status: 'online' }), { old } = h;
-    assert.deepEqual(h.see(playing('a')), ['Now', old, old, `90m total · ${old}`, '-']);
-    assert.deepEqual(h.see(after), [end, old, end, `90m total · ${end}`, '-'], JSON.stringify(after));
-    const writes = () => [...h.root.cells, ...h.root.last].map(c => c.writes);
-    const before = writes();
-    h.now += 30000;
+    const h = playedPage({ status: 'online' });
+    assert.deepEqual(h.see(playing('a')), ['Now', ...loaded.slice(1)]);
+    assert.equal(h.asks.length, 0, 'starting a game asks nothing');
+    assert.deepEqual(h.see(after), loaded, 'no guess while the server is asked');
+    assert.match(h.asks[0], /^\/users\/bob\/profile\?show=games&sort=recent&/);
+    assert.deepEqual(await h.reply([row('a', ENDED), row('b', ENDED)]), dated, JSON.stringify(after));
+    const before = h.writesNow();
     h.see(after);
-    assert.deepEqual(writes(), before, 'later polls write nothing and keep the end time');
+    assert.deepEqual(h.writesNow(), before, 'later polls write nothing');
+    assert.equal(h.asks.length, 1);
   }
 });
 
-test('switching games dates the one left, including a game playing when the page loaded', () => {
-  const h = playedPage(playing('a')), first = '2027-01-01T12:00:00.000Z', then = '2027-01-01T13:00:00.000Z';
-  assert.deepEqual(h.see(playing('b')), [first, 'Now', first, `90m total · ${first}`, '-']);
-  h.now += 3600000;
-  assert.deepEqual(h.see({ status: 'online' }), [first, then, first, `90m total · ${first}`, then]);
-  assert.equal(h.see(playing('a'))[0], 'Now');
-  h.now += 3600000;
-  assert.equal(h.see({ status: 'online' })[0], '2027-01-01T14:00:00.000Z');
-});
-
-test('losing sight of the presence invents no date and drops the ones noted', () => {
-  const h = playedPage(playing('a')), { old } = h, loaded = [old, old, old, `90m total · ${old}`, '-'];
-  assert.deepEqual(h.see(null), loaded);
-  assert.deepEqual(h.see({ status: 'online' }), loaded, 'the session was not seen to end');
-  h.see(playing('a'));
+test('switching games refreshes the one left, including a game playing when the page loaded', async () => {
+  const h = playedPage(playing('a'));
   h.see(playing('b'));
-  assert.deepEqual(h.see(null), loaded);
-  assert.equal(h.played.at('a', old), old, 'nor does a later redraw or page show it');
+  assert.deepEqual(await h.reply([row('a', ENDED)]), [ENDED, 'Now', ENDED, `90m total · ${ENDED}`, '-']);
+  const before = h.writesNow();
+  h.see({ status: 'online' });
+  assert.deepEqual(await h.reply([row('b', ENDED)]), [ENDED, ENDED, ENDED, `90m total · ${ENDED}`, ENDED]);
+  assert.deepEqual(h.writesNow().map((n, i) => n - before[i]), [0, 2, 0, 0, 1], 'Now, then the loaded date, then the server one; others untouched');
 });
 
-test('a later page keeps a newer server date over the noted end, and replaces an older one', () => {
+test('a game the server leaves out, or a failed request, keeps the loaded date', async () => {
+  for (const games of [[], [row('b', ENDED)], [row('unlisted', ENDED)], [row('a', null)]]) {
+    const h = playedPage(playing('a'));
+    h.see({ status: 'online' });
+    assert.deepEqual(await h.reply(games), loaded, JSON.stringify(games));
+  }
   const h = playedPage(playing('a'));
   h.see({ status: 'online' });
-  const end = '2027-01-01T12:00:00.000Z';
-  for (const older of [h.old, '', null]) assert.equal(h.played.at('a', older), end);
-  assert.equal(h.played.at('a', '2027-01-01T12:00:05Z'), '2027-01-01T12:00:05Z');
-  assert.equal(h.played.at('b', h.old), h.old);
+  h.queue.shift().no(new Error('gone'));
+  await tick();
+  assert.deepEqual(h.text(), loaded);
 });
 
-test('every played date on the profile goes through the noted ends', () => {
+test('losing sight of the presence asks nothing and drops what was fetched, even a late answer', async () => {
+  const gone = playedPage(playing('a'));
+  assert.deepEqual(gone.see(null), loaded);
+  gone.see({ status: 'online' });
+  assert.equal(gone.asks.length, 0);
+
+  const h = playedPage(playing('a'));
+  h.see({ status: 'online' });
+  await h.reply([row('a', ENDED)]);
+  assert.deepEqual(h.see(null), loaded);
+  assert.equal(h.played.at('a', OLD), OLD, 'nor does a later redraw or page show it');
+
+  const late = playedPage(playing('a'));
+  late.see({ status: 'online' });
+  late.see(null);
+  late.see({ status: 'online' });
+  assert.deepEqual(await late.reply([row('a', ENDED)]), loaded);
+});
+
+test('an answer arriving after the profile is left is ignored', async () => {
+  const h = playedPage(playing('a'));
+  h.see({ status: 'online' });
+  h.here = false;
+  const before = h.writesNow();
+  assert.deepEqual(await h.reply([row('a', ENDED)]), loaded);
+  assert.deepEqual(h.writesNow(), before);
+});
+
+test('a later games page beats what was fetched, and answers out of order keep the newest', async () => {
+  const h = playedPage(playing('a'));
+  h.see({ status: 'online' });
+  h.see(playing('a'));
+  h.see({ status: 'online' });
+  const [first, second] = h.queue;
+  second.ok({ games: [row('a', ENDED)] });
+  await tick();
+  first.ok({ games: [row('a', '2027-01-01T01:00:00Z')] });
+  await tick();
+  assert.equal(h.played.at('a', OLD), ENDED);
+  assert.equal(h.played.at('a', '2027-01-01T08:00:00Z'), '2027-01-01T08:00:00Z');
+});
+
+test('every played date on the profile goes through the refreshed dates', () => {
   assert.match(app, /lastPlayedHtml\(shownPres, g\.game_id, played\.at\(g\.game_id, g\.last_played_at\)\)/);
   assert.match(app, /rows\.map\(\(g, i\) => mpRow\(g, i, week, mx\)\)/);
   assert.match(app, /<td class="n mp-last" \$\{data\}>\$\{lastPlayed\(at\)\}<\/td>/);
+  assert.match(app, /\(\) => syncPlayedCells\(root, shownPres, played\)\);/);
+  assert.match(app, /page = \$\("\.pbanner", root\);/);
   assert.match(app, /played\.see\(next\);\s*banner\.show\(next\);\s*syncPlayedCells\(root, next, played\);/);
 });
 
