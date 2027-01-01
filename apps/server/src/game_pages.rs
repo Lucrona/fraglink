@@ -13,7 +13,7 @@ use crate::error::{ApiResult, AppError};
 use crate::week;
 use crate::AppState;
 use axum::extract::{Path, State};
-use axum::http::{header, HeaderValue, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use axum::{Json, Router};
@@ -98,6 +98,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/games/tab", get(tab))
         .route("/api/v1/games/page/{slug}", get(page_api))
         .route("/api/v1/games/page/{slug}/me", get(page_me))
+        .route("/games", get(list_html))
         .route("/games/{slug}", get(page_html))
 }
 
@@ -264,6 +265,24 @@ async fn ensure_slugs(st: &AppState) -> ApiResult<SlugIndex> {
     }
     let _ = crate::game_history::all_catalogue(st).await?;
     Ok(slugs_of(st))
+}
+
+/// The canonical slug of each of `ids` that has a game page, without copying the index.
+pub(crate) async fn page_slugs(st: &AppState, ids: &[&str]) -> ApiResult<Vec<Option<String>>> {
+    let cold = st
+        .game_slugs
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .canonical
+        .is_empty();
+    if cold {
+        crate::game_history::all_catalogue(st).await?;
+    }
+    let index = st.game_slugs.lock().unwrap_or_else(|e| e.into_inner());
+    Ok(ids
+        .iter()
+        .map(|id| index.canonical.get(*id).cloned())
+        .collect())
 }
 
 pub fn slug_for(index: &SlugIndex, id: &str) -> String {
@@ -493,18 +512,93 @@ fn cached_tab(st: &AppState) -> Option<Value> {
 }
 
 async fn tab(State(st): State<AppState>) -> ApiResult<Json<Value>> {
-    if let Some(v) = cached_tab(&st) {
-        return Ok(Json(v));
+    Ok(Json(current_tab(&st).await?))
+}
+
+async fn current_tab(st: &AppState) -> ApiResult<Value> {
+    if let Some(v) = cached_tab(st) {
+        return Ok(v);
     }
     // one rebuild at a time: every catalogue edit now drops this cache
     let _guard = st.tab_build.lock().await;
-    if let Some(v) = cached_tab(&st) {
-        return Ok(Json(v));
+    if let Some(v) = cached_tab(st) {
+        return Ok(v);
     }
-    let started_gen = crate::game_history::catalogue_build_generation(&st);
-    let v = build_tab(&st).await?;
-    crate::game_history::store_public_if_current(&st, &st.games_tab, started_gen, &v);
-    Ok(Json(v))
+    let started_gen = crate::game_history::catalogue_build_generation(st);
+    let v = build_tab(st).await?;
+    crate::game_history::store_public_if_current(st, &st.games_tab, started_gen, &v);
+    Ok(v)
+}
+
+/// Rows on the first page of `/games` (app.js `PER`).
+const LIST_PER: usize = 18;
+
+/// The first page of the list in the page's default order (most played over the past 7
+/// days, then by name), and the number of supported games.
+async fn list_block(st: &AppState) -> ApiResult<String> {
+    let rows = crate::game_history::public_rows(st).await?;
+    let tab = current_tab(st).await.unwrap_or(Value::Null);
+    let mut minutes: HashMap<&str, i64> = HashMap::new();
+    for g in tab["ranked"].as_array().into_iter().flatten() {
+        if let (Some(id), Some(m)) = (g["game_id"].as_str(), g["minutes"].as_i64()) {
+            minutes.insert(id, m);
+        }
+    }
+    // asked fresh: an 18+ game is never named here, even from a list built before the flag
+    let adult = crate::game_flags::adult_ids(st).await?;
+    let (mut hot, mut cold) = (Vec::new(), Vec::new());
+    for g in rows.iter().filter(|g| !adult.contains(&g.id)) {
+        let m: i64 = std::iter::once(&g.id)
+            .chain(&g.aliases)
+            .filter_map(|id| minutes.get(id.as_str()))
+            .sum();
+        if m > 0 {
+            hot.push((m, g));
+        } else if cold.len() < LIST_PER {
+            cold.push(g);
+        }
+    }
+    // stable: equal hours stay in name order
+    hot.sort_by_key(|(m, _)| std::cmp::Reverse(*m));
+    let items: String = hot
+        .into_iter()
+        .map(|(_, g)| g)
+        .chain(cold)
+        .take(LIST_PER)
+        .map(|g| {
+            format!(
+                "<li><a href=\"/games/{}\">{}</a></li>",
+                crate::ssr::segment(&g.slug),
+                crate::ssr::esc(&g.name)
+            )
+        })
+        .collect();
+    Ok(format!(
+        "<p>{} supported games</p><ul>{items}</ul>",
+        crate::hours::group(rows.len() as i64)
+    ))
+}
+
+/// `GET /games`: the website's `games.html` with the list written into it.
+async fn list_html(State(st): State<AppState>, headers: HeaderMap) -> Response {
+    let page = match std::fs::read_to_string(st.cfg.site_dir.join("games.html")) {
+        Ok(p) => p,
+        Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
+    };
+    let mut html = crate::ssr::for_host(page, &headers);
+    match list_block(&st).await {
+        Ok(inner) => html = crate::ssr::insert(html, "<div data-list>", &inner),
+        // the page still works: its script loads the list itself
+        Err(e) => tracing::warn!("games page list: {}", e.message),
+    }
+    (
+        [
+            (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        html,
+    )
+        .into_response()
 }
 
 async fn build_tab(st: &AppState) -> ApiResult<Value> {
@@ -891,20 +985,24 @@ async fn friends_who_play(db: &PgPool, me: uuid::Uuid, game_id: &str) -> ApiResu
         .collect())
 }
 
-async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Response {
+async fn page_html(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    Path(slug): Path<String>,
+) -> Response {
     let index = match ensure_slugs(&st).await {
         Ok(i) => i,
         Err(e) => return e.into_response(),
     };
     let Some(game_id) = resolve_slug(&index, &slug).map(|s| s.to_string()) else {
-        return missing_game_page(&st, true);
+        return missing_game_page(&st, &headers, true);
     };
     // An HTML request carries no sign-in, so an 18+ game gets the plain shell: no name
     // in the title or link previews, and no redirect to the slug that spells it. The page
     // script then asks the API, which knows who is looking.
     match crate::game_flags::is_adult(&st, &game_id).await {
         Ok(false) => {}
-        Ok(true) => return unnamed_game_page(&st),
+        Ok(true) => return unnamed_game_page(&st, &headers),
         Err(e) => return e.into_response(),
     }
     let canon = slug_for(&index, &game_id);
@@ -912,17 +1010,15 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
         return Redirect::permanent(&format!("/games/{canon}")).into_response();
     }
     let body = match std::fs::read_to_string(st.cfg.site_dir.join(PAGE_HTML)) {
-        Ok(p) => p,
+        Ok(p) => crate::ssr::for_host(p, &headers),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
-    let name = match crate::game_history::all_catalogue(&st).await {
-        Ok(c) => c
-            .into_iter()
-            .find(|g| g.id == game_id)
-            .map(|g| g.name)
-            .unwrap_or_else(|| game_id.clone()),
-        Err(_) => game_id.clone(),
+    // a game the catalogue no longer has (hidden by staff) gets no content, as in the API
+    let listed = match crate::game_history::all_catalogue(&st).await {
+        Ok(c) => c.into_iter().find(|g| g.id == game_id).map(|g| g.name),
+        Err(_) => None,
     };
+    let name = listed.clone().unwrap_or_else(|| game_id.clone());
     let base = st.cfg.canonical_url.trim_end_matches('/');
     let url = format!("{base}/games/{canon}");
     let title = format!("{name} · Fraglink");
@@ -931,17 +1027,24 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
         "<title>{t}</title><meta name=\"description\" content=\"{d}\">\n\
          <link rel=\"canonical\" href=\"{u}\"><meta property=\"og:type\" content=\"website\">\
          <meta property=\"og:site_name\" content=\"Fraglink\"><meta property=\"og:title\" content=\"{t}\">\
-         <meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\">",
-        t = crate::web::esc(&title),
-        d = crate::web::esc(&desc),
-        u = crate::web::esc(&url),
+         <meta property=\"og:description\" content=\"{d}\"><meta property=\"og:url\" content=\"{u}\">{social}",
+        t = crate::ssr::esc(&title),
+        d = crate::ssr::esc(&desc),
+        u = crate::ssr::esc(&url),
+        social = crate::ssr::social(base, &title, &desc),
     );
-    let html = match (body.find(SEO_START), body.find(SEO_END)) {
+    let mut html = match (body.find(SEO_START), body.find(SEO_END)) {
         (Some(a), Some(z)) if a < z => {
             format!("{}{head}{}", &body[..a], &body[z + SEO_END.len()..])
         }
         _ => body,
     };
+    if let Some(name) = listed.filter(|_| crate::ssr::allowed(&st, &headers)) {
+        match game_block(&st, &game_id, &name).await {
+            Ok(inner) => html = crate::ssr::insert(html, "data-game-root>", &inner),
+            Err(e) => tracing::warn!("game page content: {}", e.message),
+        }
+    }
     let mut r = (
         StatusCode::OK,
         [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
@@ -954,9 +1057,9 @@ async fn page_html(State(st): State<AppState>, Path(slug): Path<String>) -> Resp
 }
 
 /// The game page shell with nothing about the game in it (18+ games).
-fn unnamed_game_page(st: &AppState) -> Response {
+fn unnamed_game_page(st: &AppState, headers: &HeaderMap) -> Response {
     let body = match std::fs::read_to_string(st.cfg.site_dir.join(PAGE_HTML)) {
-        Ok(p) => p,
+        Ok(p) => crate::ssr::for_host(p, headers),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let head = "<title>Game · Fraglink</title><meta name=\"robots\" content=\"noindex\">";
@@ -979,9 +1082,9 @@ fn unnamed_game_page(st: &AppState) -> Response {
     r
 }
 
-fn missing_game_page(st: &AppState, not_found: bool) -> Response {
+fn missing_game_page(st: &AppState, headers: &HeaderMap, not_found: bool) -> Response {
     let body = match std::fs::read_to_string(st.cfg.site_dir.join(PAGE_HTML)) {
-        Ok(p) => p,
+        Ok(p) => crate::ssr::for_host(p, headers),
         Err(_) => return StatusCode::SERVICE_UNAVAILABLE.into_response(),
     };
     let title = "Game not found · Fraglink";
@@ -1038,24 +1141,8 @@ async fn page_payload(
     }
     let (this_w, _) = windows(st);
     let min = min_players(st);
-    let all = all_time(&st.db, game_id).await?;
-    let show_stats = all.players >= min;
-    let stats = if show_stats {
-        let players_week = players_this_week(&st.db, game_id, &this_w).await?;
-        let tracked_min = week::minutes(all.tracked_s);
-        let has_imported = all.has_imported;
-        json!({
-            "total_seconds": if has_imported { all.total_min * 60 } else { all.tracked_s },
-            "total_minutes": all.total_min,
-            "tracked_seconds": all.tracked_s,
-            "tracked_minutes": tracked_min,
-            "has_imported": has_imported,
-            "sessions": all.sessions,
-            "players_this_week": players_week,
-        })
-    } else {
-        Value::Null
-    };
+    let stats = public_stats(st, game_id, &this_w).await?;
+    let show_stats = !stats.is_null();
     let board_n = public_board_count(&st.db, game_id, &this_w, viewer).await?;
     let show_top = board_n >= min;
     let top = if show_top {
@@ -1088,6 +1175,42 @@ async fn page_payload(
         "week_tz": st.cfg.public_week_tz,
         "min_players": min,
     }))
+}
+
+/// The community figures anyone may see, or null until [`min_players`] people have played.
+async fn public_stats(st: &AppState, game_id: &str, this_w: &week::Window) -> ApiResult<Value> {
+    let all = all_time(&st.db, game_id).await?;
+    if all.players < min_players(st) {
+        return Ok(Value::Null);
+    }
+    let players_week = players_this_week(&st.db, game_id, this_w).await?;
+    Ok(json!({
+        "total_seconds": if all.has_imported { all.total_min * 60 } else { all.tracked_s },
+        "total_minutes": all.total_min,
+        "tracked_seconds": all.tracked_s,
+        "tracked_minutes": week::minutes(all.tracked_s),
+        "has_imported": all.has_imported,
+        "sessions": all.sessions,
+        "players_this_week": players_week,
+    }))
+}
+
+/// What a game page says in its HTML. Top players are deliberately left to the script.
+async fn game_block(st: &AppState, game_id: &str, name: &str) -> ApiResult<String> {
+    let (this_w, _) = windows(st);
+    let s = public_stats(st, game_id, &this_w).await?;
+    let mut out = format!("<h1>{}</h1>", crate::ssr::esc(name));
+    if !s.is_null() {
+        let n = |k: &str| s[k].as_i64().unwrap_or(0);
+        out += &format!(
+            "<dl><dt>Community total on Fraglink</dt><dd>{}</dd><dt>Players in the past 7 days</dt><dd>{}</dd><dt>Tracked sessions</dt><dd>{}</dd></dl>",
+            crate::ssr::time(n("total_minutes")),
+            crate::hours::group(n("players_this_week")),
+            crate::hours::group(n("sessions")),
+        );
+    }
+    out += "<p><a href=\"/games\">All games on Fraglink</a></p>";
+    Ok(out)
 }
 
 async fn increment_views(db: &PgPool, game_id: &str) {

@@ -46,7 +46,9 @@
 </div></header>
 </div>
 <div class="retro" id="rbars">
+<!--{{if regexMatch `(?i)^beta\.playfraglink\.com(:[0-9]+)?$` .Req.Host}}-->
 <div class="preview-flag"><div class="wrap">Private preview. Not public yet.</div></div>
+<!--{{end}}-->
 </div>
 <main>
 {{body}}

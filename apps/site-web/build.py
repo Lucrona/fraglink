@@ -23,6 +23,10 @@ for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css",
     h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
+# The "Private preview" strip: a Caddy `templates` condition (inside HTML comments) that keeps it
+# on beta only. The server evaluates the same markers (apps/server/src/ssr.rs); keep them in step.
+BETA_BLOCK = re.compile(r"<!--\{\{if regexMatch [^\n]*?\.Req\.Host\}\}-->\n.*?\n<!--\{\{end\}\}-->\n?", re.S)
+assert len(BETA_BLOCK.findall(layout)) == 1, "layout.html: beta strip markers"
 # Cloudflare Turnstile site key (public). Widget "Fraglink website": playfraglink.com + beta.
 SITEKEY = os.environ.get("FRAGLINK_TURNSTILE_SITEKEY", "0x4AAAAAAFUF0sKGuaUYzQ8H")
 # Search engines. Production is playfraglink.com; beta sends noindex headers and Disallow: / (Caddy).
@@ -37,6 +41,9 @@ def seo_tags(page, title, desc):
           f'<meta property="og:title" content="{title}">\n<meta property="og:description" content="{desc}">\n'
           f'<meta property="og:image" content="{OG_IMG}">\n<meta property="og:image:width" content="1200">\n'
           f'<meta property="og:image:height" content="630">\n<meta name="twitter:card" content="summary_large_image">')
+    if page in ("games", "game", "profile"):  # the server replaces these on /u/* and /games/*
+        og += (f'\n<meta name="twitter:title" content="{title}">\n<meta name="twitter:description" content="{desc}">\n'
+               f'<meta name="twitter:image" content="{OG_IMG}">')
     if page not in INDEXABLE:  # sign-in, settings, friends, reset, admin, 404, profile template...
         return '<meta name="robots" content="noindex">\n' + og
     path = INDEXABLE[page]
@@ -65,8 +72,10 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
                  .replace("{{body}}", body.strip()).replace("{{v}}", v)).replace("__SITEKEY__", SITEKEY)
     out = out.replace("__SKEL_ROWS__", SKEL_ROW * 18).replace("__SKEL_PROFILE__", PROFILE_SKELETON)
     if meta.get("page") in ("privacy", "terms"):  # published legal pages: no "Private preview" strip, even on beta
-        out = re.sub(r'<div class="preview-flag">.*?</div></div>\n?', "", out)
+        out = BETA_BLOCK.sub("", out)
     assert "xfire" not in out.lower(), name
+    # Caddy runs these files through its template engine: no other "{{" may reach it
+    assert "{{" not in BETA_BLOCK.sub("", out), name
     # "path:connect/battlenet/verify" -> dist/connect/battlenet/verify.html (Caddy: try_files {path}.html)
     dest = os.path.join(DIST, meta["path"].strip("/") + ".html") if meta.get("path") else os.path.join(DIST, name)
     os.makedirs(os.path.dirname(dest), exist_ok=True)

@@ -859,28 +859,76 @@ async fn catalogue(
 ) -> ApiResult<Response> {
     let term = q.q.as_deref().unwrap_or("").trim().to_lowercase();
     if term.is_empty() {
-        if let Some(c) = cached_catalogue(&st) {
-            return Ok(serve_catalogue(&headers, &c));
-        }
-        let _guard = st.catalogue_build.lock().await;
-        if let Some(c) = cached_catalogue(&st) {
-            return Ok(serve_catalogue(&headers, &c));
-        }
-        let mut built = None;
-        for _ in 0..3 {
-            let started_gen = catalogue_generation(&st);
-            let next = build_catalogue_payload(&st, "").await?;
-            let stored = store_catalogue_if_current(&st, started_gen, next.clone());
-            built = Some(next);
-            if stored {
-                break;
-            }
-        }
-        let built = built.expect("catalogue rebuild");
-        return Ok(serve_catalogue(&headers, &built));
+        return Ok(serve_catalogue(&headers, &current_catalogue(&st).await?));
     }
     let built = build_catalogue_payload(&st, &term).await?;
     Ok(serve_catalogue_search(&built))
+}
+
+/// The cached public catalogue, rebuilt (one request at a time) when stale.
+async fn current_catalogue(st: &AppState) -> ApiResult<CatalogueCache> {
+    if let Some(c) = cached_catalogue(st) {
+        return Ok(c);
+    }
+    let _guard = st.catalogue_build.lock().await;
+    if let Some(c) = cached_catalogue(st) {
+        return Ok(c);
+    }
+    let mut built = None;
+    for _ in 0..3 {
+        let started_gen = catalogue_generation(st);
+        let next = build_catalogue_payload(st, "").await?;
+        let stored = store_catalogue_if_current(st, started_gen, next.clone());
+        built = Some(next);
+        if stored {
+            break;
+        }
+    }
+    Ok(built.expect("catalogue rebuild"))
+}
+
+/// One row of the public Games page.
+pub(crate) struct Row {
+    pub id: String,
+    pub name: String,
+    pub slug: String,
+    pub aliases: Vec<String>,
+}
+
+/// [`current_catalogue`] as rows, with the ETag they were read from.
+pub(crate) type CachedRows = (String, Arc<Vec<Row>>);
+
+/// The same list `GET /api/v1/games/catalogue` serves (name order), parsed once per build.
+pub(crate) async fn public_rows(st: &AppState) -> ApiResult<Arc<Vec<Row>>> {
+    let c = current_catalogue(st).await?;
+    if let Some((etag, rows)) = st
+        .catalogue_rows
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .as_ref()
+    {
+        if *etag == c.etag {
+            return Ok(rows.clone());
+        }
+    }
+    let body: Value = serde_json::from_slice(&c.json).unwrap_or(Value::Null);
+    let text = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    let rows: Arc<Vec<Row>> = Arc::new(
+        body["games"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| Row {
+                id: text(&g[0]),
+                name: text(&g[1]),
+                slug: text(&g[3]),
+                aliases: g[6].as_array().into_iter().flatten().map(text).collect(),
+            })
+            .collect(),
+    );
+    *st.catalogue_rows.lock().unwrap_or_else(|e| e.into_inner()) =
+        Some((c.etag.clone(), rows.clone()));
+    Ok(rows)
 }
 
 fn serve_catalogue(headers: &HeaderMap, c: &CatalogueCache) -> Response {
