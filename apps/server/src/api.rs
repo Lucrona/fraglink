@@ -22,6 +22,7 @@ pub fn routes() -> Router<AppState> {
         .route("/api/v1/auth/signup", post(signup))
         .route("/api/v1/auth/login", post(login))
         .route("/api/v1/auth/logout", post(logout))
+        .route("/api/v1/auth/cookie-session", post(cookie_session))
         .route("/api/v1/me", get(me).delete(delete_me))
         .route("/api/v1/me/password", post(change_password))
         .route("/api/v1/me/email", post(change_email))
@@ -72,7 +73,13 @@ pub fn check_origin(auth: &AuthUser, headers: &HeaderMap, state: &AppState) -> A
 }
 
 pub fn same_origin(headers: &HeaderMap, state: &AppState) -> ApiResult<()> {
-    let origin = state.cfg.public_origin();
+    let mut origin = state.cfg.public_origin();
+    // the beta preview is this same server under its own name
+    if origin == "https://playfraglink.com"
+        && headers.get("host").and_then(|v| v.to_str().ok()) == Some("beta.playfraglink.com")
+    {
+        origin = "https://beta.playfraglink.com".to_string();
+    }
     let bad = || {
         AppError::new(
             StatusCode::FORBIDDEN,
@@ -119,7 +126,7 @@ async fn signup(
     State(st): State<AppState>,
     headers: HeaderMap,
     Json(r): Json<SignupReq>,
-) -> ApiResult<(StatusCode, Json<TokenResp>)> {
+) -> ApiResult<(StatusCode, HeaderMap, Json<TokenResp>)> {
     crate::features::require(
         &st,
         "signups",
@@ -133,7 +140,13 @@ async fn signup(
     let ctx = crate::geo::ReqCtx::from_headers(&st, &headers);
     let token = auth::issue_token_ctx(&st, user.id, "web", None, &ctx).await?;
     crate::account::send_verification(&st, &user).await?;
-    Ok((StatusCode::CREATED, Json(TokenResp { token, user })))
+    let mut cookies = HeaderMap::new();
+    crate::web::set_session_cookies(&mut cookies, &st, &token, crate::web::WEB_COOKIE_SECS);
+    Ok((
+        StatusCode::CREATED,
+        cookies,
+        Json(TokenResp { token, user }),
+    ))
 }
 
 #[derive(Deserialize)]
@@ -151,14 +164,50 @@ async fn login(
     State(st): State<AppState>,
     headers: HeaderMap,
     Json(r): Json<LoginReq>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(HeaderMap, Json<Value>)> {
     login_limit(&st, &headers)?;
     crate::turnstile::check(&st, &headers, r.turnstile.as_deref()).await?;
     let user = auth::check_login(&st, &r.email, &r.password).await?;
     let ctx = crate::geo::ReqCtx::from_headers(&st, &headers);
-    Ok(Json(
-        crate::mfa::finish_login(&st, user, "web", None, &ctx).await?,
-    ))
+    let body = crate::mfa::finish_login(&st, user, "web", None, &ctx).await?;
+    let mut cookies = HeaderMap::new();
+    // no token yet when a two-step code is still due
+    if let Some(token) = body["token"].as_str() {
+        crate::web::set_session_cookies(&mut cookies, &st, token, crate::web::WEB_COOKIE_SECS);
+    }
+    Ok((cookies, Json(body)))
+}
+
+/// Moves a website token that an older page kept in localStorage into the session cookie.
+/// It stays the same sign-in (same row), so several tabs can ask at once and revoking it
+/// still works.
+async fn cookie_session(
+    State(st): State<AppState>,
+    headers: HeaderMap,
+    a: AuthUser,
+) -> ApiResult<(StatusCode, HeaderMap)> {
+    let Some((token, false)) = auth::bearer_or_cookie_headers(&headers) else {
+        return Err(AppError::unauthorized());
+    };
+    if a.kind != "web" {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "web_sign_in_required",
+            "Sign in on the Fraglink website.",
+        ));
+    }
+    crate::hardening::from_our_pages(&headers, &st)?;
+    let expires: Option<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT expires_at FROM auth_tokens WHERE id = $1")
+            .bind(a.token_id)
+            .fetch_one(&st.db)
+            .await?;
+    let max_age = expires.map_or(crate::web::WEB_COOKIE_SECS, |e| {
+        (e - Utc::now()).num_seconds().max(0)
+    });
+    let mut cookies = HeaderMap::new();
+    crate::web::set_session_cookies(&mut cookies, &st, &token, max_age);
+    Ok((StatusCode::NO_CONTENT, cookies))
 }
 
 const MINUTE: std::time::Duration = std::time::Duration::from_secs(60);
@@ -324,10 +373,7 @@ async fn logout(
     st.hub.kick_revoked(&st.db, a.user.id).await;
     let mut res = StatusCode::NO_CONTENT.into_response();
     if a.via_cookie {
-        res.headers_mut().insert(
-            axum::http::header::SET_COOKIE,
-            crate::web::session_cookie(&st, "", 0),
-        );
+        crate::web::clear_session_cookies(res.headers_mut(), &st);
     }
     Ok(res)
 }
@@ -378,7 +424,7 @@ async fn delete_me(
     headers: HeaderMap,
     a: AuthUser,
     Json(r): Json<DeleteMeReq>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(HeaderMap, Json<Value>)> {
     check_origin(&a, &headers, &st)?;
     auth::check_login(&st, &a.user.handle, &r.password).await?;
     let mfa = crate::mfa::enabled(&st, a.user.id).await?;
@@ -412,7 +458,11 @@ async fn delete_me(
         .execute(&st.db)
         .await?;
     tracing::info!(user = %a.user.id, "account deletion scheduled");
-    Ok(Json(json!({ "delete_after": when })))
+    let mut cookies = HeaderMap::new();
+    if a.via_cookie {
+        crate::web::clear_session_cookies(&mut cookies, &st);
+    }
+    Ok((cookies, Json(json!({ "delete_after": when }))))
 }
 
 // ------------------------------------------------------------------ account management

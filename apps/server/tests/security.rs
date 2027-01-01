@@ -155,6 +155,7 @@ async fn responses_carry_security_headers_and_logout_clears_the_cookie(pool: PgP
         .uri("/api/v1/auth/logout")
         .header(header::COOKIE, format!("fl_session={t}"))
         .header("origin", ORIGIN)
+        .header("x-fraglink-csrf", "1")
         .body(Body::empty())
         .unwrap();
     let r = send(&app, req).await;

@@ -303,6 +303,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/v1/features", axum::routing::get(features::public))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            hardening::csrf,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             features::gate,
         ))
         .layer(axum::middleware::from_fn(alerts::track))

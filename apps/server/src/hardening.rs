@@ -2,11 +2,12 @@
 //! client's IP, and defence-in-depth response headers (Caddy sets the site's own on
 //! HTTPS; these also cover direct and plain-HTTP requests).
 
+use crate::error::{ApiResult, AppError};
 use crate::AppState;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{header, HeaderName, HeaderValue};
+use axum::http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use std::net::{IpAddr, SocketAddr};
 
 /// Loopback (Caddy on the same machine) is always trusted; `extra` comes from
@@ -30,6 +31,55 @@ pub async fn client_address(State(st): State<AppState>, mut req: Request, next: 
         h.remove("x-forwarded-for");
         if let Ok(v) = HeaderValue::from_str(&peer.to_canonical().to_string()) {
             h.insert("x-forwarded-for", v);
+        }
+    }
+    next.run(req).await
+}
+
+/// Our pages send `X-Fraglink-CSRF: 1`. Another site can't add a header like that without
+/// a CORS preflight, which is never granted; the browser's own origin headers are checked
+/// as well.
+pub fn from_our_pages(headers: &HeaderMap, st: &AppState) -> ApiResult<()> {
+    let value = |name: &str| headers.get(name).and_then(|v| v.to_str().ok());
+    if value("x-fraglink-csrf") != Some("1") {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "csrf_required",
+            "Reload the page and try again.",
+        ));
+    }
+    if value("sec-fetch-site").is_some_and(|s| s != "same-origin" && s != "none") {
+        return Err(AppError::new(
+            StatusCode::FORBIDDEN,
+            "bad_origin",
+            "Request came from another site.",
+        ));
+    }
+    crate::api::same_origin(headers, st)
+}
+
+/// API writes that can be made with the session cookie. HQ has its own CSRF tokens; the two
+/// plain HTML forms never act on the session.
+fn cookie_write_path(path: &str) -> bool {
+    path.starts_with("/api/v1/")
+        && !path.starts_with("/api/v1/hq/")
+        && path != "/api/v1/form-fallback"
+        // carries its own one-time token (see `connect::confirm`)
+        && !(path.starts_with("/api/v1/connect/") && path.ends_with("/confirm"))
+}
+
+/// CSRF guard for every cookie-authenticated write. Bearer calls (the app, API clients)
+/// are not affected: a browser never adds that header on its own.
+pub async fn csrf(State(st): State<AppState>, req: Request, next: Next) -> Response {
+    let path = req.uri().path();
+    let headers = req.headers();
+    // staff calls from HQ are checked by `hq::staff_from_hq`, which ignores this cookie
+    let hq = path.starts_with("/api/v1/admin/") && crate::hq::hq_requested(headers);
+    let cookie_sign_in =
+        crate::auth::bearer_or_cookie_headers(headers).is_some_and(|(_, via_cookie)| via_cookie);
+    if !req.method().is_safe() && cookie_write_path(path) && !hq && cookie_sign_in {
+        if let Err(e) = from_our_pages(headers, &st) {
+            return e.into_response();
         }
     }
     next.run(req).await

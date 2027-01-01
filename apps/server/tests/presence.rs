@@ -550,7 +550,7 @@ async fn decline_and_cancel_push_friend_removed(pool: PgPool) {
 }
 
 #[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
-async fn ws_accepts_token_query_param(pool: PgPool) {
+async fn ws_accepts_the_session_cookie_from_our_origin(pool: PgPool) {
     let st = state(pool.clone());
     let app = fraglink_server::router(st.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -558,20 +558,15 @@ async fn ws_accepts_token_query_param(pool: PgPool) {
     let served = app.clone();
     tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
     let t = signup(&app, "wq@example.com", "wsquery").await;
-    let enc: String = t
-        .chars()
-        .map(|c| match c {
-            'A'..='Z' | 'a'..='z' | '0'..='9' | '-' | '_' | '.' | '~' => c.to_string(),
-            _ => format!("%{:02X}", c as u8),
-        })
-        .collect();
-    let mut req = format!("{}/api/v1/ws?token={enc}", base.replace("http://", "ws://"))
+    let mut req = format!("{}/api/v1/ws", base.replace("http://", "ws://"))
         .into_client_request()
         .unwrap();
-    let _ = req.headers_mut().remove("authorization");
+    req.headers_mut()
+        .insert("cookie", format!("fl_session={t}").parse().unwrap());
+    req.headers_mut().insert("origin", ORIGIN.parse().unwrap());
     let (ws, _) = tokio_tungstenite::connect_async(req)
         .await
-        .expect("ws connect with ?token=");
+        .expect("ws connect with the cookie");
     let mut c = Client { ws };
     let hello = c.next().await.expect("hello");
     assert_eq!(hello["type"], "hello");

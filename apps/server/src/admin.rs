@@ -210,12 +210,13 @@ impl FromRequestParts<AppState> for Staff {
         if crate::hq::hq_requested(&parts.headers) {
             return crate::hq::staff_from_hq(parts, st).await;
         }
-        // Signed out, cookie sessions and non-staff all look like "no such page".
+        // Signed out and non-staff both look like "no such page".
         let a = AuthUser::from_request_parts(parts, st)
             .await
             .map_err(|_| AppError::not_found())?;
-        // a desktop app's token never expires: staff tools need a website sign-in
-        if a.via_cookie || a.kind == "device" {
+        // a desktop app's token never expires: staff tools need a website sign-in (the
+        // session cookie, whose writes `hardening::csrf` guards)
+        if a.kind == "device" {
             return Err(AppError::not_found());
         }
         let role: Option<String> = sqlx::query_scalar("SELECT role FROM users WHERE id = $1")

@@ -12,7 +12,7 @@ use crate::error::{ApiResult, AppError};
 use crate::friends;
 use crate::AppState;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{Query, State};
+use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
@@ -1114,23 +1114,11 @@ pub async fn reset_all(st: &AppState) -> ApiResult<()> {
     Ok(())
 }
 
-#[derive(Debug, Deserialize)]
-pub struct WsAuth {
-    /// Browser WebSockets can't set Authorization headers, so the website passes
-    /// the same bearer token as `?token=`. Desktop still uses the header.
-    token: Option<String>,
-}
-
-async fn auth_for_ws(st: &AppState, headers: &HeaderMap, q: &WsAuth) -> Result<AuthUser, AppError> {
-    let from_header = auth::bearer_or_cookie_headers(headers);
-    let (token, via_cookie) = match (
-        q.token.as_deref().map(str::trim).filter(|t| !t.is_empty()),
-        from_header,
-    ) {
-        (Some(t), _) => (t.to_string(), false),
-        (None, Some(x)) => x,
-        (None, None) => return Err(AppError::unauthorized()),
-    };
+/// A bearer header (the app) or the session cookie (the website). Never the URL, which
+/// ends up in server and proxy logs.
+async fn auth_for_ws(st: &AppState, headers: &HeaderMap) -> Result<AuthUser, AppError> {
+    let (token, via_cookie) =
+        auth::bearer_or_cookie_headers(headers).ok_or_else(AppError::unauthorized)?;
     let (user, token_id, kind) = auth::user_for_token(st, &token, auth::desktop_version(headers))
         .await?
         .ok_or_else(AppError::unauthorized)?;
@@ -1145,10 +1133,9 @@ async fn auth_for_ws(st: &AppState, headers: &HeaderMap, q: &WsAuth) -> Result<A
 pub async fn ws_handler(
     State(st): State<AppState>,
     headers: HeaderMap,
-    Query(q): Query<WsAuth>,
     ws: WebSocketUpgrade,
 ) -> Response {
-    let a = match auth_for_ws(&st, &headers, &q).await {
+    let a = match auth_for_ws(&st, &headers).await {
         Ok(a) => a,
         Err(e) => return e.into_response(),
     };

@@ -869,7 +869,7 @@ async fn revoke_session(
     headers: HeaderMap,
     a: AuthUser,
     Path(id): Path<Uuid>,
-) -> ApiResult<StatusCode> {
+) -> ApiResult<(StatusCode, HeaderMap)> {
     api::check_origin(&a, &headers, &st)?;
     let n = sqlx::query(
         "UPDATE auth_tokens SET revoked_at = now() WHERE id = $1 AND user_id = $2 AND revoked_at IS NULL",
@@ -883,7 +883,11 @@ async fn revoke_session(
         return Err(AppError::not_found());
     }
     st.hub.kick_revoked(&st.db, a.user.id).await;
-    Ok(StatusCode::NO_CONTENT)
+    let mut cookies = HeaderMap::new();
+    if a.via_cookie && id == a.token_id {
+        crate::web::clear_session_cookies(&mut cookies, &st);
+    }
+    Ok((StatusCode::NO_CONTENT, cookies))
 }
 
 #[derive(Deserialize, Default)]
@@ -898,7 +902,7 @@ async fn revoke_all(
     headers: HeaderMap,
     a: AuthUser,
     body: Option<Json<RevokeAllReq>>,
-) -> ApiResult<Json<Value>> {
+) -> ApiResult<(HeaderMap, Json<Value>)> {
     api::check_origin(&a, &headers, &st)?;
     let all = body.map(|b| b.0.include_current).unwrap_or(false);
     let n = sqlx::query(
@@ -913,7 +917,11 @@ async fn revoke_all(
     .rows_affected();
     auth::revoke_pending(&st, a.user.id).await?;
     st.hub.kick_revoked(&st.db, a.user.id).await;
-    Ok(Json(json!({ "revoked": n })))
+    let mut cookies = HeaderMap::new();
+    if a.via_cookie && all {
+        crate::web::clear_session_cookies(&mut cookies, &st);
+    }
+    Ok((cookies, Json(json!({ "revoked": n }))))
 }
 
 // ------------------------------------------------------------------ played games

@@ -157,24 +157,43 @@ th{{color:#9fb3d6;font-weight:normal}} td.n{{text-align:right;white-space:nowrap
     ))
 }
 
-pub(crate) fn session_cookie(state: &AppState, token: &str, max_age: i64) -> HeaderValue {
+/// How long the cookies of a new website sign-in last: as long as its token.
+pub(crate) const WEB_COOKIE_SECS: i64 = auth::WEB_TOKEN_DAYS * 86400;
+
+/// Add the session cookie and `fl_signed_in`, which holds no secret and only tells the
+/// website's script that it is signed in.
+pub(crate) fn set_session_cookies(
+    headers: &mut HeaderMap,
+    state: &AppState,
+    token: &str,
+    max_age: i64,
+) {
     let secure = if state.cfg.secure_cookies() {
         "; Secure"
     } else {
         ""
     };
-    HeaderValue::from_str(&format!(
-        "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
-    ))
-    .expect("cookie")
+    let hint = if token.is_empty() { "" } else { "1" };
+    for cookie in [
+        format!(
+            "{SESSION_COOKIE}={token}; Path=/; HttpOnly; SameSite=Lax; Max-Age={max_age}{secure}"
+        ),
+        format!("fl_signed_in={hint}; Path=/; SameSite=Lax; Max-Age={max_age}{secure}"),
+    ] {
+        headers.append(
+            header::SET_COOKIE,
+            HeaderValue::from_str(&cookie).expect("cookie"),
+        );
+    }
+}
+
+pub(crate) fn clear_session_cookies(headers: &mut HeaderMap, state: &AppState) {
+    set_session_cookies(headers, state, "", 0);
 }
 
 fn redirect_with_cookie(state: &AppState, to: &str, token: &str) -> Response {
     let mut r = Redirect::to(to).into_response();
-    r.headers_mut().insert(
-        header::SET_COOKIE,
-        session_cookie(state, token, auth::WEB_TOKEN_DAYS * 86400),
-    );
+    set_session_cookies(r.headers_mut(), state, token, WEB_COOKIE_SECS);
     r
 }
 
@@ -448,8 +467,7 @@ async fn web_delete_account(
     crate::avatars::remove_files(&st, a.user.id);
     st.hub.kick_revoked(&st.db, a.user.id).await;
     let mut r = Redirect::to("/?msg=Your%20account%20was%20deleted.").into_response();
-    r.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&st, "", 0));
+    clear_session_cookies(r.headers_mut(), &st);
     r
 }
 
@@ -645,8 +663,7 @@ async fn logout_post(
         }
     }
     let mut r = Redirect::to("/").into_response();
-    r.headers_mut()
-        .insert(header::SET_COOKIE, session_cookie(&st, "", 0));
+    clear_session_cookies(r.headers_mut(), &st);
     r
 }
 
