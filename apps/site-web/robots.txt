@@ -16,3 +16,4 @@ Disallow: /logout
 Disallow: /updates/
 
 Sitemap: https://playfraglink.com/sitemap.xml
+Sitemap: https://playfraglink.com/image-sitemap.xml

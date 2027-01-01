@@ -69,25 +69,32 @@ pub fn insert(mut page: String, anchor: &str, inner: &str) -> String {
     page
 }
 
+pub const OG_ALT: &str = "Fraglink, a lightweight gaming tracker for Windows. See what your friends are playing and track your gaming hours.";
+
 /// Preview image and Twitter tags for a page's head. `base` is the canonical site;
 /// `title` and `desc` are plain text.
 pub fn social(base: &str, title: &str, desc: &str) -> String {
     let image = esc(&format!("{base}/assets/og-card.png"));
     format!(
         "<meta property=\"og:image\" content=\"{image}\"><meta property=\"og:image:width\" content=\"1200\">\
-         <meta property=\"og:image:height\" content=\"630\">{}",
+         <meta property=\"og:image:height\" content=\"630\"><meta property=\"og:image:alt\" content=\"{OG_ALT}\">{}",
         twitter(title, desc, &format!("{base}/assets/og-card.png"))
     )
 }
 
 /// `twitter:*` tags; all three arguments are plain text.
 pub fn twitter(title: &str, desc: &str, image: &str) -> String {
+    let alt = if image.ends_with("/assets/og-card.png") {
+        format!("<meta name=\"twitter:image:alt\" content=\"{}\">", OG_ALT)
+    } else {
+        String::new()
+    };
     format!(
-        "<meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"{}\">\
-         <meta name=\"twitter:description\" content=\"{}\"><meta name=\"twitter:image\" content=\"{}\">",
+        "<meta name=\"twitter:card\" content=\"summary_large_image\"><meta name=\"twitter:title\" content=\"{}\"><meta name=\"twitter:description\" content=\"{}\"><meta name=\"twitter:image\" content=\"{}\">{}",
         esc(title),
         esc(desc),
-        esc(image)
+        esc(image),
+        alt
     )
 }
 

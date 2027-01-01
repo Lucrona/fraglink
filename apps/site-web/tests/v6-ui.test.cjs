@@ -27,8 +27,8 @@ test('Option D tokens, self-hosted fonts and corner-bracket nav are in place', (
   assert.doesNotMatch(nav, /Players/);
 });
 
-test('official slogan is Time well played. on the landing hero and in metadata', () => {
-  assert.match(home, /Time well played/);
+test('official slogan is Time well played. on the landing hero', () => {
+  assert.match(home, /<h1>Time well<br>played<span class="dot">\.<\/span><\/h1>/);
   assert.match(home, /played<span class="dot">/);
   assert.match(build, /Time well played\./);
   assert.doesNotMatch(home, /PLAY\. CONNECT\. TRACK\./);
