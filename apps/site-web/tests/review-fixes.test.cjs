@@ -192,8 +192,8 @@ test('8: the Playing line links icon and name together, escaped, without nesting
   assert.match(html, /^<span class="st-verb">Playing <\/span><a class="pres-game" href="\/games\/wow-forever"><img[^>]*><span class="st-txt">A &lt;b&gt; &quot;Game&quot;<\/span><\/a><span class="tm"> · 47 min<\/span>$/);
   for (const p of [{ game_id: 'unlisted', game_name: 'x' }, { game_name: 'x' }]) assert.doesNotMatch(line(p), /<a /);
 
-  // Only the home card and the profile header use it, and neither wraps it in a link.
-  assert.equal((app.match(/presenceLine\(/g) || []).length, 3);
+   // The home card, profile header and friend lists use it, and none wraps it in a link.
+  assert.equal((app.match(/presenceLine\(/g) || []).length, 4);
   assert.doesNotMatch(app, /<a\b[^>]*>(?:(?!<\/a>)[^`])*\$\{[^}]*(?:presenceHtml|line\.html)/);
   assert.match(optd, /a\.pres-game:hover \.st-txt\{text-decoration:underline\}/);
   assert.match(optd, /a\.pres-game:focus-visible\{outline:2px solid var\(--or\);outline-offset:2px/);

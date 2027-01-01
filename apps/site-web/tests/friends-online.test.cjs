@@ -36,7 +36,7 @@ test('signed-in home Friends card has All, Online and In game filters', () => {
 test('home Friends online renders preset and uploaded avatars, not only a tinted initial', () => {
   const { homeFriendAvatar, PRESET_GLYPHS } = avatarHelpers();
   const preset = homeFriendAvatar({ handle: 'cara', avatar: { kind: 'preset', preset: 3 } }, 'Cara', 'online', 'Online');
-  assert.match(preset, /class="fa has-av"/);
+  assert.match(preset, /class="fa has-av fp-avatar"/);
   assert.match(preset, /class="av p c3/);
   assert.ok(preset.includes(PRESET_GLYPHS[3]));
   const uploaded = homeFriendAvatar({

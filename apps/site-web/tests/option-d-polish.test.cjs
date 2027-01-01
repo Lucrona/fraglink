@@ -45,8 +45,11 @@ test('polish pass removes duplicate copy and keeps profile status and rank styli
   assert.match(css, /\.hero \.hl\{[^}]*background:none/);
   assert.match(css, /\.art-panel \.nums b span\{[^}]*font-size:24px/);
   assert.match(css, /\.art-panel \.nums small\{[^}]*font-size:14px/);
-  assert.match(css, /\.status \.dot/);
-  assert.match(css, /#22C55E/);
+  const shared = fs.readFileSync(path.join(root, 'static', 'assets', 'readable.css'), 'utf8');
+  assert.match(shared, /\.hero-status > span\.dot/);
+  assert.match(shared, /width:10px;height:10px/);
+  assert.match(shared, /width:12px;height:12px/);
+  assert.match(shared, /--presence-online:#3DDC84;--presence-away:#FFB020;--presence-offline:#6B7785/);
   assert.match(css, /#F59E0B/);
   assert.match(css, /\.mss \.msbar/);
 });
@@ -54,9 +57,9 @@ test('polish pass removes duplicate copy and keeps profile status and rank styli
 test('profile activity, friends and recent games match the approved row layout', () => {
   assert.match(app, /Played <b>/);
   assert.match(app, /class="t num">\$\{durShort/);
-  assert.match(app, /Last session \$\{durShort/);
-  assert.match(app, /class="fr"><a href=/);
-  assert.match(app, /class="st \$\{cls\}"/);
+  assert.doesNotMatch(app, /Last session \$\{durShort/);
+  assert.ok(app.includes('<div class="fr pfr" data-fh='));
+  assert.ok(app.includes(' fp-phone" title='));
   assert.match(css, /\.about \.bio\{[^}]*border-left:2px solid var\(--or\)/);
   assert.match(app, /"", "about"\)/);
   assert.match(download, /Start playing/);

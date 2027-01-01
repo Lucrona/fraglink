@@ -31,7 +31,7 @@ MOST_PLAYED = card("Most played",
                    f'<div class="mp-head"><div class="seg mp-seg"><button type="button" class="sk" tabindex="-1">All time</button><button type="button" class="sk" tabindex="-1">Past 7 days</button></div><a class="more">{sk("All 000 games →")}</a></div>', "mp")
 
 WEEK = card("Past 7 days",
-            '<div class="weekbars"><div class="bars">' + f'<div class="d"><span class="v">{sk("0.0")}</span><i class="b" style="height:40px"></i></div>' * 7 +
+            '<div class="weekbars"><div class="bars">' + f'<div class="d"><span class="v">{sk("0.0")}</span><i class="b" style="height:32px"></i></div>' * 7 +
             '</div><div class="dl7">' + f'<span>{sk("DAY")}</span>' * 7 + "</div></div>",
             f'<span class="sub2">{sk("Thu 00 Dec – Wed 00 Dec · 00.0 h")}</span>', "week")
 
@@ -94,6 +94,6 @@ PROFILE_SKELETON = (
     + pane("games", GAMES)
     + pane("activity", activity(18, False))
     + pane("friends", friends(3))
-    + pane("media", card("Miniprofile", '<div class="body mp mpv"><div class="sk" style="width:460px;max-width:100%;aspect-ratio:460/100"></div></div>', f'<a>{sk("Media & signatures »")}</a>'))
+    + pane("media", card("Miniprofile", '<div class="body mp mpv"><div class="sk" style="width:462px;max-width:100%;aspect-ratio:462/102;margin:0 auto"></div></div>', f'<a>{sk("Media & signatures »")}</a>'))
     + "</div>" + RIG + "</div>"
 )
