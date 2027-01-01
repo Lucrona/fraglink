@@ -17,9 +17,13 @@ def asset(name):
 for name, text in (("desk.css", "\n".join(exclude(asset(f)) for f in ("site.css", "option-d.css", "desk-theme.css"))),
                    ("retro-desk.css", scope(asset("retro.css")))):
     open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write(text)
+# Bundle mobile and desktop stylesheets into one render-blocking CSS file per viewport.
+for name, parts in (("phone.css", ("split.css", "site.css", "option-d.css", "readable.css", "motion.css")),
+                    ("desk-all.css", ("split.css", "desk.css", "retro-desk.css", "readable.css", "motion.css"))):
+    open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write("\n".join(asset(p) for p in parts))
 # everything a page loads, as built
 h = hashlib.sha256()
-for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "readable.css", "motion.css", "app.js", "admin.js", "hero.js", "skel.js"):
+for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "readable.css", "motion.css", "phone.css", "desk-all.css", "app.js", "admin.js", "hero.js", "skel.js"):
     h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()
@@ -67,7 +71,12 @@ for name in sorted(os.listdir(os.path.join(HERE, "pages"))):
     if meta.get("page") not in LIVE_PAGES:
         body = f'<div class="retro">\n{body.strip()}\n</div>'
     assert '"' not in title + desc and "<" not in title + desc, name
+    head_extra = (
+        '<link rel="preload" as="image" imagesrcset="/assets/hero-fraglink-800.webp 800w, /assets/hero-fraglink.webp 1920w" imagesizes="100vw" fetchpriority="high">\n'
+        if meta.get("page") == "home" else ""
+    )
     out = (layout.replace("{{seo}}", seo_tags(meta.get("page", ""), title, desc)).replace("{{desc}}", desc)
+                 .replace("{{head}}", head_extra)
                  .replace("{{title}}", title).replace("{{page}}", meta.get("page", ""))
                  .replace("{{body}}", body.strip()).replace("{{v}}", v)).replace("__SITEKEY__", SITEKEY)
     out = out.replace("__SKEL_ROWS__", SKEL_ROW * 18).replace("__SKEL_PROFILE__", PROFILE_SKELETON)

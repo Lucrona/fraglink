@@ -1570,6 +1570,7 @@ async fn set_privacy(
             "18+ settings are only for players aged 18 or over.",
         ));
     }
+    let now_playing_changed = patch.contains_key("now_playing");
     let (share, public, friends, privacy, adult, adult_public): (
         bool,
         bool,
@@ -1601,7 +1602,7 @@ async fn set_privacy(
     if r.show_adult_games.is_some() {
         crate::presence::resend_friends(&st, a.user.id).await?;
     }
-    if r.show_adult_publicly.is_some() {
+    if r.show_adult_publicly.is_some() || r.public_profile.is_some() || now_playing_changed {
         crate::presence::push_to_friends(&st, a.user.id, &a.user.handle).await?;
     }
     Ok(Json(
