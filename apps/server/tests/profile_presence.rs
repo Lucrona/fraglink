@@ -238,28 +238,30 @@ async fn hide_game_and_now_playing_push_live_updates_to_friends(pool: PgPool) {
     assert_eq!(both(&app, Some(&alice)).await.1["game_id"], "wow");
 
     // 3. Toggle privacy.now_playing off -> WS push + /presence strips game
-    api(
+    let r = api(
         &app,
-        "PATCH",
+        "POST",
         "/api/v1/me/privacy",
         Some(&bob),
         Some(json!({ "privacy": { "now_playing": false } })),
     )
     .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     let _msg = next_bob_presence(&mut ws)
         .await
         .expect("WS push when now_playing turned off");
     assert!(both(&app, Some(&alice)).await.1["game_id"].is_null());
 
     // 4. Toggle privacy.now_playing back on -> WS push + /presence restores game
-    api(
+    let r = api(
         &app,
-        "PATCH",
+        "POST",
         "/api/v1/me/privacy",
         Some(&bob),
         Some(json!({ "privacy": { "now_playing": true } })),
     )
     .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
     let _msg = next_bob_presence(&mut ws)
         .await
         .expect("WS push when now_playing turned on");
