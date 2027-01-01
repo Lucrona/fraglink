@@ -13,6 +13,8 @@
   ];
   var VISITED = "fraglink_hero_visited", LAST = "fraglink_hero_last", SESSION = "fraglink_hero_session";
   function apply(id) {
+    if (img.getAttribute("data-hero") === id && img.getAttribute("srcset")) return;
+    img.srcset = "/assets/hero-" + id + "-800.webp 800w, /assets/hero-" + id + ".webp 1920w";
     img.src = "/assets/hero-" + id + ".webp";
     img.setAttribute("data-hero", id);
   }

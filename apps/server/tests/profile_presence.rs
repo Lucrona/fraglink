@@ -133,3 +133,137 @@ async fn live_presence_follows_the_profile_rules(pool: PgPool) {
     api(&app, "POST", "/api/v1/blocks", Some(&bob), body).await;
     assert_eq!(both(&app, Some(&stranger)).await.0, StatusCode::NOT_FOUND);
 }
+
+#[sqlx::test(migrator = "fraglink_server::MIGRATOR")]
+async fn hide_game_and_now_playing_push_live_updates_to_friends(pool: PgPool) {
+    use futures_util::StreamExt;
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+
+    let st = state(pool.clone());
+    let app = fraglink_server::router(st.clone());
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let served = app.clone();
+    tokio::spawn(async move { axum::serve(listener, served).await.unwrap() });
+
+    let alice = signup(&app, "pp-a@example.com", "alice").await;
+    let bob = signup(&app, "pp-b@example.com", "bob").await;
+    for (token, other) in [(&alice, "bob"), (&bob, "alice")] {
+        api(
+            &app,
+            "POST",
+            "/api/v1/friends/request",
+            Some(token),
+            Some(json!({ "handle": other })),
+        )
+        .await;
+    }
+    sql(
+        &pool,
+        "INSERT INTO games (id, name, verified) VALUES ('wow', 'World of Warcraft', true) ON CONFLICT DO NOTHING",
+    )
+    .await;
+    let bid: uuid::Uuid = sqlx::query_scalar("SELECT id FROM users WHERE handle = 'bob'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    fraglink_server::presence::set_from(
+        &st,
+        bid,
+        "bob",
+        "online",
+        Some(Some(fraglink_server::presence::GameRef {
+            id: "wow".into(),
+            name: None,
+            started_at: None,
+            detail: None,
+            hidden: false,
+        })),
+    )
+    .await
+    .unwrap();
+
+    let mut ws_req = format!("{}/api/v1/ws", base.replace("http://", "ws://"))
+        .into_client_request()
+        .unwrap();
+    ws_req
+        .headers_mut()
+        .insert("authorization", format!("Bearer {alice}").parse().unwrap());
+    let (mut ws, _) = tokio_tungstenite::connect_async(ws_req).await.unwrap();
+    let _hello = ws.next().await.unwrap().unwrap();
+
+    async fn next_bob_presence(
+        ws: &mut tokio_tungstenite::WebSocketStream<
+            tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+        >,
+    ) -> Option<Value> {
+        for _ in 0..8 {
+            let Ok(Some(Ok(msg))) =
+                tokio::time::timeout(std::time::Duration::from_secs(2), ws.next()).await
+            else {
+                return None;
+            };
+            let v: Value = serde_json::from_str(msg.to_text().unwrap_or("")).unwrap_or(json!({}));
+            if v["type"] == "presence" && v["handle"] == "bob" {
+                return Some(v);
+            }
+        }
+        None
+    }
+
+    // 1. Hide game via hidden_games -> WS push + /presence strips game
+    api(
+        &app,
+        "POST",
+        "/api/v1/me/games/hide",
+        Some(&bob),
+        Some(json!({ "game_id": "wow", "hidden": true })),
+    )
+    .await;
+    let msg = next_bob_presence(&mut ws).await.expect("WS push on hide");
+    assert!(msg["game_id"].is_null(), "expected stripped game: {msg}");
+    assert!(both(&app, Some(&alice)).await.1["game_id"].is_null());
+
+    // 2. Unhide game -> WS push + /presence restores game
+    api(
+        &app,
+        "POST",
+        "/api/v1/me/games/hide",
+        Some(&bob),
+        Some(json!({ "game_id": "wow", "hidden": false })),
+    )
+    .await;
+    let msg = next_bob_presence(&mut ws).await.expect("WS push on unhide");
+    assert_eq!(msg["game_id"], "wow", "expected restored game: {msg}");
+    assert_eq!(both(&app, Some(&alice)).await.1["game_id"], "wow");
+
+    // 3. Toggle privacy.now_playing off -> WS push + /presence strips game
+    let r = api(
+        &app,
+        "POST",
+        "/api/v1/me/privacy",
+        Some(&bob),
+        Some(json!({ "privacy": { "now_playing": false } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let _msg = next_bob_presence(&mut ws)
+        .await
+        .expect("WS push when now_playing turned off");
+    assert!(both(&app, Some(&alice)).await.1["game_id"].is_null());
+
+    // 4. Toggle privacy.now_playing back on -> WS push + /presence restores game
+    let r = api(
+        &app,
+        "POST",
+        "/api/v1/me/privacy",
+        Some(&bob),
+        Some(json!({ "privacy": { "now_playing": true } })),
+    )
+    .await;
+    assert_eq!(r.status, StatusCode::OK, "{}", r.text);
+    let _msg = next_bob_presence(&mut ws)
+        .await
+        .expect("WS push when now_playing turned on");
+    assert_eq!(both(&app, Some(&alice)).await.1["game_id"], "wow");
+}

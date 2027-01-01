@@ -515,7 +515,7 @@ function watchProfileStatus(root, p, onShow) {
   const owner = token(), friend = !!owner && p.relation === "friend";
   const path = "/users/" + encodeURIComponent(p.handle) + "/presence";
   let pres = p.presence, shown = heroStatus(pres).html, fetched = Date.now(), wait = 0;
-  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen, unhear;
+  let seq = 0, busySince = 0, timer = 0, stopped = false, stale = false, friendSeen, unhear, unpush;
   const here = () => token() === owner && el.isConnected && location.pathname.toLowerCase().startsWith("/u/" + p.handle.toLowerCase());
   const pause = () => { clearTimeout(timer); timer = 0; };
   let width = innerWidth; // a new width wraps differently, so measure afresh
@@ -529,6 +529,7 @@ function watchProfileStatus(root, p, onShow) {
     removeEventListener("pageshow", onVisible);
     removeEventListener("resize", onResize);
     if (unhear) unhear();
+    if (unpush) unpush();
   };
   const draw = async () => {
     const n = seq, next = pres;
@@ -604,6 +605,9 @@ function watchProfileStatus(root, p, onShow) {
   };
   if (friend) {
     unhear = onFriendsLive(heard);
+    unpush = onPresencePush(m => {
+      if (!stopped && m && m.handle && String(m.handle).toLowerCase() === p.handle.toLowerCase()) check();
+    });
     if (LIVE_FRIENDS.list) heard(LIVE_FRIENDS); // the socket answered before the profile did
   }
   schedule();
@@ -671,7 +675,7 @@ function gameLink(id, name, slug, inner) {
   const href = gameHref(id, name, slug);
   const body = inner != null ? inner : esc(name || "");
   const tip = name ? ` title="${esc(name)}"` : "";
-  return href ? `<a class="glink" href="${href}"${tip}>${body}</a>` : body;
+  return href ? `<a class="glink" href="${href}"${tip}>${body}</a>` : (name && inner == null ? `<span class="glink"${tip}>${body}</span>` : body);
 }
 function gameMetaHtml(g) {
   const rows = [["Genre", g && genreLabel(g.genre || g.genres)], ["Developer", g && g.developer], ["Released", g && releaseYear(g.release_date)]].filter(([, v]) => v && String(v).trim() && v !== "—");
@@ -1296,11 +1300,15 @@ async function fillDownload() {
 }
 
 /* ---------- live friends (WebSocket with ?token=, 20s poll fallback) ---------- */
-const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [] };
+const LIVE_FRIENDS = { incoming: 0, friends: 0, online: 0, list: null, _ws: null, _poll: null, _onChange: [], _onPush: [] };
 // returns the remover; it swaps in a new array, so removing during a notify skips nobody
 function onFriendsLive(fn) {
   LIVE_FRIENDS._onChange.push(fn);
   return () => { LIVE_FRIENDS._onChange = LIVE_FRIENDS._onChange.filter(f => f !== fn); };
+}
+function onPresencePush(fn) {
+  LIVE_FRIENDS._onPush.push(fn);
+  return () => { LIVE_FRIENDS._onPush = LIVE_FRIENDS._onPush.filter(f => f !== fn); };
 }
 function friendsLiveNotify() {
   renderHeader();
@@ -1346,6 +1354,9 @@ function startFriendsLive() {
         if (!m || !m.type) return;
         if (m.type === "hello" && m.friends) applyFriendsSnapshot(m.friends);
         else if (m.type === "friend_request" || m.type === "friend_accepted" || m.type === "friend_removed" || m.type === "presence") {
+          if (m.type === "presence") {
+            LIVE_FRIENDS._onPush.forEach(fn => { try { fn(m); } catch (e) { console.error(e); } });
+          }
           // Re-fetch so counts and lists stay exact (presence alone doesn't change request counts).
           refreshFriendsLive();
         }
