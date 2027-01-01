@@ -347,7 +347,7 @@ function nowRowHtml(pres, retro) {
     const text = `<span>${isUnlisted(id) ? "Playing a game now" : `Playing ${gameLink(id, name)} now`}${from ? ` <span class="ma-tm">for ${since(from)}</span>` : ""}</span>`;
     return `<div class="ma-day" data-now>Now</div><div class="ma-row" data-now>${iconLink(id, name)}${text}</div>`;
   }
-  const text = `<span><i class="dot now online ma-live" aria-hidden="true"></i>${isUnlisted(id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(id, name)}</b>`}</span>${from ? `<span class="t num">${durShort((Date.now() - new Date(from).getTime()) / 1000)}</span>` : ""}`;
+  const text = `<span>${isUnlisted(id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(id, name)}</b>`}</span>${from ? `<span class="t num">${durShort((Date.now() - new Date(from).getTime()) / 1000)}</span>` : ""}`;
   return `<div class="day ma-day" data-now>Now</div><div class="ai ma-row" data-now>${iconLink(id, name)}${text}</div>`;
 }
 /* Applies Recent activity's cap (data-cap, which counts the Now row). Rows past it stay in the
@@ -378,13 +378,13 @@ function syncNowRows(root, pres, emptyText) {
     if (box._now === html) return;
     box._now = html;
     const old = $$("[data-now]", box), links = old.flatMap(el => $$("a", el)), at = links.indexOf(document.activeElement);
-    // Only the duration changed: keep the row and its running pulse.
+    // Only the duration changed: keep the row.
     if (html && old.length === 2) {
       const t = document.createElement("template");
       t.innerHTML = html;
       const next = Array.from(t.content.children);
       const oldTime = old[1].querySelector(".t.num"), nextTime = next[1] && next[1].querySelector(".t.num");
-      if (oldTime && nextTime && old[1].querySelector(".ma-live")) {
+      if (oldTime && nextTime) {
         const previous = oldTime.textContent;
         oldTime.textContent = nextTime.textContent;
         if (old.map(el => el.outerHTML).join("") === next.map(el => el.outerHTML).join("")) return;

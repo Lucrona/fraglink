@@ -6,11 +6,10 @@ html body .favl.fp-avatar{display:flex;overflow:visible}
 html body .fr > .fp-avatar{width:30px;height:30px}
 html body .fr .fp-avatar > .av,html body .fr .fp-avatar > .fa{width:100%;height:100%;box-sizing:border-box}
 body.retro .fr > .fp-avatar,.retro body .fr > .fp-avatar,html body .retro .fr > .fp-avatar{width:32px;height:32px}
-html body .dot.fp-dot,html body .dot.ma-live{display:inline-block;box-sizing:content-box;width:10px;height:10px;min-width:10px;min-height:10px;flex:none;border:0;border-radius:50%;background:#3DDC84;color:transparent;box-shadow:0 0 0 2px var(--fp-ring);position:relative;vertical-align:middle;font-size:0;line-height:0;z-index:2}
+html body .dot.fp-dot{display:inline-block;box-sizing:content-box;width:10px;height:10px;min-width:10px;min-height:10px;flex:none;border:0;border-radius:50%;background:#3DDC84;color:transparent;box-shadow:0 0 0 2px var(--fp-ring);position:relative;vertical-align:middle;font-size:0;line-height:0;z-index:2}
 html body .dot.fp-dot.away{background:#FFB020}
 html body .dot.fp-dot.offline{background:#6B7785}
 html body .fp-avatar > .dot.fp-dot.fp-corner{position:absolute;width:12px;height:12px;min-width:12px;min-height:12px;right:-2px;bottom:-2px}
-html body .act.mact .ma-row > span > .ma-live{display:inline-block;width:10px;height:10px;margin:0 8px 0 2px;vertical-align:middle}
 html body .profile .flist .fp-text,html body .profile .fr.pfr .fp-phone{font-size:14px;font-weight:400;min-width:0;overflow-wrap:anywhere}
 html body .profile .flist .fp-text.off,html body .profile .fr.pfr .fp-phone.off{color:#A7B1BD}
 html body .fp-text > .fgame,html body .fp-phone > .fgame{display:inline-flex;align-items:center;gap:6px;min-width:0;max-width:100%}
