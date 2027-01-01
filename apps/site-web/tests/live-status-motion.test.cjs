@@ -209,14 +209,14 @@ test('only the Now row of Recent activity follows the presence', () => {
     insertAdjacentHTML(where, html) {
       assert.equal(where, 'afterbegin');
       this.writes++;
-      if (html.includes('data-now')) this.now = html; else this.empty = html;
+      if (html.includes('data-now')) this.now = html; else this.empty += html;
     },
   });
   const ctx = vm.createContext({
     document: { activeElement: null },
     isUnlisted: g => !g || g === 'unlisted', gameLink: (id, n) => n, iconLink: () => '<i></i>', since: () => '5m',
     $: (s, box) => {
-      if (s === '.ma-row') return box.others || box.now ? {} : null;
+      if (s === '.ma-row, .empty') return box.others || box.now || box.empty ? {} : null;
       return box.empty ? { remove: () => { box.empty = ''; } } : null;
     },
     $$: (s, box) => {
@@ -248,6 +248,34 @@ test('only the Now row of Recent activity follows the presence', () => {
     assert.equal(wide.now + phone.now, '', JSON.stringify(gone));
     assert.match(wide.empty, /Nothing yet\./);
     assert.equal(phone.empty, '', 'no empty message beside other rows');
+  }
+});
+
+test('a panel that loaded empty never gets a second empty message', () => {
+  const src = between('/* Recent activity\'s "Now" row', '/* Keeps that line, and onShow');
+  for (const first of [{ status: 'online' }, { status: 'offline' }, null]) {
+    const box = { empty: 1, now: 0, closest: () => null,
+      insertAdjacentHTML(where, html) { if (html.includes('data-now')) this.now++; else this.empty++; } };
+    const ctx = vm.createContext({
+      document: { activeElement: null },
+      isUnlisted: () => false, gameLink: (id, n) => n, iconLink: () => '', since: () => '5m',
+      $: s => {
+        if (s === '.empty') return box.empty ? { remove: () => { box.empty--; } } : null;
+        return box.now || (s.includes('.empty') && box.empty) ? {} : null;
+      },
+      $$: s => {
+        if (s === '.mact') return [box];
+        return s === '[data-now]' && box.now ? [{ remove: () => { box.now = 0; } }] : [];
+      },
+    });
+    vm.runInContext(src.replace('old.flatMap(el => $$("a", el))', '[]'), ctx);
+    const sync = pres => ctx.syncNowRows({}, pres, 'Nothing yet.');
+    sync(first);
+    assert.equal(box.empty, 1, JSON.stringify(first));
+    sync({ status: 'online', game_id: 'a', game_name: 'Hades' });
+    assert.deepEqual([box.empty, box.now], [0, 1]);
+    sync(first);
+    assert.deepEqual([box.empty, box.now], [1, 0]);
   }
 });
 
@@ -283,7 +311,7 @@ test('the banner follows the shown game and falls back to the main game', () => 
   assert.equal(h.writes, 0, 'an unchanged banner is left alone');
   banner.show(playing('b'));
   assert.equal(h.art(), 'url(/art/b)');
-  for (const gone of [{ status: 'online' }, { ...playing('b'), status: 'offline' }, null, playing('unlisted')]) {
+  for (const gone of [{ status: 'online' }, { ...playing('b'), status: 'offline' }, playing('unlisted')]) {
     banner.show(playing('b'));
     banner.show(gone);
     assert.equal(h.art(), 'url(/art/main)', JSON.stringify(gone));
@@ -316,13 +344,34 @@ test('quitting a main game that is still listed keeps its art; a failed or late 
   banner.show(playing('a'));
   banner.show({ status: 'online' });
   banner.show(playing('a'));
-  banner.show(null);
+  banner.show({ status: 'offline' });
   const [old, latest] = h.queue;
   latest.no(new Error('gone'));
   await tick();
   old.ok({ games: [{ game_id: 'a' }] });
   await tick();
   assert.equal(h.art(), HERO);
+});
+
+test('revoked access shows the default art, unlike going offline', async () => {
+  for (const shown of [{ status: 'offline' }, playing('b'), playing('main')]) {
+    const h = follower(), banner = h.start(shown, { game_id: 'main' });
+    banner.show(null);
+    assert.equal(h.art(), HERO, JSON.stringify(shown));
+    banner.show(null);
+    assert.equal(h.asks.length, 0);
+    // access returns: the main game shows again only once the server still lists it
+    banner.show({ status: 'offline' });
+    assert.equal(h.art(), HERO);
+    await h.answer([{ game_id: 'main' }]);
+    assert.equal(h.art(), 'url(/art/main)');
+  }
+
+  const h = follower(), banner = h.start(playing('a'), { game_id: 'a' });
+  banner.show({ status: 'offline' });
+  banner.show(null);
+  await h.answer([{ game_id: 'a' }]);
+  assert.equal(h.art(), HERO, 'a late answer does not restore the art');
 });
 
 test('the Games table marks only the shown game as Now', () => {

@@ -290,7 +290,7 @@ function syncNowRows(root, pres, emptyText) {
       box.insertAdjacentHTML("afterbegin", html);
       const link = at >= 0 && $$("[data-now] a", box)[at];
       if (link) link.focus({ preventScroll: true });
-    } else if (!$(".ma-row", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
+    } else if (!$(".ma-row, .empty", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
   });
 }
 /* The banner art and the Games table's "Now" follow the header's presence too. */
@@ -306,9 +306,10 @@ function syncPlayedCells(root, pres) {
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
-   header may have just been hidden, so when it is the main game too, ask what is still listed. */
+   header may have just been hidden, so when it is the main game too, ask what is still listed.
+   No presence at all (private or blocked, unlike offline) means the default art. */
 function profileBanner(handle, pres, main) {
-  let game = liveGame(pres), art = null, drawn = "", asked = 0;
+  let game = liveGame(pres), art = null, drawn = "", asked = 0, revoked = false;
   const url = () => {
     const g = game && !isUnlisted(game.game_id) ? game : main;
     return (g && gartUrl(g.game_id)) || "/assets/hero-fraglink.webp";
@@ -331,9 +332,17 @@ function profileBanner(handle, pres, main) {
     url,
     attach(el) { art = el; drawn = url(); },
     show(next) {
+      if (!next) {
+        revoked = true;
+        game = main = null;
+        asked++; // an answer still on its way must not bring the art back
+        return draw();
+      }
       const was = game;
       game = liveGame(next);
-      if (was && main && was.game_id === main.game_id && (!game || game.game_id !== was.game_id)) recheck();
+      // back in view: the main game was forgotten, so ask again
+      if (revoked || (was && main && was.game_id === main.game_id && (!game || game.game_id !== was.game_id))) recheck();
+      revoked = false;
       draw();
     },
   };
