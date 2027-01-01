@@ -205,7 +205,7 @@ test('only the Now row of Recent activity follows the presence', () => {
   const src = between('/* Recent activity\'s "Now" row', '/* Keeps that line, and onShow');
   /* Just enough of a panel: the Now row, whether other rows exist, and the empty message. */
   const panel = (retro, others, empty) => ({
-    now: '', others, empty, writes: 0, closest: () => (retro ? {} : null),
+    now: '', others, empty, writes: 0, dataset: {}, closest: () => (retro ? {} : null),
     insertAdjacentHTML(where, html) {
       assert.equal(where, 'afterbegin');
       this.writes++;
@@ -254,7 +254,7 @@ test('only the Now row of Recent activity follows the presence', () => {
 test('a panel that loaded empty never gets a second empty message', () => {
   const src = between('/* Recent activity\'s "Now" row', '/* Keeps that line, and onShow');
   for (const first of [{ status: 'online' }, { status: 'offline' }, null]) {
-    const box = { empty: 1, now: 0, closest: () => null,
+    const box = { empty: 1, now: 0, dataset: {}, closest: () => null,
       insertAdjacentHTML(where, html) { if (html.includes('data-now')) this.now++; else this.empty++; } };
     const ctx = vm.createContext({
       document: { activeElement: null },
@@ -277,6 +277,99 @@ test('a panel that loaded empty never gets a second empty message', () => {
     sync(first);
     assert.deepEqual([box.empty, box.now], [1, 0]);
   }
+});
+
+/* Enough of a Recent activity panel for the Now row and the cap: labels and rows in order. */
+function panel({ cap, retro, days }) {
+  const node = (cls, now) => ({
+    cls, now, hidden: false, extra: false,
+    classList: { contains: c => cls === c },
+    matches: s => s === '[data-now]' && !!now,
+    toggleAttribute(name, on) { assert.equal(name, 'data-extra'); this.extra = on; },
+    remove() { box.els.splice(box.els.indexOf(this), 1); },
+  });
+  const more = { dataset: {}, parentNode: { hidden: false } };
+  const link = { parentNode: { hidden: false } };
+  const box = {
+    more, link, retro, dataset: cap ? { cap: String(cap) } : {}, els: [],
+    closest: s => (s === 'section' ? box : retro ? {} : null),
+    insertAdjacentHTML(where, html) {
+      const add = [...html.matchAll(/class="[^"]*\b(ma-day|ma-row)" data-now/g)].map(m => node(m[1], true));
+      assert.equal(add.length, 2);
+      box.els.unshift(...add);
+    },
+    /* what a viewer sees, e.g. "Now * Today 0 1" */
+    seen: () => box.els.filter(e => !e.hidden).map(e => (e.cls === 'ma-day' ? (e.now ? 'Now' : e.day) : e.now ? '*' : e.n)).join(' '),
+    control: () => !(retro ? more : link).parentNode.hidden,
+  };
+  let n = 0;
+  for (const [day, count] of days) {
+    box.els.push(Object.assign(node('ma-day'), { day }));
+    for (let i = 0; i < count; i++) box.els.push(Object.assign(node('ma-row'), { n: n++ }));
+  }
+  const ctx = vm.createContext({
+    document: { activeElement: null },
+    isUnlisted: () => false, gameLink: (id, name) => name, iconLink: () => '', since: () => '5m',
+    $: (s, root) => {
+      if (s === '[data-actmore]') return retro ? more : null;
+      if (s === '[data-actlink]') return retro ? null : link;
+      if (s === '.ma-row[data-now]') return root.els.find(e => e.now && e.cls === 'ma-row') || null;
+      if (s === '.empty') return null;
+      return root.els.find(e => e.cls === 'ma-row') || null;
+    },
+    $$: (s, root) => {
+      if (s === '.mact') return [box];
+      if (s === '[data-now]') return box.els.filter(e => e.now);
+      return s === 'a' ? [] : root.els.slice();
+    },
+  });
+  vm.runInContext(between('/* Recent activity\'s "Now" row', '/* The banner art and the Games table'), ctx);
+  box.sync = pres => ctx.syncNowRows({}, pres, 'Nothing yet.');
+  box.cap = () => ctx.capActivity(box);
+  box.cap();
+  return box;
+}
+
+test('the Now row coming and going keeps the activity cap, its day labels and See more right', () => {
+  const on = { status: 'online', game_id: 'a', game_name: 'Hades' }, off = { status: 'online' };
+  // [cap, days, without Now, control, with Now, control]
+  for (const [cap, days, without, c1, withNow, c2] of [
+    [4, [['Today', 3], ['Monday', 2]], 'Today 0 1 2 Monday 3', true, 'Now * Today 0 1 2', true],
+    [6, [['Today', 3], ['Monday', 2]], 'Today 0 1 2 Monday 3 4', false, 'Now * Today 0 1 2 Monday 3 4', false],
+    [6, [['Today', 3], ['Monday', 3]], 'Today 0 1 2 Monday 3 4 5', false, 'Now * Today 0 1 2 Monday 3 4', true],
+    [4, [['Today', 4]], 'Today 0 1 2 3', false, 'Now * Today 0 1 2', true],
+  ]) {
+    for (const retro of [false, true]) {
+      const box = panel({ cap, retro, days });
+      for (const [pres, seen, control] of [[off, without, c1], [on, withNow, c2], [off, without, c1], [null, without, c1], [on, withNow, c2]]) {
+        box.sync(pres);
+        assert.deepEqual([box.seen(), box.control()], [seen, control], `cap ${cap} retro ${retro}`);
+      }
+    }
+  }
+});
+
+test('an expanded desktop list stays expanded while the Now row comes and goes', () => {
+  const box = panel({ cap: 4, retro: true, days: [['Today', 4]] });
+  assert.equal(box.control(), false);
+  box.sync({ status: 'online', game_id: 'a', game_name: 'Hades' });
+  box.more.dataset.open = '1';
+  box.cap();
+  assert.equal(box.seen(), 'Now * Today 0 1 2 3');
+  box.sync({ status: 'online' });
+  assert.deepEqual([box.seen(), box.control()], ['Today 0 1 2 3', false]);
+  box.sync({ status: 'online', game_id: 'b', game_name: 'Celeste' });
+  assert.deepEqual([box.seen(), box.control()], ['Now * Today 0 1 2 3', true]);
+});
+
+test('the Activity tab shows every row, and only the two capped lists have a cap', () => {
+  const box = panel({ cap: 0, retro: false, days: [['Today', 9], ['Monday', 9]] });
+  box.sync({ status: 'online', game_id: 'a', game_name: 'Hades' });
+  assert.equal(box.els.filter(e => e.hidden).length, 0);
+  assert.match(app, /const actCap = \(\) => overviewMobile\(\) \? 4 : 6;/);
+  assert.match(app, /const ACT_CAP = 12;/);
+  assert.equal((app.match(/data-cap="/g) || []).length, 2);
+  assert.match(app, /\$\$\("\.mact", root\)\.forEach\(capActivity\);/);
 });
 
 /* The banner and Games table helpers, with the server's answer to "what is still listed" queued. */
@@ -305,31 +398,61 @@ function follower() {
 const playing = id => ({ status: 'online', game_id: id, game_name: id });
 const HERO = 'url(/assets/hero-fraglink.webp)';
 
-test('the banner follows the shown game and falls back to the main game', () => {
+test('the banner follows the shown game and falls back to the main game once it is confirmed', async () => {
   const h = follower(), banner = h.start(playing('a'), { game_id: 'main' });
   banner.show(playing('a'));
   assert.equal(h.writes, 0, 'an unchanged banner is left alone');
   banner.show(playing('b'));
   assert.equal(h.art(), 'url(/art/b)');
+  assert.equal(h.asks.length, 0, 'one live game to another asks nothing');
   for (const gone of [{ status: 'online' }, { ...playing('b'), status: 'offline' }, playing('unlisted')]) {
     banner.show(playing('b'));
     banner.show(gone);
+    assert.equal(h.art(), HERO, 'the cached main game waits for the answer');
+    banner.show(gone);
+    assert.equal(h.art(), HERO);
+    assert.equal(h.asks.length, 1, 'unchanged polls ask nothing');
+    await h.answer([{ game_id: 'main' }]);
     assert.equal(h.art(), 'url(/art/main)', JSON.stringify(gone));
+    banner.show(gone);
+    assert.equal(h.asks.length, 1);
+    h.asks.length = 0;
   }
-  assert.equal(h.asks.length, 0, 'no request unless the main game leaves the header');
+});
+
+test('a main game hidden while another is played does not come back', async () => {
+  for (const after of [{ status: 'online' }, { status: 'offline' }, playing('unlisted')]) {
+    const h = follower(), banner = h.start(playing('b'), { game_id: 'a' });
+    banner.show(after);
+    assert.equal(h.art(), HERO);
+    assert.match(h.asks[0], /^\/users\/bob\/profile\?show=games&/);
+    await h.answer([{ game_id: 'a', listed: false }, { game_id: 'c' }]);
+    assert.equal(h.art(), 'url(/art/c)', JSON.stringify(after));
+  }
+  const h = follower(), banner = h.start(playing('b'), { game_id: 'a' });
+  banner.show({ status: 'online' });
+  h.queue.shift().no(new Error('gone'));
+  await tick();
+  banner.show({ status: 'online' });
+  assert.equal(h.art(), HERO, 'a failed check shows no game');
+  assert.equal(h.asks.length, 1);
+  banner.show(playing('b'));
+  banner.show({ status: 'online' });
+  await h.answer([{ game_id: 'a' }]);
+  assert.equal(h.art(), 'url(/art/a)', 'the next switch asks again');
 });
 
 test('a hidden main game does not stay in the banner', async () => {
   const h = follower(), banner = h.start(playing('a'), { game_id: 'a' });
   banner.show({ status: 'online' });
-  assert.match(h.asks[0], /^\/users\/bob\/profile\?show=games&/);
   await h.answer([{ game_id: 'x', listed: false }, { game_id: 'b' }]);
   assert.equal(h.art(), 'url(/art/b)');
 
-  banner.show(playing('b'));
   banner.show(playing('c'));
   assert.equal(h.art(), 'url(/art/c)');
+  banner.show({ status: 'online' });
   await h.answer([]);
+  assert.equal(h.art(), HERO);
   banner.show(null);
   assert.equal(h.art(), HERO);
 });

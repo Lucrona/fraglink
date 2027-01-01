@@ -276,7 +276,28 @@ function nowRowHtml(pres, retro) {
     : `<span>${isUnlisted(id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(id, name)}</b>`}</span>${from ? `<span class="t num">${since(from)}</span>` : ""}`;
   return `<div class="${retro ? "" : "day "}ma-day" data-now>Now</div><div class="${retro ? "" : "ai "}ma-row" data-now>${iconLink(id, name)}${text}</div>`;
 }
-/* Brings that row in line with the presence the header shows; the other rows stay as drawn. */
+/* Applies Recent activity's cap (data-cap, which counts the Now row). Rows past it stay in the
+   page, hidden, so a Now row that comes or goes only changes which of them show. A day's label
+   goes with its first row. Without data-cap every row shows. */
+function capActivity(box) {
+  const cap = +box.dataset.cap;
+  if (!cap) return;
+  const more = $("[data-actmore]", box), open = !!more && more.dataset.open === "1";
+  let shown = $(".ma-row[data-now]", box) ? 1 : 0, day = null, extra = false;
+  $$(".ma-day, .ma-row", box).forEach(el => {
+    if (el.matches("[data-now]")) return;
+    if (el.classList.contains("ma-day")) { day = el; return; }
+    const over = shown++ >= cap;
+    extra = extra || over;
+    [day, el].forEach(x => { if (x) { x.toggleAttribute("data-extra", over); x.hidden = over && !open; } });
+    day = null;
+  });
+  // the desktop list opens in place; the phone card links to the Activity tab
+  if (more) more.parentNode.hidden = !extra;
+  const link = !more && $("[data-actlink]", box.closest("section"));
+  if (link) link.parentNode.hidden = !extra;
+}
+/* Brings that row in line with the presence the header shows, and the cap with it. */
 function syncNowRows(root, pres, emptyText) {
   $$(".mact", root).forEach(box => {
     const html = nowRowHtml(pres, !!box.closest(".retro"));
@@ -291,6 +312,7 @@ function syncNowRows(root, pres, emptyText) {
       const link = at >= 0 && $$("[data-now] a", box)[at];
       if (link) link.focus({ preventScroll: true });
     } else if (!$(".ma-row, .empty", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
+    capActivity(box);
   });
 }
 /* The banner art and the Games table's "Now" follow the header's presence too. */
@@ -306,7 +328,9 @@ function syncPlayedCells(root, pres) {
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
-   header may have just been hidden, so when it is the main game too, ask what is still listed.
+   header may have just been hidden, and so may the main game meanwhile, so falling back from live
+   art asks what is still listed. Until the answer it shows the default art, unless the main game's
+   art is what's already on screen.
    No presence at all (private or blocked, unlike offline) means the default art. */
 function profileBanner(handle, pres, main) {
   let game = liveGame(pres), art = null, drawn = "", asked = 0, revoked = false;
@@ -340,8 +364,10 @@ function profileBanner(handle, pres, main) {
       }
       const was = game;
       game = liveGame(next);
+      const left = was && !isUnlisted(was.game_id) && (!game || isUnlisted(game.game_id));
+      if (left && !(main && main.game_id === was.game_id)) main = undefined;
       // back in view: the main game was forgotten, so ask again
-      if (revoked || (was && main && was.game_id === main.game_id && (!game || game.game_id !== was.game_id))) recheck();
+      if (revoked || left) recheck();
       revoked = false;
       draw();
     },
@@ -3216,21 +3242,19 @@ pages.profile = async () => {
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const actCap = () => overviewMobile() ? 4 : 6;
-  const activityRows = cap => {
+  const activityRows = () => {
     let html = nowRowHtml(shownPres, false);
-    let lastDay = "", shown = html ? 1 : 0;
+    let lastDay = "";
     items.forEach(it => {
-      if (cap != null && shown >= cap) return;
       const lbl = dayLabel(it.at);
       html += (lbl !== lastDay ? `<div class="day ma-day">${lbl}</div>` : "") + `<div class="ai ma-row">${it.html}</div>`;
       lastDay = lbl;
-      shown++;
     });
     return html;
   };
   const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
-  const miniCard = () => sec("Recent activity", `<div class="act mact">${activityRows(actCap()) || actEmpty}</div>`, (nowRowHtml(shownPres, false) ? 1 : 0) + items.length > actCap() ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
-  const activityPane = () => sec("Recent activity", `<div class="act mact">${activityRows(null) || actEmpty}</div>`, "", "activity");
+  const miniCard = () => sec("Recent activity", `<div class="act mact" data-cap="${actCap()}">${activityRows() || actEmpty}</div>`, `<a data-actlink href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>`, "activity");
+  const activityPane = () => sec("Recent activity", `<div class="act mact">${activityRows() || actEmpty}</div>`, "", "activity");
 
   const friendLine = f => {
     const name = f.display_name || f.handle;
@@ -3308,18 +3332,14 @@ pages.profile = async () => {
     items.sort((x, y) => y.at - x.at);
     const ACT_CAP = 12;
     let act = nowRowHtml(shownPres, true);
-    let lastDay = "", shown = act ? 1 : 0, extraAct = 0;
+    let lastDay = "";
     items.forEach(it => {
       const lbl = dayLabel(it.at);
-      const hide = shown >= ACT_CAP;
-      if (hide) extraAct++;
-      const extra = hide ? ` data-extra="1" hidden` : "";
-      act += (lbl !== lastDay ? `<div class="ma-day"${extra}>${lbl}</div>` : "") + `<div class="ma-row"${extra}>${it.html}</div>`;
+      act += (lbl !== lastDay ? `<div class="ma-day">${lbl}</div>` : "") + `<div class="ma-row">${it.html}</div>`;
       lastDay = lbl;
-      shown++;
     });
-    const moreAct = extraAct ? `<div class="seemore"><a href="#" data-actmore>See more »</a></div>` : "";
-    const mini = sec("Recent activity", `<div class="body mact">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`, "", "", "activity");
+    const moreAct = `<div class="seemore"><a href="#" data-actmore>See more »</a></div>`;
+    const mini = sec("Recent activity", `<div class="body mact" data-cap="${ACT_CAP}">${act || `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`}${moreAct}</div>`, "", "", "activity");
 
     const friendStatus = f => {
       if (f.game_name) {
@@ -3354,9 +3374,9 @@ pages.profile = async () => {
       e.preventDefault();
       const box = actMore.closest(".mact"); if (!box) return;
       const open = actMore.dataset.open === "1";
-      $$("[data-extra]", box).forEach(el => { el.hidden = open; });
       actMore.dataset.open = open ? "0" : "1";
       actMore.textContent = open ? "See more »" : "Show less";
+      capActivity(box);
     });
   };
 /* retro:end */
@@ -3373,6 +3393,7 @@ pages.profile = async () => {
   const drawLower = () => {
   $("[data-lower]", root).innerHTML = retroView() ? retroLower() : liveLower();
   if (retroView()) wireRetroLower();
+  $$(".mact", root).forEach(capActivity);
   syncPlayedCells(root, shownPres); // the live layout's Games table was built at load
   $$("[data-mp]", root).forEach(b => b.addEventListener("click", () => {
     $$("[data-mp]", root).forEach(x => x.classList.toggle("on", x === b));
