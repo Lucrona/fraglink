@@ -173,3 +173,86 @@ html body[data-page][data-page][data-page][data-page][data-page] table.mp-table 
 html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row .t.num{text-align:right}
 html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row .table-empty,
 html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row .table-empty{color:#6B7785}
+
+
+/* Changelog design from before the retro merge, in the current desktop colours. */
+@media not all and (max-width:768px){
+html body[data-page="changelog"][data-page][data-page] main .changelog{width:min(960px,calc(100% - 40px));max-width:none;margin:0 auto;padding:0;display:flex;flex-direction:column;gap:14px;font-family:"Fraglink Sans",sans-serif;font-size:15px;line-height:1.5;color:#F1F0ED;box-sizing:border-box}
+html body[data-page="changelog"][data-page][data-page] main .changelog .cl-head{padding:22px 0 8px;margin:0;background:none;border:0}
+html body[data-page="changelog"][data-page][data-page] main .changelog .cl-head h1{font-family:"Space Grotesk",sans-serif;font-size:36px;font-weight:500;letter-spacing:-.02em;line-height:1;margin:0;padding:0;color:#F1F0ED;text-transform:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog .cl-head p{margin:8px 0 0;font-size:15px;line-height:1.5;color:#B8C2CE;max-width:720px}
+html body[data-page="changelog"][data-page][data-page] main .changelog .panel{background:#151A21;border:1px solid #303D4D;border-radius:2px;box-shadow:none;margin:0;padding:0}
+html body[data-page="changelog"][data-page][data-page] main .changelog .panel[hidden]{display:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog section[data-k] > h2{background:linear-gradient(#263444,#18212C);min-height:52px;height:52px;padding:0 20px;margin:0;display:flex;align-items:center;gap:4px;font-family:"Space Grotesk",sans-serif;font-size:19px;font-weight:600;line-height:1.5;letter-spacing:-.005em;color:#F1F0ED;box-sizing:border-box;border:0;border-bottom:1px solid #303D4D;border-radius:0;text-transform:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog section[data-k] > h2 .tab{display:flex;align-items:center;align-self:stretch;font-family:"Space Grotesk",sans-serif;font-size:19px;font-weight:600;line-height:1.5;color:#F1F0ED;padding:0;margin:0;background:none;border:0;box-shadow:none;letter-spacing:inherit}
+html body[data-page="changelog"][data-page][data-page] main .changelog section[data-k] > h2::before,html body[data-page="changelog"][data-page][data-page] main .changelog section[data-k] > h2::after{content:none;display:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body{padding:20px 24px;max-width:720px;box-sizing:border-box;font-family:"Fraglink Sans",sans-serif;font-size:15px;line-height:1.5;color:#F1F0ED}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body.empty{color:#A7B1BD}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body p,html body[data-page="changelog"][data-page][data-page] main .changelog .body li{font-size:15px;line-height:1.5;max-width:720px}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h3{font-family:"Space Grotesk",sans-serif;font-size:17px;font-weight:600;line-height:1.4;margin:0 0 12px;color:#F1F0ED}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-h{display:flex;align-items:center;gap:9px;margin:22px 0 8px;padding:0;font-family:"Fraglink Sans",sans-serif;font-size:17px;font-weight:600;line-height:1.3;color:#F1F0ED;letter-spacing:.005em;text-transform:none;border:0;background:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-h:first-child{margin-top:2px}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-h::before{content:"";display:block;flex:none;width:3px;height:16px;border-radius:2px;background:var(--cl-accent,#FF9418)}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-h::after{content:none;display:none}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-features{--cl-accent:#FF9418}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-improvements{--cl-accent:#8BB4D8}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-fixes{--cl-accent:#80C9A8}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body h4.cl-h > span{font:inherit;color:inherit;letter-spacing:inherit}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body ul{list-style:disc outside;margin:6px 0;padding:0 0 0 22px}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body ul ul{list-style:circle outside}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body li{display:list-item;margin:3px 0;padding:0;color:#F1F0ED;overflow-wrap:anywhere}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body li + li{margin-top:4px}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body li::marker{color:#929CAB}
+html body[data-page="changelog"][data-page][data-page] main .changelog .body a{color:#8BB4D8}
+}
+@media (min-width:769px) and (max-width:980px){
+html body[data-page="changelog"][data-page][data-page] main .changelog{width:calc(100% - 32px)}
+}
+
+/* Privacy Policy and Terms of Use. */
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page{width:min(660px,calc(100% - 40px));max-width:none;margin:0 auto 32px;padding:0;box-sizing:border-box;font-family:"Fraglink Sans",sans-serif}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .legal-head{padding:22px 0 20px;margin:0;background:none;border:0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .legal-head h1{font-family:"Space Grotesk",sans-serif;font-size:36px;font-weight:500;letter-spacing:-.02em;line-height:1.15;margin:0;padding:0;color:#F1F0ED}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .legal-head p.meta{margin:8px 0 0;padding:0;font-family:"Fraglink Sans",sans-serif;font-size:13px;line-height:1.5;color:#A7B1BD}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .panel{background:#151A21;border:1px solid #303D4D;border-radius:2px;box-shadow:none;margin:0;padding:0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose{padding:28px 32px 32px;max-width:none;box-sizing:border-box;font-family:"Fraglink Sans",sans-serif;font-size:16px;line-height:1.6;color:#F1F0ED;overflow-wrap:anywhere}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose > *{max-width:70ch}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose p,html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose li{font-family:"Fraglink Sans",sans-serif;font-size:16px;line-height:1.6;color:#E6E9ED;max-width:70ch;overflow-wrap:normal}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose a,html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose code{overflow-wrap:anywhere}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose p{margin:0 0 14px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose p:has(> strong:only-child){margin-bottom:6px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose strong{color:#F1F0ED;font-weight:600}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose ul,html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose ol{margin:0 0 16px;padding:0 0 0 24px;list-style-position:outside}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose ul{list-style-type:disc}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose li{display:list-item;margin:0 0 5px;padding:0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose li::marker{color:#929CAB}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose li > ul,html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose li > ol{margin:5px 0 0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose > h2{max-width:70ch;font-family:"Space Grotesk",sans-serif;font-size:22px;font-weight:600;line-height:1.3;letter-spacing:-.005em;color:#F1F0ED;margin:32px 0 12px;padding:24px 0 0;border:0;border-top:1px solid #303D4D;background:none;scroll-margin-top:88px;text-transform:none}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose h3{font-family:"Space Grotesk",sans-serif;font-size:18px;font-weight:600;line-height:1.4;color:#F1F0ED;margin:24px 0 8px;scroll-margin-top:88px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose a{color:#8BB4D8;text-decoration:underline;text-underline-offset:2px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose a:focus-visible{outline:2px solid #FF9418;outline-offset:2px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose code{font-family:"Fraglink Mono",monospace;font-size:.9em}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose > :last-child{margin-bottom:0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose > .legal-toc{box-sizing:border-box;background:#18212C;border:1px solid #303D4D;border-radius:2px;padding:16px 20px;margin:0 0 28px;max-width:none}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc p.legal-toc-title{font-family:"Space Grotesk",sans-serif;font-size:17px;font-weight:600;line-height:1.3;color:#F1F0ED;margin:0 0 10px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc ul{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 24px;list-style:none;margin:0;padding:0}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc li{display:block;margin:0;padding:0;font-size:14px;line-height:1.4}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc a{display:block;padding:3px 0;text-decoration:none;font-size:14px;line-height:1.4;overflow-wrap:break-word}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc a:hover{color:#F1F0ED;text-decoration:underline}
+@media not all and (max-width:768px){
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .panel{background:#151A21;border-color:#303D4D}
+}
+@media (min-width:769px) and (max-width:980px){
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page{width:calc(100% - 32px)}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose{padding:24px 28px 28px}
+}
+@media (max-width:768px){
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page{width:calc(100% - 32px);margin-bottom:24px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .legal-head{padding:22px 0 16px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .legal-head h1{font-size:32px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose{padding:16px 16px 24px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose h2{font-size:21px;margin-top:24px;padding-top:20px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc{padding:12px 14px;margin-bottom:20px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc ul{grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 12px}
+html body:is([data-page="privacy"],[data-page="terms"])[data-page][data-page] main .legal-page .body.prose .legal-toc a{padding:7px 0;font-size:14px;line-height:1.35;overflow-wrap:break-word}
+}

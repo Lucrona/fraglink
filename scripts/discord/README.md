@@ -5,17 +5,19 @@ It posts only **Features**, **Improvements** and **Fixes**. Server, infrastructu
 deploy, admin/HQ and uncategorised items go to the private log and are never sent. Nothing is
 posted when there's nothing public.
 
-**What a post shows.** Up to 6 highlights, taken from Features, then Improvements, then Fixes (all
-of them when there are 6 or fewer), then a count of the rest (`Plus 2 more improvements and 3
-fixes`) and `Full changelog: https://playfraglink.com/changelog`. Long text is split across
-messages, never cut.
+**What a post shows.** A heading such as **Website · 1 Jan 2027** or **App · beta.13**, then one
+short line per change: ✨ for features, 🛠️ for improvements and 🐛 for fixes. It ends with
+the full changelog link and suppresses link previews. JSON items can add `"short"` to supply a
+shorter Discord line; the full text stays on the website.
 
-`post_release.py` should build its embed from the same functions instead of its own "up to 8"
-list, "...and N more" and "Full release notes" link:
+There is one post per day (Sydney time) for each of Website and App. Later updates that day edit
+the same post. If everything would not fit in one Discord message, shorten the changes instead.
+`changelog-daily.json` maps the date and area to the message id.
 
 ```python
+day = post_changelog.today()
 public, _ = post_changelog.split(items, strict=True)
-descriptions = post_changelog.chunk(post_changelog.highlight_lines(public), 4096)  # [] if nothing
+payload = post_changelog.daily_payload({"area": "Website"}, public, day=day)  # None if nothing public
 ```
 
 ```sh
