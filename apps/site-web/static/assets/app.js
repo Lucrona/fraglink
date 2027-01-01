@@ -93,6 +93,9 @@ const signedInCookie = () => /(^|;\s*)fl_signed_in=1(;|$)/.test(document.cookie)
    epoch moves when it's dropped, so answers asked for before then are thrown away. */
 let account = null, holds = signedInCookie() ? "signed-in" : null, wasSignedIn = !!holds;
 let epoch = 0, leaving = false, heard = null, firstMe = null, wrote = false;
+/* Sign-ins announced while the account was unknown: an answer that crossed one may be the
+   previous session's. (Every page load announces its account, so it isn't proof of a switch.) */
+let signIns = 0;
 const onAccount = [];
 const me = () => account;
 /* null when signed out, else a value that changes with the account (not a secret). */
@@ -128,13 +131,11 @@ function clearSession() { forget(); dropCookie(); }
 if (channel) channel.onmessage = e => {
   if (!holds) return;
   if (e.data === null) leave();
-  else if (holds === "signed-in") heard = e.data;
+  else if (holds === "signed-in") { heard = e.data; signIns++; }
   else if (e.data !== holds) leave();
 };
 const cookieGone = () => { if (account && !signedInCookie()) leave(); };
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cookieGone(); });
-/* An old tab signing out may say nothing: its entry is already gone, so no `storage` event. */
-setInterval(cookieGone, 1000);
 /* Whether the API still answers with the account this page has. */
 async function stillMine() {
   if (!(holds && signedInCookie())) return false;
@@ -154,6 +155,7 @@ addEventListener("storage", async e => {
   if ((e.key !== UK && e.key !== null) || !holds) return;
   if (!signedInCookie()) { leave(); return; }
   if (e.newValue === null) return;
+  if (holds === "signed-in") signIns++;
   await sessionReady;
   let id; try { id = String(JSON.parse(e.newValue).id); } catch (x) { /* not an account */ }
   if (!holds || id === holds) return;
@@ -247,17 +249,21 @@ async function api(path, opt) {
   // the session cookie goes by itself; this header shows the write came from our own script
   if (method !== "GET" && method !== "HEAD") { h["X-Fraglink-CSRF"] = "1"; wrote = true; firstMe = null; }
   if (opt.body !== undefined) h["Content-Type"] = "application/json";
-  let r;
-  try {
-    r = await fetch(API + path, { method, headers: h, credentials: "same-origin", cache: "no-store",
-      body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined });
-  } catch (e) { const er = new Error("Can't reach Fraglink right now. Check your connection and try again."); er.status = 0; throw er; }
-  const txt = await r.text(); let data = null;
-  try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
-  if (at !== epoch) throw ended(); // signed out or switched account while this was on its way
+  let r, data, crossed;
+  do {
+    const sent = signIns;
+    try {
+      r = await fetch(API + path, { method, headers: h, credentials: "same-origin", cache: "no-store",
+        body: opt.body !== undefined ? JSON.stringify(opt.body) : undefined });
+    } catch (e) { const er = new Error("Can't reach Fraglink right now. Check your connection and try again."); er.status = 0; throw er; }
+    const txt = await r.text(); data = null;
+    try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+    if (at !== epoch) throw ended(); // signed out or switched account while this was on its way
+    crossed = !!t && sent !== signIns;
+  } while (crossed && method === "GET"); // ask again, with the cookie there is now; a write is never re-sent
   // Only a dead sign-in token signs you out ("unauthorized"). Other 401s are a wrong code or
   // password typed into a form (bad_code, bad_credentials) and must keep the session.
-  if (r.status === 401 && t && !opt.keepSession && (!data || data.error === "unauthorized")) { clearSession(); leave(); }
+  if (r.status === 401 && t && !crossed && !opt.keepSession && (!data || data.error === "unauthorized")) { clearSession(); leave(); }
   if (!r.ok) {
     const er = new Error((data && data.message) || ("Something went wrong (HTTP " + r.status + ")."));
     er.status = r.status; er.code = data && data.error; throw er;
@@ -4863,6 +4869,8 @@ const newsPath = pg => `/news?page=${pg}&per=${NEWS_PER}`;
 /* ---------- boot ---------- */
 document.addEventListener("DOMContentLoaded", async () => {
   await Promise.all([featuresReady, sessionReady]);
+  // the account didn't arrive with the session: one more try, before anything is drawn without it
+  if (token() && !me() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") await api("/me").then(m => setSession(pageUser(m.user))).catch(() => {});
   renderHeader();
   if (!applyFeatures()) return;
   const year = new Date().getFullYear();
@@ -4872,9 +4880,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Submit buttons in the page HTML start disabled (data-wait) until the page's handlers exist.
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
   if (f) Promise.resolve(f()).catch(e => { console.error(e); }).finally(ready); else ready();
-  // the account didn't arrive with the session: one more try, for the header and the banner
-  if (token() && !me() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(pageUser(m.user)); renderHeader(); verifyBar(); }).catch(() => {});
-  else verifyBar();
+  verifyBar();
   if (token()) {
     startFriendsLive();
     onFriendsLive(() => {

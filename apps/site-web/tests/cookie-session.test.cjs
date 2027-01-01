@@ -83,10 +83,12 @@ function page({ respond = server(), in: b, source = [], globals = {}, expose = [
     between('/* session:start */', '/* session:end */'),
     between('const EARLY = new Map();', '/* ---------- formatting ---------- */'),
     app.match(/^function friendsWsUrl\(\) \{[\s\S]*?\n\}/m)[0],
+    // a first data request, as startEarly makes it
+    'this.startHome = () => { const p = api("/home"); p.catch(() => {}); EARLY.set("/home", p); };',
     ...source,
     `this.out = { token, me, setSession, clearSession, sessionReady, api, friendsWsUrl${expose.map(n => ', ' + n).join('')} };`,
   ].join('\n'), ctx);
-  return { ...ctx.out, ctx, browser: b, storage: b.storage, jar: b.jar, calls, on, docOn, state, document, tick: () => timers.forEach(f => f()) };
+  return { ...ctx.out, ctx, browser: b, storage: b.storage, jar: b.jar, calls, on, docOn, state, document, timers };
 }
 
 const server = (status = 204, user = () => USER) => (url, opt, jar) => {
@@ -466,18 +468,16 @@ test('an old tab switching account while this one is loading', async () => {
   assert.equal(p.me(), null);
 });
 
-test('an old tab signing out reloads this one, though its entry was already removed', async () => {
+test('an old tab signing out reloads this one on return, though its entry was already removed', async () => {
   const b = browser({ cookie: true });
   const old = oldTab(b);
   const p = page({ in: b });
   await p.sessionReady;
   old.signIn(USER);
   await settle();
-  p.tick();
   assert.equal(p.state.reloads, 0);
   old.signOut(); // nothing left to remove, so no storage event
-  p.tick();
-  p.tick();
+  p.docOn.visibilitychange();
   assert.equal(p.state.reloads, 1);
   assert.equal(p.me(), null);
 });
@@ -496,7 +496,6 @@ test('signed out: old entries are removed without asking the API or reloading', 
   await p.sessionReady;
   oldTab(b).write('fl_user', JSON.stringify(USER));
   await settle();
-  p.tick();
   assert.deepEqual([...b.storage], []);
   assert.deepEqual(p.calls, []);
   assert.equal(p.state.reloads, 0);
@@ -540,4 +539,108 @@ test('the saved time zone applies when the account arrives, without reloading', 
   assert.equal(p.day(at), '25 Dec 2026');
   assert.equal(p.state.reloads, 0);
   assert.doesNotMatch(app, /SAVED0\) [^\n]*location\.reload/);
+});
+
+test('nothing polls the cookie: a visible tab leaves a deletion or sign-out in progress alone', async () => {
+  const p = page({ cookie: true });
+  await p.sessionReady;
+  // the server has just cleared the cookie, and this page is about to show its own notice
+  p.jar.clear();
+  assert.equal(p.timers.length, 0);
+  assert.equal(p.state.reloads, 0);
+});
+
+/* ---------- another tab signs in before this one has its account ---------- */
+// The first /me fails, and the first answer to `path` (the old session's) is held back.
+async function crossed(path, ask, { late = dead(), signIn } = {}) {
+  const b = browser({ cookie: true }), wait = later();
+  let n = 0, mine = 0;
+  const slow = page({ in: b, respond: async url => {
+    if (url === '/api/v1/me') return mine++ ? reply(200, { user: OTHER }) : reply(500);
+    if (url !== '/api/v1' + path || n++) return reply(200, { fresh: true });
+    await wait.promise;
+    return late;
+  } });
+  await slow.sessionReady;
+  const asked = ask(slow);
+  asked.catch(() => {});
+  await settle();
+  let fresh = { state: { reloads: 0 } };
+  if (signIn) signIn(b);
+  else {
+    fresh = page({ in: b, respond: server(204, () => OTHER) });
+    await fresh.sessionReady;
+  }
+  wait.resolve();
+  return { b, slow, fresh, asked };
+}
+const asks = (p, path) => p.calls.filter(c => c.url === '/api/v1' + path).length;
+
+test('a late 401 from the previous session does not sign out a sign-in made in another tab', async () => {
+  const { b, slow, fresh, asked } = await crossed('/friends', p => p.api('/friends'));
+  assert.equal((await asked).fresh, true); // asked again, with the cookie there is now
+  assert.equal(b.jar.get('fl_signed_in'), '1');
+  assert.equal(fresh.state.reloads, 0);
+  assert.equal(asks(slow, '/friends'), 2);
+});
+
+test('a late answer with the previous account data is asked for again, not used', async () => {
+  const { asked } = await crossed('/friends', p => p.api('/friends'), { late: reply(200, { fresh: false }) });
+  assert.equal((await asked).fresh, true);
+});
+
+test('asking again works for a first data request started before the page was ready', async () => {
+  const { asked } = await crossed('/home', p => { p.ctx.startHome(); return p.api('/home'); });
+  assert.equal((await asked).fresh, true);
+});
+
+test('a late 401 to a write is reported, signs nothing out and is not sent twice', async () => {
+  const { b, slow, fresh, asked } = await crossed('/me/privacy', p => p.api('/me/privacy', { method: 'POST', body: {} }));
+  await assert.rejects(asked, e => e.status === 401);
+  assert.equal(b.jar.get('fl_signed_in'), '1');
+  assert.equal(fresh.state.reloads + slow.state.reloads, 0);
+  assert.equal(asks(slow, '/me/privacy'), 1);
+});
+
+test('an old tab signing in while this one has no account yet: same protection', async () => {
+  const { b, asked } = await crossed('/friends', p => p.api('/friends'), { signIn: x => oldTab(x).signIn(OTHER) });
+  await asked.catch(() => {});
+  assert.equal(b.jar.get('fl_signed_in'), '1');
+});
+
+test('a dead session still signs out when the only sign-in heard came before the request', async () => {
+  const b = browser({ cookie: true });
+  const p = page({ in: b, respond: url => url.endsWith('/me') ? reply(500) : dead() });
+  await p.sessionReady;
+  await page({ in: b }).sessionReady;
+  await assert.rejects(p.api('/friends'), e => e.status === 401);
+  assert.equal(b.jar.size, 0);
+  assert.ok(p.state.reloads);
+});
+
+/* ---------- the page is drawn from the account ---------- */
+test('when only the second /me answers, the page is drawn signed in, once, without reloading', async () => {
+  for (const first of [500, 200]) {
+    let n = 0;
+    const drawn = [], live = [];
+    const p = page({
+      cookie: true,
+      respond: url => url.endsWith('/me') && !n++ && first === 500 ? reply(500) : reply(200, { user: USER }),
+      source: [
+        'const pages = { home: () => { drawn.push((token() && me() || {}).id || null); } };',
+        between('/* ---------- boot ---------- */', '// WoW character popup'),
+      ],
+      globals: {
+        drawn, featuresReady: Promise.resolve(), renderHeader() {}, applyFeatures: () => true, banner() {}, verifyBar() {},
+        $$: () => [], qs: () => null, startFriendsLive: () => live.push(1), onFriendsLive() {},
+      },
+    });
+    p.document.body = { dataset: { page: 'home' } };
+    await p.docOn.DOMContentLoaded();
+    await settle();
+    assert.deepEqual(drawn, ['u1'], String(first));
+    assert.equal(live.length, 1);
+    assert.equal(p.state.reloads, 0);
+    assert.equal(p.calls.length, first === 500 ? 2 : 1);
+  }
 });
