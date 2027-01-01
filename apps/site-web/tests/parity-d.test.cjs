@@ -22,7 +22,7 @@ function helpers() {
     app.slice(app.indexOf('const GENRE_SHORT'), app.indexOf('function platLabel')),
     app.slice(app.indexOf('function genreParts'), app.indexOf('function dayStamp')),
   ].join('\n');
-  return vm.runInNewContext(src + '; ({ listenStatusHtml, presenceLine, genreMatches, genreParts, obKey, genreLabel })');
+  return vm.runInNewContext(src + '; ({ listenStatusHtml, presenceLine, genreMatches, genreParts, genreLabel })');
 }
 
 test('Spotify listening renderer keeps icon and green text on one line', () => {
@@ -40,14 +40,13 @@ test('Spotify listening renderer keeps icon and green text on one line', () => {
   assert.match(css, /\.listen-st/);
 });
 
-test('per-account onboarding keys and single-genre matching', () => {
-  const { genreMatches, obKey } = helpers();
-  assert.equal(obKey({ handle: 'Lucrona' }), 'fl_ob_hide:Lucrona');
+test('the onboarding flag names no account, and single-genre matching', () => {
+  const { genreMatches } = helpers();
   assert.equal(genreMatches('Action · Racing', 'Action'), true);
   assert.equal(genreMatches('Action · RPG', 'Action'), true);
   assert.equal(genreMatches('Adventure', 'Action'), false);
-  assert.match(app, /fl_ob_hide:/);
-  assert.doesNotMatch(app, /localStorage\.(get|set)Item\("fl_ob_hide"/);
+  assert.match(app, /const OB_HIDE = "fl_ob_hide";/);
+  assert.doesNotMatch(app, /"fl_ob_hide:" \+/);
 });
 
 test('profile subpages, news-only latest, containers, and session hero persist', () => {

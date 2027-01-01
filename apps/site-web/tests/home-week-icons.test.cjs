@@ -24,7 +24,7 @@ test('desktop app pill uses the device session and live presence, not lifetime h
   assert.match(app, /const tracking = clientState === "tracking"/);
   assert.match(app, /tracking \? "Tracking" : connected \? "Connected" : "Not connected"/);
   assert.doesNotMatch(app, /deviceOn \|\| tracking/);
-  assert.match(app, /const hideOb = played \|\| deviceOn \|\| localStorage\.getItem\(obStore\) === "1"/);
+  assert.match(app, /const hideOb = played \|\| deviceOn \|\| localStorage\.getItem\(OB_HIDE\) === "1"/);
 });
 
 test('home and profile preload icons for every displayed game list', () => {

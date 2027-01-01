@@ -3,6 +3,7 @@
 (function () {
 "use strict";
 const API = "/api/v1", TK = "fl_token", UK = "fl_user";
+const OB_HIDE = "fl_ob_hide"; // one flag for the browser: no account name in storage
 /* Every form posts here if it's ever submitted before its script is ready: never a GET (which
    would put passwords or tokens in the URL and server logs). The server ignores the body. */
 const FA = 'method="post" action="/api/v1/form-fallback"';
@@ -71,18 +72,104 @@ const WH = (() => {
   return { ok, scan };
 })();
 /* session:start */
-const me = () => { try { return JSON.parse(localStorage.getItem(UK)); } catch (e) { return null; } };
+/* Account details live in this page's memory only and are asked from the API on every load;
+   nothing about the account is kept in the browser's storage. Older versions did keep some:
+   remove it at once, signed in or not, online or not. */
+const drop = k => { try { localStorage.removeItem(k); } catch (e) { /* storage blocked */ } };
+/* The old onboarding keys had the handle in their name: keep a dismissal, not the name. */
+const dropOld = (k, v) => {
+  if (v === "1") try { localStorage.setItem(OB_HIDE, "1"); } catch (e) { /* storage full or blocked */ }
+  drop(k);
+};
+drop(UK);
+try {
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const k = localStorage.key(i);
+    if (k.startsWith("fl_ob_hide:")) dropOld(k, localStorage.getItem(k));
+  }
+} catch (e) { /* storage blocked */ }
 const signedInCookie = () => /(^|;\s*)fl_signed_in=1(;|$)/.test(document.cookie);
+/* holds: the account this page has now (its id, "signed-in" until /me answers, else null).
+   epoch moves when it's dropped, so answers asked for before then are thrown away. */
+let account = null, holds = signedInCookie() ? "signed-in" : null, wasSignedIn = !!holds;
+let epoch = 0, leaving = false, heard = null, firstMe = null, wrote = false;
+const onAccount = [];
+const me = () => account;
 /* null when signed out, else a value that changes with the account (not a secret). */
-const token = () => signedInCookie() ? String((me() || {}).id || "signed-in") : null;
-const cachedUser = u => ({ id: u.id, handle: u.handle, display_name: u.display_name, email: u.email, staff_role: u.staff_role || null, avatar: u.avatar, email_verified: u.email_verified, mail_live: u.mail_live, timezone: u.timezone || null });
-function setSession(u) { localStorage.removeItem(TK); localStorage.setItem(UK, JSON.stringify(u)); }
-function clearSession() {
-  localStorage.removeItem(TK); localStorage.removeItem(UK);
-  document.cookie = "fl_signed_in=; Path=/; Max-Age=0";
+const token = () => signedInCookie() ? String((account || {}).id || "signed-in") : null;
+const pageUser = u => ({ id: u.id, handle: u.handle, display_name: u.display_name, email: u.email, staff_role: u.staff_role || null, avatar: u.avatar, email_verified: u.email_verified, mail_live: u.mail_live, timezone: u.timezone || null });
+/* Tells other tabs which account is signed in now (null: none). Nothing is stored. */
+const channel = typeof BroadcastChannel === "function" ? new BroadcastChannel("fl_session") : null;
+const tell = id => { if (channel) channel.postMessage(id); };
+function forget() { account = null; holds = null; firstMe = null; epoch++; }
+/* What's on screen belongs to an account that's no longer signed in: hide it and load again. */
+function leave() {
+  leaving = true;
+  forget();
+  document.documentElement.style.visibility = "hidden";
+  location.reload();
 }
+function setSession(u) {
+  drop(TK);
+  const id = String(u.id);
+  // an answer for a different account than this page, or another tab, knows of
+  if (holds && (holds === "signed-in" ? heard && heard !== id : holds !== id)) leave();
+  if (leaving) return;
+  account = u; holds = id; wasSignedIn = true;
+  onAccount.forEach(fn => fn(u));
+  tell(id);
+}
+function dropCookie() {
+  drop(TK);
+  document.cookie = "fl_signed_in=; Path=/; Max-Age=0";
+  tell(null);
+}
+function clearSession() { forget(); dropCookie(); }
+if (channel) channel.onmessage = e => {
+  if (!holds) return;
+  if (e.data === null) leave();
+  else if (holds === "signed-in") heard = e.data;
+  else if (e.data !== holds) leave();
+};
+const cookieGone = () => { if (account && !signedInCookie()) leave(); };
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") cookieGone(); });
+/* An old tab signing out may say nothing: its entry is already gone, so no `storage` event. */
+setInterval(cookieGone, 1000);
+/* Whether the API still answers with the account this page has. */
+async function stillMine() {
+  if (!(holds && signedInCookie())) return false;
+  try {
+    const r = await fetch(API + "/me", { credentials: "same-origin", cache: "no-store" });
+    return r.ok && String((await r.json()).user.id) === holds;
+  } catch (e) { return false; } // can't tell whose page this is
+}
+/* A tab still running the old site may write these back: remove them at once. Its fl_user also
+   says who it thinks is signed in; the API has the last word. A removal (newValue null) is
+   often just another new tab tidying up, so then only the cookie counts. */
+addEventListener("storage", async e => {
+  if (e.newValue !== null) {
+    if (e.key === UK) drop(UK);
+    else if (e.key && e.key.startsWith("fl_ob_hide:")) dropOld(e.key, e.newValue);
+  }
+  if ((e.key !== UK && e.key !== null) || !holds) return;
+  if (!signedInCookie()) { leave(); return; }
+  if (e.newValue === null) return;
+  await sessionReady;
+  let id; try { id = String(JSON.parse(e.newValue).id); } catch (x) { /* not an account */ }
+  if (!holds || id === holds) return;
+  const at = epoch;
+  if (!(await stillMine()) && at === epoch) leave();
+});
+/* A page brought back from the back/forward cache missed anything said meanwhile. */
+addEventListener("pageshow", async e => {
+  if (!e.persisted || !wasSignedIn) return;
+  const style = document.documentElement.style;
+  style.visibility = "hidden";
+  if (await stillMine() && !leaving) { style.visibility = ""; return; }
+  leave();
+});
 /* Settles before anything signed-in is asked for. */
-const sessionReady = (async () => {
+const cookieReady = (async () => {
   /* Older versions kept the token in localStorage: swap it for the cookie, then forget it. Any
      other answer (or none) keeps it, to try again on the next page. */
   const old = localStorage.getItem(TK);
@@ -93,20 +180,27 @@ const sessionReady = (async () => {
       if (r.ok || r.status === 401) localStorage.removeItem(TK);
     } catch (e) { /* offline */ }
   }
-  if (!signedInCookie()) { localStorage.removeItem(UK); return; }
-  if (me()) return;
+})().catch(() => {});
+/* Settles once the account is here too (or couldn't be had). Signed out, asks nothing. */
+const sessionReady = cookieReady.then(async () => {
+  if (!signedInCookie()) return;
+  if (!holds) { holds = "signed-in"; wasSignedIn = true; }
+  const at = epoch;
   try {
     const r = await fetch(API + "/me", { credentials: "same-origin", cache: "no-store" });
-    if (r.ok) setSession(cachedUser((await r.json()).user));
-    else if (r.status === 401) clearSession();
+    const data = r.ok ? await r.json() : null;
+    if (at !== epoch) return;
+    if (data) { setSession(pageUser(data.user)); if (!leaving && !wrote) firstMe = data; }
+    // nothing of the account has been shown yet, so public answers on their way still count
+    // (unless another tab has signed in since: the cookie is the newer one's)
+    else if (r.status === 401 && !heard) { holds = null; dropCookie(); }
   } catch (e) { /* offline */ }
-})().catch(() => {});
+}).catch(() => {});
 /* session:end */
 /* Zone for every day and time shown: the one saved in Settings > Account > Time zone, else the
    browser's (the server resolves weeks the same way, see week.rs `zone`). */
 const okZone = z => { if (!z) return false; try { new Intl.DateTimeFormat("en", { timeZone: z }); return true; } catch (e) { return false; } };
-const SAVED0 = (() => { const z = (me() || {}).timezone; return okZone(z) ? z : null; })();
-const ZONE = SAVED0 || TZ || undefined;
+let SAVED0 = null, ZONE = TZ || undefined;
 
 /** Neutral two-button confirm: Cancel and Confirm are equal weight (no primary). */
 function confirmEqual(message) {
@@ -141,10 +235,17 @@ async function api(path, opt) {
   opt = opt || {};
   const early = !opt.method && EARLY.get(path);
   if (early) { EARLY.delete(path); return early; }
-  await sessionReady;
-  const method = opt.method || "GET", h = {}, t = token();
+  await cookieReady;
+  const method = opt.method || "GET", h = {};
+  if (path === "/me" && method === "GET") {
+    await sessionReady; // it has just asked this: use that answer once
+    if (firstMe) { const data = firstMe; firstMe = null; return data; }
+  }
+  const t = token(), at = epoch;
+  const ended = () => { const er = new Error("You've been signed out."); er.status = 401; return er; };
+  if (leaving) throw ended();
   // the session cookie goes by itself; this header shows the write came from our own script
-  if (method !== "GET" && method !== "HEAD") h["X-Fraglink-CSRF"] = "1";
+  if (method !== "GET" && method !== "HEAD") { h["X-Fraglink-CSRF"] = "1"; wrote = true; firstMe = null; }
   if (opt.body !== undefined) h["Content-Type"] = "application/json";
   let r;
   try {
@@ -153,9 +254,10 @@ async function api(path, opt) {
   } catch (e) { const er = new Error("Can't reach Fraglink right now. Check your connection and try again."); er.status = 0; throw er; }
   const txt = await r.text(); let data = null;
   try { data = txt ? JSON.parse(txt) : null; } catch (e) { data = null; }
+  if (at !== epoch) throw ended(); // signed out or switched account while this was on its way
   // Only a dead sign-in token signs you out ("unauthorized"). Other 401s are a wrong code or
   // password typed into a form (bad_code, bad_credentials) and must keep the session.
-  if (r.status === 401 && t && !opt.keepSession && (!data || data.error === "unauthorized")) { clearSession(); }
+  if (r.status === 401 && t && !opt.keepSession && (!data || data.error === "unauthorized")) { clearSession(); leave(); }
   if (!r.ok) {
     const er = new Error((data && data.message) || ("Something went wrong (HTTP " + r.status + ")."));
     er.status = r.status; er.code = data && data.error; throw er;
@@ -189,12 +291,9 @@ function since(iso) { return dur((Date.now() - new Date(iso).getTime()) / 1000);
    Only that whole word changes, so "September" is left alone. */
 const sepMonth = s => s.replace(/\bSept\b/g, "Sep");
 const shortMonthFmt = opts => { const f = new Intl.DateTimeFormat("en-AU", opts); return { format: d => sepMonth(f.format(d)) }; };
-const dayFmt = new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: ZONE });
-const dateFmt = shortMonthFmt({ day: "numeric", month: "short", timeZone: ZONE });
-const fullDate = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: ZONE });
+let dayFmt, dateFmt, fullDate, keyFmt, releaseZone, releaseFmt, tFmt;
 /* Calendar day ("2026-11-04") of an instant in ZONE; a plain day string from the server is
    already a day (in the same zone) and is kept as is. */
-const keyFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: ZONE });
 const isDay = d => typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d);
 const dayKey = d => isDay(d) ? d : keyFmt.format(new Date(d));
 const dayNo = k => { const [y, m, d] = k.split("-").map(Number); return Date.UTC(y, m - 1, d) / 86400000; };
@@ -204,8 +303,21 @@ const fullDay = d => isDay(d) ? utcDay.f.format(new Date(d + "T12:00:00Z")) : fu
 const shortDayFmt = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: "UTC" });
 /* A release timestamp (latest.json pub_date) is dated in ZONE. A browser that reports no zone,
    or bare UTC without the account choosing it, gets the Sydney date the release was made on. */
-const releaseZone = ZONE && (SAVED0 || !/^(Etc\/)?(UTC|GMT)$/.test(ZONE)) ? ZONE : "Australia/Sydney";
-const releaseFmt = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: releaseZone });
+function useZone(saved) {
+  SAVED0 = okZone(saved) ? saved : null;
+  ZONE = SAVED0 || TZ || undefined;
+  dayFmt = new Intl.DateTimeFormat("en-AU", { weekday: "long", timeZone: ZONE });
+  dateFmt = shortMonthFmt({ day: "numeric", month: "short", timeZone: ZONE });
+  fullDate = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: ZONE });
+  keyFmt = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit", timeZone: ZONE });
+  tFmt = new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: ZONE });
+  releaseZone = ZONE && (SAVED0 || !/^(Etc\/)?(UTC|GMT)$/.test(ZONE)) ? ZONE : "Australia/Sydney";
+  releaseFmt = shortMonthFmt({ day: "numeric", month: "short", year: "numeric", timeZone: releaseZone });
+}
+useZone(null);
+/* The account's saved zone, once: the first answer comes before any page is drawn. */
+let accountZone = false;
+onAccount.push(u => { if (!accountZone) { accountZone = true; useZone(u.timezone); } });
 const shortDay = d => {
   try {
     if (isDay(d)) return shortDayFmt.format(new Date(d + "T12:00:00Z")).replace(/ /g, " ");
@@ -649,10 +761,6 @@ function genreMatches(genre, selected) {
   if (!selected) return true;
   const want = String(selected).toLowerCase();
   return genreParts(genre).some(g => g.toLowerCase() === want) || String(genre || "").toLowerCase() === want;
-}
-function obKey(u) {
-  const id = (u && (u.handle || u.id)) || "anon";
-  return "fl_ob_hide:" + id;
 }
 function dayStamp(d) {
   const today = (d && (d.date || d.day)) || "";
@@ -1993,7 +2101,6 @@ pages.bnetverify = async () => {
 /* ---------- Home (Option D) ----------
    Past 7 days = the rolling 7 local days from /home and /home/week. Labels use that
    window and its date range everywhere the same figures appear. */
-const tFmt = new Intl.DateTimeFormat("en-AU", { hour: "numeric", minute: "2-digit", timeZone: ZONE });
 const h1 = t => (Math.max(0, t || 0) / 10).toFixed(1) + " h";
 const hm = s => { s = Math.max(0, Math.round(s || 0)); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60); return h ? `${h}h${m ? " " + String(m).padStart(2, "0") + "m" : ""}` : `${Math.max(1, m)}m`; };
 const tenthsH = t => (Math.max(0, t || 0) / 10).toFixed(1);
@@ -2504,9 +2611,7 @@ pages.home = async () => {
   const played = !!(totalMin || (wk && wk.seconds) || (mineP && mineP.recent && mineP.recent.length));
   const deviceSession = sess && (sess.sessions || []).find(x => x.kind === "device");
   const deviceOn = !!deviceSession;
-  const obStore = obKey(u);
-  if (played || deviceOn) localStorage.setItem(obStore, "1");
-  const hideOb = played || deviceOn || localStorage.getItem(obStore) === "1";
+  const hideOb = played || deviceOn || localStorage.getItem(OB_HIDE) === "1";
   const connected = ["connected", "tracking"].includes(h.me && h.me.client && h.me.client.state);
   const friends = (fl && fl.friends) || [];
   const nFriends = (fl && (fl.all || friends.length)) || 0;
@@ -2597,7 +2702,7 @@ pages.home = async () => {
     if (again) again.focus({ preventScroll: true });
   });
   const obHide = $("[data-ob-hide]", inn);
-  if (obHide) obHide.addEventListener("click", () => { localStorage.setItem(obStore, "1"); const box = $(".onboard", inn); if (box) box.remove(); });
+  if (obHide) obHide.addEventListener("click", () => { localStorage.setItem(OB_HIDE, "1"); const box = $(".onboard", inn); if (box) box.remove(); });
   const addFriend = $("[data-add-friend]", inn);
   if (addFriend) addFriend.addEventListener("click", () => {
     const form = $("[data-friend-search]", inn);
@@ -2850,13 +2955,6 @@ function yourActivityHtml(name, a) {
     </div>
   </section>`;
 }
-function hideYourActivity() {
-  $$("[data-ya]").forEach(box => { box.hidden = true; box.innerHTML = ""; });
-}
-// Signed out or switched account in another tab, or back to a page kept from before that.
-let yaShownFor = null;
-addEventListener("storage", e => { if ((e.key === UK || e.key === null) && token() !== yaShownFor) hideYourActivity(); });
-addEventListener("pageshow", e => { if (e.persisted && token() !== yaShownFor) hideYourActivity(); });
 let yaAsked = null; // one request per page view, shared by the page's own redraws
 async function showYourActivity(root, slug, d) {
   const t = token();
@@ -2871,7 +2969,6 @@ async function showYourActivity(root, slug, d) {
   if (!box || token() !== t || a.game_id !== d.game_id) return;
   box.innerHTML = yourActivityHtml(d.name, a);
   box.hidden = false;
-  yaShownFor = t;
   // the compact prompt takes the place of an empty community stats block
   const empty = $(".gp-stats-empty", root);
   if (!a.played && empty) empty.remove();
@@ -3013,7 +3110,7 @@ pages.login = () => {
   const f = $("#login"), err = $("#err"), mf = $("#mfa");
   if (qs("signedout")) showOk(err, "You're signed out.");
   let ticket = null;
-  const done = r => { setSession(r.user); location.href = safeNext(qs("next")) || "/"; };
+  const done = r => { setSession(pageUser(r.user)); location.href = safeNext(qs("next")) || "/"; };
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true; const b = $("button", f); b.disabled = true;
     try {
@@ -3054,7 +3151,7 @@ pages.signup = () => {
     const b = $("button", f); b.disabled = true;
     try {
       const r = await api("/auth/signup", { method: "POST", body: { email: f.email.value.trim(), handle: f.handle.value.trim(), password: f.password.value, birth_date, turnstile: turnstileToken(f) } });
-      setSession(r.user);
+      setSession(pageUser(r.user));
       location.href = "/u/" + encodeURIComponent(r.user.handle) + "?welcome=1" + (r.user.email ? "&sent=1" : "");
     } catch (x) {
       if (x.code === "too_young") {
@@ -4599,7 +4696,7 @@ pages.settings = async () => {
           const next = $("[data-save-dob]", root);
           if (!b.isConnected && next) { state.cancel(); state = saveButton(next); }
           state.success();
-        } catch (x) { state.error(); alert(x.message); if (x.code === "account_paused") location.href = "/login"; }
+        } catch (x) { state.error(); alert(x.message); if (x.code === "account_paused") { clearSession(); location.href = "/login"; } }
       } else if (b.matches("[data-export]")) {
         const r = await fetch(API + "/export.zip?tz=" + encodeURIComponent(TZ), { credentials: "same-origin" });
         if (!r.ok) { const j = await r.json().catch(() => null); throw new Error((j && j.message) || "Export failed (HTTP " + r.status + ")."); }
@@ -4775,8 +4872,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   // Submit buttons in the page HTML start disabled (data-wait) until the page's handlers exist.
   const ready = () => $$("button[data-wait]").forEach(b => { b.disabled = false; b.removeAttribute("data-wait"); });
   if (f) Promise.resolve(f()).catch(e => { console.error(e); }).finally(ready); else ready();
-  // keep the header in sync with the real account (handle/display name changes)
-  if (token() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(cachedUser(m.user)); renderHeader(); verifyBar(); /* saved zone changed (another device, or first visit after sign-in): redraw with it */ if ((m.user.timezone || null) !== SAVED0 && okZone(m.user.timezone || "UTC")) location.reload(); }).catch(() => { if (!token()) { renderHeader(); hideYourActivity(); } });
+  // the account didn't arrive with the session: one more try, for the header and the banner
+  if (token() && !me() && document.body.dataset.page !== "settings" && document.body.dataset.page !== "verify") api("/me").then(m => { setSession(pageUser(m.user)); renderHeader(); verifyBar(); }).catch(() => {});
   else verifyBar();
   if (token()) {
     startFriendsLive();

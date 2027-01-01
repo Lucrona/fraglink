@@ -71,9 +71,9 @@ test('2: every homepage game count updates, and release dates do not slip a day'
   assert.equal(home.replace(/<[^>]*data-game-count[^>]*>10,000\+<\//g, '').includes('10,000+'), false);
   const src = between('const sepMonth', '/* Friends\' activity rows');
   const day = (zone, saved, value) => {
-    const ctx = { ZONE: zone, SAVED0: saved, Intl, Date };
+    const ctx = { TZ: zone, okZone: z => !!z, onAccount: [], Intl, Date };
     vm.createContext(ctx);
-    return vm.runInContext(src + `\nshortDay(${JSON.stringify(value)})`, ctx).replace(/\s/g, ' ');
+    return vm.runInContext(src + `\nuseZone(${JSON.stringify(saved)}); shortDay(${JSON.stringify(value)})`, ctx).replace(/\s/g, ' ');
   };
   const at = '2026-12-24T23:37:04Z';
   assert.equal(day(undefined, null, at), '25 Dec 2026');
