@@ -232,7 +232,7 @@ function listenChip(listen, cls) {
 function presenceMark(line, pres) {
   if (!line || line.kind === "listen") return "";
   const cls = line.kind === "playing" ? "online" : (pres && pres.status && pres.status !== "offline" ? pres.status : (line.kind === "offline" ? "offline" : ""));
-  return cls ? `<span class="dot ${esc(cls)}"></span>` : "";
+  return cls ? `<span class="dot ${esc(cls)}${line.kind === "playing" ? " now" : ""}"></span>` : "";
 }
 function presenceHtml(line) {
   if (!line) return "";
@@ -308,6 +308,7 @@ function watchProfileStatus(root, p) {
     if (!s) { el.innerHTML = shown = ""; el.removeAttribute("title"); return; }
     const focused = el.contains(document.activeElement);
     el.className = s.cls; el.title = s.title; el.innerHTML = shown = s.html;
+    syncPulse(el);
     const link = focused && $("a", el);
     if (link) link.focus({ preventScroll: true });
   };
@@ -622,6 +623,11 @@ function openNavDrawer() {
   document.documentElement.classList.add("nav-lock");
   if (tog) tog.setAttribute("aria-expanded", "true");
   setNavInert();
+  // the drawer grows out of the Menu button (its own box is still scaled, so measure the layout)
+  if (tog) {
+    const b = tog.getBoundingClientRect();
+    drawer.style.setProperty("--fx-origin", `${Math.round(b.left + b.width / 2 - (document.documentElement.clientWidth - drawer.offsetWidth))}px ${Math.round(b.top + b.height / 2)}px`);
+  }
   if (closeBtn) closeBtn.focus();
 }
 function fillDrawer() {
@@ -709,7 +715,7 @@ function fillHeaderRight(right, u, page) {
       <div class="who-menu umenu"><button type="button" class="userpill" aria-haspopup="true">${u.avatar && u.avatar.kind && u.avatar.kind !== "default" ? avatar(u.avatar, 28, "mini-av") : `<span class="pav">${esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase())}</span>`}<span title="@${esc(u.handle)}">${esc(u.display_name || u.handle)}</span><span class="caret">▾</span></button>
       <div class="menu" role="menu"><a href="/u/${encodeURIComponent(u.handle)}">Profile</a><a href="/friends">Friends</a><a href="/settings">Settings</a><a href="/faq">FAQ</a>${u.staff_role ? '<a href="/admin">Admin</a>' : ""}<hr><button type="button" data-logout>Log out</button></div></div>`;
     const wm = $(".who-menu", right);
-    $("button", wm).addEventListener("click", e => { e.stopPropagation(); wm.classList.toggle("open"); });
+    $("button", wm).addEventListener("click", e => { e.stopPropagation(); if (wm.classList.toggle("open")) growFrom($(".menu", wm), e.currentTarget); });
     document.addEventListener("click", () => wm.classList.remove("open"));
     $("[data-logout]", right).addEventListener("click", logout);
     $(".find", right).addEventListener("submit", e => {
@@ -731,6 +737,63 @@ function requireLogin() {
 }
 function showErr(el, e) { el.className = "alert err"; el.textContent = e.message || String(e); el.hidden = false; }
 function showOk(el, msg) { el.className = "alert ok"; el.textContent = msg; el.hidden = false; }
+
+/* ---------- motion (motion.css) ---------- */
+const motionOk = () => !matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* A failed form: the usual text error, with a short shake that dies away. */
+function formErr(el, e) {
+  showErr(el, e);
+  el.classList.remove("fx-shake");
+  void el.offsetWidth; // restart it for a second error in a row
+  el.classList.add("fx-shake");
+}
+/* A successful save: the usual message, with a tick that draws itself. */
+function showSaved(el, msg) {
+  showOk(el, msg);
+  const tick = document.createElement("i");
+  tick.className = "fx-tick";
+  tick.setAttribute("aria-hidden", "true");
+  el.prepend(tick);
+}
+/* Opening animations belong to the first look at a page: once per tab session, never again on
+   reloads, coming back, or live refreshes. */
+function firstLook(key) {
+  try {
+    if (sessionStorage.getItem("fl_seen:" + key)) return false;
+    sessionStorage.setItem("fl_seen:" + key, "1");
+    return true;
+  } catch (e) { return false; }
+}
+/* Digits slide up one by one. Screen readers get the final value all along; the plain text is
+   put back when it's done. */
+function popIn(el) {
+  const text = el.firstChild;
+  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return;
+  const chars = Array.from(text.nodeValue), step = Math.min(50, 240 / Math.max(1, chars.length - 1));
+  const box = document.createElement("fx-num");
+  box.innerHTML = `<fx-sr>${esc(text.nodeValue)}</fx-sr><fx-digits aria-hidden="true">${chars.map((c, i) => `<fx-d style="animation-delay:${Math.round(i * step)}ms">${esc(c)}</fx-d>`).join("")}</fx-digits>`;
+  el.replaceChild(box, text);
+  setTimeout(() => { if (box.parentNode === el) el.replaceChild(text, box); }, 560);
+}
+/* Call straight after the first draw: big totals pop in and bars grow. Anything redrawn later
+   is past the window, so it appears as it is. */
+function intro(root, key, totals) {
+  if (!root || !motionOk() || !firstLook(key)) return;
+  if (totals) $$(totals, root).forEach(popIn);
+  root.classList.add("fx-grow");
+  setTimeout(() => root.classList.remove("fx-grow"), 800);
+}
+/* Keep the playing dot's 2 s pulse in step with the clock, so a redraw doesn't restart it. */
+function syncPulse(root) {
+  $$(".dot.now,.sdot.now", root).forEach(d => d.style.setProperty("--fx-at", -(Date.now() % 2000) + "ms"));
+}
+/* A pop-up grows out of the button that opened it. */
+function growFrom(pop, btn) {
+  pop.style.animation = "none"; // measure it at full size
+  const p = pop.getBoundingClientRect(), b = btn.getBoundingClientRect();
+  pop.style.transformOrigin = `${Math.round(b.left + b.width / 2 - p.left)}px ${Math.round(b.top + b.height / 2 - p.top)}px`;
+  pop.style.animation = "";
+}
 
 /* ---------- latest release ---------- */
 const once = load => { let p; return () => p || (p = load()); };
@@ -1513,7 +1576,10 @@ function wireConnIcons(root) {
     const pop = document.getElementById(btn.getAttribute("aria-controls"));
     if (!pop) return;
     btn.setAttribute("aria-expanded", "true");
+    const opening = pop.hidden;
+    if (opening) pop.style.animation = "none"; // it's measured to place it
     placeConnPop(btn, pop);
+    if (opening) growFrom(pop, btn);
   };
   const closeSoon = () => { clearTimeout(hideT); hideT = setTimeout(() => closeConnPops(), 140); };
   $$(".conn-ico", box).forEach(btn => {
@@ -1752,7 +1818,7 @@ function weekCardHtml({ u, h, wk, mineP, recentP, deviceOn }) {
       <div class="me"><a class="av${newUser ? " init" : ""}" href="/u/${encodeURIComponent(u.handle)}" aria-label="View ${esc(u.display_name || u.handle)}'s profile">${newUser ? esc((u.display_name || u.handle || "?").slice(0, 1).toUpperCase()) : avatar(sessionAvatar(mineP, u), 64)}</a><div class="feat-id">
         <a class="nm" href="/u/${encodeURIComponent(u.handle)}">${esc(u.display_name || u.handle)} <small>@${esc(u.handle)}</small></a>
         <a class="go" href="/u/${encodeURIComponent(u.handle)}">View profile →</a>
-        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? "" : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
+        <div class="status${line && line.kind === "listen" ? " listen" : ""}">${line && line.kind === "listen" ? "" : `<i class="sdot${pres && pres.status !== "offline" && !newUser ? (line.kind === "playing" ? " now" : "") : " off"}"></i>`}<span>${newUser ? "Not tracking yet" : ((line && presenceHtml(line)) || "Online")}</span></div>
         <div class="hrs"><b>${tenthsH(weekTenths || 0)}</b><span>hrs · past 7 days</span></div>
         <div class="wl">${esc(range)}</div>
         ${weekReady && wk.prev_tenths != null && (weekTenths || 0) > 0 && weekTenths !== wk.prev_tenths ? `<div class="wow">${(weekTenths - wk.prev_tenths) >= 0 ? "↑" : "↓"} ${Math.abs((weekTenths - wk.prev_tenths) / 10).toFixed(1)} h vs previous 7 days</div>` : ""}
@@ -1805,6 +1871,7 @@ function watchWeekCard(root, data, html) {
       const fresh = t.content.firstElementChild;
       const focused = card.contains(document.activeElement) ? document.activeElement.getAttribute("href") : null;
       card.replaceWith(fresh);
+      syncPulse(fresh);
       shown = next;
       const again = focused && $$("a", fresh).find(a => a.getAttribute("href") === focused);
       if (again) again.focus({ preventScroll: true });
@@ -1901,6 +1968,7 @@ pages.home = async () => {
       ${news.length === 2 && news[1] ? `<a class="nf" href="${esc(news[1].url)}"><div class="im">${newsThumb(news[1].image)}</div><div class="bd"><div class="d">${esc(newsDate(news[1].at))} · ${esc(news[1].kind)}</div><h3>${esc(news[1].title)}</h3>${news[1].summary ? `<p>${esc(news[1].summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>` : ""}
       ${news.length >= 3 && restN.length ? `<div class="nlist">${restN.map(n => `<a class="nr" href="${esc(n.url)}"><div class="th">${newsThumb(n.image)}</div><div class="tx"><div class="d">${esc(newsDate(n.at))} · ${esc(n.kind)}</div><h4>${esc(n.title)}</h4>${n.summary ? `<p>${esc(n.summary)}</p>` : ""}<span class="rm">Read more →</span></div></a>`).join("")}</div>` : ""}</div></section>` : "";
     if (main) main.innerHTML = feat + trend + newsHtml;
+    intro(main, "home-out", ".player .pk > div:not(:last-child) > b");
     const rows = $$("#trendrows tr");
     const show = tr => {
       rows.forEach(r => r.classList.toggle("on", r === tr));
@@ -2045,6 +2113,8 @@ pages.home = async () => {
     location.href = "/friends";
   });
   fillDownload();
+  intro(inn, "home", ".yw .hrs > b");
+  syncPulse(inn);
   watchWeekCard(inn, weekData, weekCard);
 };
 
@@ -2202,6 +2272,7 @@ pages.games = async () => {
   $$("[data-view]", root).forEach(b => b.addEventListener("click", () => { view = b.dataset.view; $$("[data-view]", root).forEach(x => x.classList.toggle("on", x === b)); render(); }));
   pager.addEventListener("click", e => { const b = e.target.closest("[data-p]"); if (!b || b.disabled) return; page = Number(b.dataset.p); render(); window.scrollTo(0, 0); });
   render();
+  intro(list, "games");
 
   const signedIn = !!(token() && me());
   if (form) form.hidden = !signedIn;
@@ -2226,7 +2297,7 @@ pages.games = async () => {
         if (r.already_listed) showOk(msg, "That game is already on the list.");
         else if (r.already_requested) showOk(msg, "That's already on the request list. We've noted another report.");
         else { showOk(msg, "Thanks — we've got your request."); form.exe_or_link.value = ""; form.note.value = ""; }
-      } catch (x) { showErr(msg, x); }
+      } catch (x) { formErr(msg, x); }
       finally { btn.disabled = false; turnstileReset(); }
     });
   }
@@ -2457,12 +2528,12 @@ pages.login = () => {
       const r = await api("/auth/login", { method: "POST", body: { email: f.login.value.trim(), password: f.password.value, turnstile: turnstileToken(f) } });
       if (r.mfa_required) { ticket = r.mfa_token; f.hidden = true; mf.hidden = false; mf.code.focus(); return; }
       done(r);
-    } catch (x) { showErr(err, x); b.disabled = false; turnstileReset(); }
+    } catch (x) { formErr(err, x); b.disabled = false; turnstileReset(); }
   });
   mf.addEventListener("submit", async e => {
     e.preventDefault(); const me2 = $("#mfa-err"); me2.hidden = true; const b = $("button", mf); b.disabled = true;
     try { done(await api("/auth/mfa", { method: "POST", body: { mfa_token: ticket, code: mf.code.value.trim() } })); }
-    catch (x) { showErr(me2, x); b.disabled = false; if (x.code === "mfa_expired") setTimeout(() => location.reload(), 2500); }
+    catch (x) { formErr(me2, x); b.disabled = false; if (x.code === "mfa_expired") setTimeout(() => location.reload(), 2500); }
   });
 };
 
@@ -2472,7 +2543,7 @@ pages.signup = () => {
   if (blockUntil > Date.now()) {
     const f = $("#signup"), err = $("#err");
     if (f) f.hidden = true;
-    showErr(err, new Error("Sorry, you aren't eligible to create a Fraglink account right now."));
+    formErr(err, new Error("Sorry, you aren't eligible to create a Fraglink account right now."));
     return;
   }
   loadTurnstile();
@@ -2483,9 +2554,9 @@ pages.signup = () => {
   for (let d = 1; d <= 31; d++) dsel.insertAdjacentHTML("beforeend", `<option value="${String(d).padStart(2, "0")}">${d}</option>`);
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true;
-    if (f.password.value !== f.password2.value) { showErr(err, new Error("The passwords don't match.")); return; }
+    if (f.password.value !== f.password2.value) { formErr(err, new Error("The passwords don't match.")); return; }
     if (!f.dob_year.value || !f.dob_month.value || !f.dob_day.value) {
-      showErr(err, new Error("Please enter your date of birth.")); return;
+      formErr(err, new Error("Please enter your date of birth.")); return;
     }
     const birth_date = `${f.dob_year.value}-${f.dob_month.value}-${f.dob_day.value}`;
     const b = $("button", f); b.disabled = true;
@@ -2498,7 +2569,7 @@ pages.signup = () => {
         localStorage.setItem("fl_dob_block_until", String(Date.now() + 24 * 3600 * 1000));
         f.hidden = true;
       }
-      showErr(err, x); b.disabled = false; turnstileReset();
+      formErr(err, x); b.disabled = false; turnstileReset();
     }
   });
 };
@@ -2512,7 +2583,7 @@ pages.forgot = () => {
     try {
       const r = await api("/auth/forgot", { method: "POST", body: { email: f.email.value.trim(), turnstile: turnstileToken(f) } });
       showOk(err, r.mail_live ? "If that email is on a Fraglink account, a reset link is on its way. It works for 1 hour. Can't find it? Check your junk or spam folder." : "Reset emails aren't working yet, sorry. Contact support (below) and we'll get you back in.");
-    } catch (x) { showErr(err, x); turnstileReset(); }
+    } catch (x) { formErr(err, x); turnstileReset(); }
     b.disabled = false;
   });
 };
@@ -2525,7 +2596,7 @@ pages.contact = () => {
     try {
       await api("/contact", { method: "POST", body: { name: f.name.value.trim(), email: f.email.value.trim(), topic: f.topic.value, message: f.message.value.trim(), turnstile: turnstileToken(f) } });
       f.reset(); showOk(err, "Sent! We'll get back to you by email.");
-    } catch (x) { showErr(err, x); }
+    } catch (x) { formErr(err, x); }
     turnstileReset(); b.disabled = false;
   });
 };
@@ -2573,7 +2644,7 @@ pages.reset = () => {
   const b = $("button", f);
   f.addEventListener("submit", async e => {
     e.preventDefault(); err.hidden = true;
-    if (f.password.value !== f.password2.value) return showErr(err, new Error("The passwords don't match."));
+    if (f.password.value !== f.password2.value) return formErr(err, new Error("The passwords don't match."));
     b.disabled = true;
     try {
       await api("/auth/reset", { method: "POST", body: { token: t, password: f.password.value } });
@@ -2582,7 +2653,7 @@ pages.reset = () => {
         `<a class="btn dl" href="/login">Sign in</a>`);
     } catch (x) {
       if (x.code === "bad_token") deadLink("That reset link has expired or was already used.");
-      else { showErr(err, x.status >= 500 ? new Error("Something went wrong on our side and your password wasn't changed. Please try again in a minute.") : x); b.disabled = false; }
+      else { formErr(err, x.status >= 500 ? new Error("Something went wrong on our side and your password wasn't changed. Please try again in a minute.") : x); b.disabled = false; }
     }
   });
 };
@@ -3277,6 +3348,8 @@ pages.profile = async () => {
   }
   };
   drawLower();
+  intro(root, "profile:" + p.handle.toLowerCase(), ".pstats > div:not(:last-child) > b");
+  syncPulse(root);
   watchProfileStatus(root, p);
   wireConnIcons(root);
   wireProfileMenu(root);
@@ -3321,6 +3394,7 @@ pages.profile = async () => {
     menu.className = "share-menu";
     menu.innerHTML = `<button type="button" data-share-copy>Copy profile link</button><a href="/u/${encodeURIComponent(p.handle)}/media">Share profile or get a signature</a>`;
     share.parentNode.appendChild(menu);
+    growFrom(menu, share);
     const copy = $("[data-share-copy]", menu);
     if (copy) copy.addEventListener("click", async () => {
       const url = siteBase() + "/u/" + encodeURIComponent(p.handle);
@@ -3348,6 +3422,7 @@ function wireProfileMenu(root) {
   const open = at => {
     const share = $(".share-menu", root); if (share) share.remove();
     menu.hidden = false;
+    growFrom(menu, btn);
     btn.setAttribute("aria-expanded", "true");
     document.addEventListener("pointerdown", outside, true);
     document.addEventListener("keydown", escape);
@@ -3428,7 +3503,7 @@ pages.friends = async () => {
       const message = (e.target.message && e.target.message.value.trim()) || undefined;
       try { const r = await api("/friends/request", { method: "POST", body: { handle: h, message } });
         showOk(msg, r && r.status === "accepted" ? `You and ${h} are now friends.` : `Friend request sent to ${h}.`); load(); refreshFriendsLive(); }
-      catch (x) { showErr(msg, x); }
+      catch (x) { formErr(msg, x); }
     });
   }
   root.addEventListener("click", async e => {
@@ -3517,7 +3592,8 @@ pages.settings = async () => {
   const tab = () => { const t = location.hash.replace("#", "").split("/")[0]; if (t === "gaming-preferences") return "account"; return tabs().some(x => x[0] === t) ? t : "account"; };
   const row = (label, html, hint) => `<label>${label}</label><div>${html}${hint ? `<div class="sub">${hint}</div>` : ""}</div>`;
   const msg = `<div class="alert" hidden data-msg></div>`;
-  const ok = (el, t) => showOk($("[data-msg]", el), t), bad = (el, e) => showErr($("[data-msg]", el), e);
+  const ok = (el, t) => showSaved($("[data-msg]", el), t), bad = (el, e) => formErr($("[data-msg]", el), e);
+  const loadFail = (el, e) => showErr($("[data-msg]", el), e); // nothing was submitted: no shake
 
   function accountTab() {
     const verified = u.email ? (u.email_verified ? `<span style="color:var(--online)">✓ confirmed</span>` : `<span style="color:var(--away)">not confirmed</span> · ${u.mail_live ? `<a href="#" data-resend>Send the link again</a>` : `<span class="dimt">confirmation emails aren't switched on yet</span>`}`) : `<span class="empty">none</span>`;
@@ -3570,7 +3646,7 @@ pages.settings = async () => {
   async function gamesTab(el) {
     const PG = 50, st = { offset: 0 };
     el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}<div class="empty-v2">Loading…</div>`;
-    let first; try { first = await api(`/me/games?limit=${PG}&tz=${encodeURIComponent(TZ)}`); } catch (e) { bad(el, e); return; }
+    let first; try { first = await api(`/me/games?limit=${PG}&tz=${encodeURIComponent(TZ)}`); } catch (e) { loadFail(el, e); return; }
     if (!first.all) { el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}<div class="empty-v2">No games yet. Games show up here after you play with the Fraglink app running.</div>`; return; }
     el.innerHTML = `<h3>${htab("Played games")}</h3>${msg}
       <p class="pg-help">Switch a game off to hide it from your profile, signature image and the home page. It still counts in your own totals.</p>
@@ -3661,7 +3737,7 @@ pages.settings = async () => {
     const box = $("[data-conn]", el);
     const q = new URLSearchParams(location.search), NAMES = { steam: "Steam", discord: "Discord", bnet: "Battle.net" };
     let c;
-    try { c = await api("/connect"); } catch (x) { return bad(box, x); }
+    try { c = await api("/connect"); } catch (x) { return loadFail(box, x); }
     const card = (p, logo, blurb) => {
       const v = c[p] || {}, l = v.linked;
       if (!l && !v.off && !v.available) return ""; // not built yet: hide rather than show a "Coming soon" stub
@@ -3724,7 +3800,7 @@ pages.settings = async () => {
   }
   async function loadSessions(el) {
     const box = $("[data-sess]", el);
-    let s; try { s = await api("/me/sessions"); } catch (e) { bad(box, e); return; }
+    let s; try { s = await api("/me/sessions"); } catch (e) { loadFail(box, e); return; }
     box.innerHTML = `${msg}${s.sessions.map(x => `<div class="sess" data-id="${esc(x.id)}"><div class="d"><b>${esc(x.device)}</b>${x.current ? `<span class="cur">This browser</span>` : ""}<small>${x.kind === "device" ? "Desktop app" : "Website"} · ${x.location ? esc(x.location) + " · " : ""}${x.ip ? esc(x.ip) + " · " : ""}signed in ${fullDate.format(new Date(x.created_at))} · last active ${since(x.last_used_at)} ago</small></div>${x.current ? "" : `<button class="btn sm" type="button" data-revoke>Sign out</button>`}</div>`).join("")}
       <div style="padding:10px 14px"><button class="btn red" type="button" data-revoke-all>Log out of all other devices</button></div>
       <div class="note" style="padding:0 14px 10px">Countries are a rough guess, looked up on our own server. <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a>. Signed-out sign-ins are removed after 30 days, and desktop apps unused for 180 days are signed out.</div>`;
@@ -3830,7 +3906,7 @@ pages.settings = async () => {
       if (b.matches("[data-upload]")) $("#av-file").click();
       else if (b.matches("[data-avreset]")) { await api("/me/avatar/reset", { method: "POST" }); await refresh(); render(); ok($("#pane"), "Back to the default picture."); }
       else if (b.matches("[data-preset]")) { await api("/me/avatar/preset", { method: "POST", body: { preset: Number(b.dataset.preset) } }); await refresh(); render(); ok($("#pane"), "Picture updated."); }
-      else if (b.matches("[data-resend]")) { e.preventDefault(); if (!u.mail_live) return; await api("/me/verify/resend", { method: "POST" }); ok(pane, "Sent. Check your inbox. Can't find it? Check your junk or spam folder."); }
+      else if (b.matches("[data-resend]")) { e.preventDefault(); if (!u.mail_live) return; await api("/me/verify/resend", { method: "POST" }); showOk($("[data-msg]", pane), "Sent. Check your inbox. Can't find it? Check your junk or spam folder."); }
       else if (b.matches("[data-save-dob]")) {
         const day = $('[name=dob_day]', pane), month = $('[name=dob_month]', pane), year = $('[name=dob_year]', pane);
         if (!day.value || !month.value || !year.value) { alert("Please enter your date of birth."); return; }

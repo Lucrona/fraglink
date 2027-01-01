@@ -19,7 +19,7 @@ for name, text in (("desk.css", "\n".join(exclude(asset(f)) for f in ("site.css"
     open(os.path.join(DIST, "assets", name), "w", encoding="utf-8").write(text)
 # everything a page loads, as built
 h = hashlib.sha256()
-for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "app.js", "admin.js", "hero.js", "skel.js"):
+for f in ("split.css", "site.css", "option-d.css", "desk-theme.css", "desk.css", "retro-desk.css", "motion.css", "app.js", "admin.js", "hero.js", "skel.js"):
     h.update(asset(f).encode("utf-8"))
 v = h.hexdigest()[:10]
 layout = open(os.path.join(HERE, "layout.html")).read()

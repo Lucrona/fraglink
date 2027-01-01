@@ -151,6 +151,7 @@ function harness() {
     $: () => card,
     $$: () => [],
     onFriendsLive: fn => { h.event = fn; },
+    syncPulse: () => {},
     setInterval: fn => { h.tick = fn; return 1; },
     clearInterval: () => { h.cleared = true; },
     document: {
