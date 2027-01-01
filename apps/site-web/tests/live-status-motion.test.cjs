@@ -416,6 +416,7 @@ function follower() {
     isUnlisted: g => !g || g === 'unlisted',
     gartUrl: id => (id && id !== 'unlisted' ? `/art/${id}` : null),
     lastPlayed: at => at || '-',
+    tableValue: v => (v === '–' || v === '-') ? '<span class="table-empty">' + v + '</span>' : v,
     api: p => { h.asks.push(p); return new Promise((ok, no) => h.queue.push({ ok, no })); },
     $$: (s, root) => (s === '[data-last]' ? root.last || [] : root.cells),
     mpSub: (g, week) => [week ? `${g.total_min}m total` : '', g.last_played_at].filter(Boolean).join(' · '),
@@ -681,7 +682,7 @@ test('a later games page beats what was fetched, and answers out of order keep t
 test('every played date on the profile goes through the refreshed dates', () => {
   assert.match(app, /lastPlayedHtml\(shownPres, g\.game_id, played\.at\(g\.game_id, g\.last_played_at\)\)/);
   assert.match(app, /rows\.map\(\(g, i\) => mpRow\(g, i, week, mx\)\)/);
-  assert.ok(app.includes('<td class="n mp-last" $' + '{data}>$' + '{at ? lastPlayed(at) : "–"}</td>'));
+  assert.ok(app.includes('<td class="n mp-last" $' + '{data}>$' + '{tableValue(at ? lastPlayed(at) : "–")}</td>'));
   assert.match(app, /\(\) => syncPlayedCells\(root, shownPres, played\)\);/);
   assert.match(app, /page = \$\("\.pbanner", root\);/);
   assert.match(app, /played\.see\(next\);\s*banner\.show\(next\);\s*syncPlayedCells\(root, next, played\);/);

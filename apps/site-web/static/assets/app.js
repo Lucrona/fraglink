@@ -199,12 +199,9 @@ function dayLabel(d) {
   return utcDay.d.format(x);
 }
 function lastPlayed(iso) {
-  if (!iso) return "-";
-  const k = dayKey(iso), diff = Math.round(dayNo(dayKey(Date.now())) - dayNo(k)), x = new Date(k + "T12:00:00Z");
-  if (diff === 0) return "Today";
-  if (diff > 0 && diff < 7) return utcDay.w.format(x).slice(0, 3);
-  return utcDay.d.format(x);
+  return iso ? dayLabel(iso) : "-";
 }
+const tableValue = v => (v === "–" || v === "-") ? '<span class="table-empty">' + v + '</span>' : v;
 const initial = s => esc((s || "?").trim().charAt(0).toUpperCase() || "?");
 const tint = s => "c" + ((Array.from(s || "").reduce((a, c) => a + c.charCodeAt(0), 0) % 3) + 1);
 const isUnlisted = g => !g || g === "unlisted";
@@ -453,7 +450,7 @@ function syncPlayedCells(root, pres, played) {
   // Most played: the Last played column, and the line under the name on phones
   $$("[data-last]", root).forEach(el => {
     const d = el.dataset, at = played.at(d.last, d.at);
-    put(el, d.total == null ? (at ? lastPlayed(at) : "–") : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
+    put(el, d.total == null ? tableValue(at ? lastPlayed(at) : "–") : mpSub({ total_min: +d.total, last_played_at: at }, d.week === "1"));
   });
 }
 /* The banner shows the listed game being played, else the main game. A game that leaves the
@@ -1090,7 +1087,6 @@ function showSaved(el, msg) {
 /* Opening animations run once per page view, including reloads and returning to a page.
    Live refreshes of the same page never start them again. */
 const introSeen = new Set();
-let introStops = [];
 function firstLook(key) {
   if (introSeen.has(key)) return false;
   introSeen.add(key);
@@ -1098,67 +1094,131 @@ function firstLook(key) {
 }
 /* Digits slide up one by one, over about 800 ms. Screen readers get the final value all along. */
 function popIn(el) {
-  if (!motionOk() || !el.isConnected) return;
+  if (!motionOk() || !el.isConnected) return null;
   const text = el.firstChild;
-  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return;
+  if (!text || text.nodeType !== 3 || !/\d/.test(text.nodeValue)) return null;
   const chars = Array.from(text.nodeValue), step = Math.min(100, 440 / Math.max(1, chars.length - 1));
   const box = document.createElement("fx-num");
+  box.classList.add("fx-wait");
   box.innerHTML = `<fx-sr>${esc(text.nodeValue)}</fx-sr><fx-digits aria-hidden="true">${chars.map((c, i) => `<fx-d style="animation-delay:${Math.round(i * step)}ms">${esc(c)}</fx-d>`).join("")}</fx-digits>`;
   el.replaceChild(box, text);
-  setTimeout(() => { if (box.parentNode === el) el.replaceChild(text, box); }, 840);
-}
-function growBars(container) {
-  if (!container || !motionOk()) return;
-  const bars = $$(".bars .b,.hb i,.msbar i", container);
-  if (!bars.length) return;
-  container.classList.add("fx-grow");
-  setTimeout(() => container.classList.remove("fx-grow"), 700 + 60 * 12 + 100);
+  const cancel = () => { if (box.parentNode === el) el.replaceChild(text, box); };
+  return {
+    cancel,
+    start() {
+      if (box.parentNode !== el) return;
+      box.classList.remove("fx-wait");
+      setTimeout(cancel, 840);
+    }
+  };
 }
 /* Wait until each chart or number is on screen. Groups are the containers from the first draw,
    so content that a live refresh replaces later appears without animating. */
+const introPending = new Set();
+let introMutations = null;
+function pruneIntros() {
+  introPending.forEach(stop => stop.prune());
+}
 function intro(root, key, totals) {
   if (!root || !motionOk() || !firstLook(key)) return;
+  if (!("IntersectionObserver" in window)) return;
   const items = new Map();
-  if (totals) $$(totals, root).forEach(el => items.set(el, () => popIn(el)));
+  if (totals) $$(totals, root).forEach(el => {
+    const digits = popIn(el);
+    if (digits) items.set(el, digits);
+  });
   const groups = new Set();
   $$(".bars .b,.hb i,.msbar i", root).forEach(bar => {
-    let group = bar.closest(".bars,table,.mss,.msbar,.card,section") || bar.parentElement;
-    // The chart animation selector expects fx-grow above .bars.
-    if (group.matches(".bars")) group = group.parentElement || group;
+    let group = bar.closest(".bars,table,.mss,.msbar,.nextms,.mpr,.card,section") || bar.parentElement;
+    // Observe an unscaled container above the bars themselves.
+    if (group.matches(".bars,.mpr")) group = group.parentElement || group;
     groups.add(group);
   });
-  // A big table can extend beyond the screen; observe its first visible rows instead.
+  const addBars = (el, delay = null) => {
+    el.classList.add("fx-wait");
+    items.set(el, {
+      cancel: () => el.classList.remove("fx-wait"),
+      start: () => {
+        if (delay !== null) $$(".hb i", el).forEach(bar => bar.style.setProperty("--fx-delay", delay + "ms"));
+        el.classList.remove("fx-wait");
+        el.classList.add("fx-grow");
+        setTimeout(() => el.classList.remove("fx-grow"), 700 + (delay === null ? 720 : delay) + 100);
+      }
+    });
+  };
+  // A big table can extend beyond the screen; observe its rows separately for phones.
   groups.forEach(group => {
     if (group.matches("table")) {
       const rows = Array.from(group.querySelectorAll("tbody tr")).filter(row => row.querySelector(".hb i"));
-      rows.forEach((row, i) => items.set(row, () => {
-        if (!motionOk()) return;
-        row.classList.add("fx-grow");
-        $$(".hb i", row).forEach(bar => bar.style.setProperty("--fx-delay", Math.min(i, 12) * 60 + "ms"));
-        setTimeout(() => row.classList.remove("fx-grow"), 700 + Math.min(i, 12) * 60 + 100);
-      }));
-    } else items.set(group, () => growBars(group));
+      rows.forEach((row, i) => addBars(row, Math.min(i, 12) * 60));
+    } else addBars(group);
   });
-  if (!("IntersectionObserver" in window)) {
-    items.forEach(run => run());
+  if (!items.size) return;
+  let observer;
+  const drop = el => {
+    observer.unobserve(el);
+    items.delete(el);
+  };
+  const stop = () => {
+    observer.disconnect();
+    items.forEach(item => item.cancel());
+    items.clear();
+    introPending.delete(stop);
+    if (!introPending.size && introMutations) {
+      introMutations.disconnect();
+      introMutations = null;
+    }
+  };
+  try {
+    observer = new IntersectionObserver(entries => {
+      entries.forEach(entry => {
+        const el = entry.target, item = items.get(el);
+        if (!item) return;
+        if (!el.isConnected) {
+          drop(el);
+          item.cancel();
+        } else if (entry.isIntersecting && (entry.intersectionRatio >= 0.3 ||
+            (entry.rootBounds && entry.boundingClientRect.height > entry.rootBounds.height &&
+             entry.intersectionRect.height >= entry.rootBounds.height * 0.3))) {
+          drop(el);
+          if (motionOk()) item.start(); else item.cancel();
+        }
+      });
+      if (!items.size) stop();
+    }, { threshold: [0, 0.1, 0.2, 0.3] });
+  } catch (e) {
+    items.forEach(item => item.cancel());
     return;
   }
-  const observer = new IntersectionObserver(entries => {
-    entries.forEach(entry => {
-      if (!entry.isIntersecting) return;
-      const run = items.get(entry.target);
-      observer.unobserve(entry.target);
-      items.delete(entry.target);
-      if (run && motionOk()) run();
+  stop.prune = () => {
+    items.forEach((item, el) => {
+      if (!el.isConnected) {
+        drop(el);
+        item.cancel();
+      }
     });
-  }, { threshold: 0.15 });
-  items.forEach((run, el) => observer.observe(el));
-  introStops.push(() => { observer.disconnect(); items.clear(); });
+    if (!items.size) stop();
+  };
+  introPending.add(stop);
+  items.forEach((item, el) => observer.observe(el));
+  if (!introMutations && "MutationObserver" in window) {
+    introMutations = new MutationObserver(records => {
+      if (records.some(record => record.removedNodes.length)) pruneIntros();
+    });
+    introMutations.observe(document.body || document.documentElement, { childList: true, subtree: true });
+  }
+  stop.prune();
 }
+const reducedIntro = matchMedia("(prefers-reduced-motion: reduce)");
+if (reducedIntro.addEventListener) reducedIntro.addEventListener("change", e => {
+  if (e.matches) Array.from(introPending).forEach(stop => stop());
+});
+window.addEventListener("pagehide", () => {
+  Array.from(introPending).forEach(stop => stop());
+});
 window.addEventListener("pageshow", e => {
   if (!e.persisted) return;
-  introStops.forEach(stop => stop());
-  introStops = [];
+  Array.from(introPending).forEach(stop => stop());
   introSeen.clear();
   introReplays.forEach(run => run());
 });
@@ -2437,7 +2497,7 @@ pages.home = async () => {
       </section>
       <section class="card"><div class="ch"><h2>Your recent games</h2><a class="more" href="/u/${encodeURIComponent(u.handle)}">All my games →</a></div>
         ${recentGames.length ? `<table class="ct"><thead><tr><th>Game</th><th class="n">Last played</th><th class="n">Past 7 days</th><th class="n">Total</th></tr></thead><tbody>
-          ${recentGames.map(g => `<tr class="rg-row"><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}<div>${gameLink(g.game_id, g.name)}<span class="rg-m">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</span></div></div></td><td class="n rg-when">${g.last_played_at ? dayLabel(g.last_played_at) : "–"}</td><td class="n rg-week">${weekHours(g)}</td><td class="n rg-tot">${playtimeLabel(g.total_min, g.session_s)}</td></tr>`).join("")}
+          ${recentGames.map(g => `<tr class="rg-row"><td class="g"><div class="gi">${icon(g.game_id, g.name, "ic")}<div>${gameLink(g.game_id, g.name)}<span class="rg-m">${tableValue(g.last_played_at ? dayLabel(g.last_played_at) : "–")}</span></div></div></td><td class="n rg-when">${tableValue(g.last_played_at ? dayLabel(g.last_played_at) : "–")}</td><td class="n rg-week">${tableValue(weekHours(g))}</td><td class="n rg-tot">${tableValue(playtimeLabel(g.total_min, g.session_s))}</td></tr>`).join("")}
         </tbody></table>` : `<div class="gempty"><p>No games tracked yet.</p><span>Play a PC game with the app running, or import your WoW /played hours.</span></div>`}
       </section>
       <section class="card"><div class="ch"><h2>Most played · past 7 days</h2><span class="sub2">All Fraglink members</span><a class="more" href="/games">All games →</a></div>
@@ -3470,7 +3530,7 @@ pages.profile = async () => {
   let topGames = [], topMax = 1;
   const mpRow = (g, i, week, mx = week ? Math.max(1, ...topGames.map(x => x.tenths_7d || 0)) : topMax) => {
     const at = played.at(g.game_id, g.last_played_at), data = `data-last="${esc(g.game_id)}" data-at="${esc(g.last_played_at || "")}"`;
-    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${weekHours(g)}</td><td class="n mp-tot">${totalLabel(g.total_min)}</td><td class="n mp-last" ${data}>${at ? lastPlayed(at) : "–"}</td></tr>`;
+    return `<tr class="mp-row"><td class="rk">${String(i + 1).padStart(2, "0")}</td><td class="g">${g.listed === false && !self ? icon("manual:unlisted", g.name) : iconLink(g.game_id, g.name)}${g.listed === false && !self ? esc(g.name) : gameLink(g.game_id, g.name)}<span class="mp-sub" ${data} data-total="${g.total_min || 0}" data-week="${week ? 1 : 0}">${mpSub({ ...g, last_played_at: at }, week)}</span></td><td class="bar"><div class="hb"><i class="${i ? "" : "top"}" style="width:${Math.max(3, Math.round(((week ? g.tenths_7d : g.total_min) || 0) / mx * 100))}%"></i></div></td><td class="n mp-week${weekHours(g) === "–" ? " dim" : ""}">${tableValue(weekHours(g))}</td><td class="n mp-tot">${tableValue(totalLabel(g.total_min))}</td><td class="n mp-last" ${data}>${tableValue(at ? lastPlayed(at) : "–")}</td></tr>`;
   };
   const mostPlayedCard = () => {
     topGames = (p.games || []).slice(0, 10);

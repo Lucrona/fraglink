@@ -143,3 +143,33 @@ html body[data-page][data-page][data-page][data-page] #home-in .qa a,html body[d
  html body[data-page][data-page][data-page][data-page] [data-flist] .fr .nm > .fp-list-status{margin-left:auto;flex:none}
  html body[data-page][data-page][data-page][data-page] [data-flist] .fr .gm.ingame{display:flex;align-items:center;gap:5px;min-width:0}
 }
+
+/* Matching type hierarchy for Home recent games and profile Most played and Recent activity. */
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.g,
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.g .glink,
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.g .gi,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.g,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.g .glink{font-family:"Fraglink Sans",sans-serif;font-size:15px;font-weight:600;color:#F1F0ED}
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row a.glink,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row b{font-family:"Fraglink Sans",sans-serif;font-size:15px;font-weight:600;color:#F1F0ED}
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.n.rg-when,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.n.mp-last,
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td .rg-m,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td .mp-sub,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-day,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .day{font-family:"Fraglink Sans",sans-serif;font-size:14px;font-weight:400;color:#B8C2CE}
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-day,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .day{text-transform:none;letter-spacing:0}
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.n.rg-week,
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.n.rg-tot,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.n.mp-week,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.n.mp-tot,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tfoot tr td.n,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row .t.num,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row .ma-tm{font-family:"Fraglink Mono",monospace;font-size:14px;font-weight:400;font-variant-numeric:tabular-nums;color:#B8C2CE}
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row td.n,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row td.n,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tfoot tr td.n,
+html body[data-page][data-page][data-page][data-page][data-page] .act.mact .ma-row .t.num{text-align:right}
+html body[data-page][data-page][data-page][data-page][data-page] #home-in table tr.rg-row .table-empty,
+html body[data-page][data-page][data-page][data-page][data-page] table.mp-table tr.mp-row .table-empty{color:#6B7785}
