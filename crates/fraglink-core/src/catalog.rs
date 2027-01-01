@@ -304,7 +304,9 @@ pub fn add_steam_apps(
                 .into_iter()
                 .flatten()
                 .any(|p| {
+                    // display_dir() may return the canonical Windows form `\\?\C:\...`
                     let p = normalize_path(p);
+                    let p = p.strip_prefix("//?/").unwrap_or(&p).to_string();
                     format!("{}/", p.trim_end_matches('/')).starts_with(&app.prefix)
                 })
         };
