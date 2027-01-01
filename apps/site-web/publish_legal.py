@@ -14,6 +14,7 @@ Then rebuild the site: python3 apps/site-web/build.py
 from __future__ import annotations
 
 import argparse
+import html
 import re
 import sys
 from pathlib import Path
@@ -89,12 +90,44 @@ def updated_date(md: str, src: Path) -> str:
     return found.group(1)
 
 
+def legal_contents(page: str, body: str) -> tuple[str, str]:
+    """Add section anchors and a contents list without changing the document text."""
+    links = []
+    used = set()
+
+    def anchor(m):
+        inner = m.group(1)
+        label = html.unescape(re.sub(r"<[^>]+>", "", inner)).strip()
+        slug = re.sub(r"[^a-z0-9]+", "-", label.lower().replace("'", "")).strip("-") or "section"
+        base = f"{page}-{slug}"
+        ident = base
+        n = 2
+        while ident in used:
+            ident = f"{base}-{n}"
+            n += 1
+        used.add(ident)
+        links.append(f'<li><a href="#{ident}">{html.escape(label)}</a></li>')
+        return f'<h2 id="{ident}">{inner}</h2>'
+
+    body = re.sub(r"<h2>(.*?)</h2>", anchor, body, flags=re.S)
+    if not links:
+        return body, ""
+    toc = (
+        '<nav class="legal-toc" aria-label="Contents"><p class="legal-toc-title">Contents</p><ul>'
+        + "".join(links)
+        + "</ul></nav>"
+    )
+    return body, toc
+
+
 def wrap(title: str, page: str, h1: str, body: str, date: str) -> str:
+    body, toc = legal_contents(page, body)
     out = (
         f"<!-- title: {title} · Fraglink | page: {page} | desc: {DESC[page]} -->\n"
-        '<div class="wrap-read"><section class="panel"><div class="body prose" style="padding:20px 24px">\n'
+        '<div class="wrap-read legal-page"><header class="legal-head">\n'
         f'<h1>{h1}</h1>\n<p class="meta">Last updated {date}</p>\n'
-        f"{body}\n"
+        "</header><section class=\"panel\"><div class=\"body prose\">"
+        f"{toc}{body}\n"
         "</div></section></div>\n"
     )
     # No leftover draft markers in visible text.

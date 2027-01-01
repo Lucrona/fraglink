@@ -41,4 +41,4 @@ The public changelog only holds what players notice, under Features, Improvement
   `python3 scripts/release_notes.py <version>` as the body. It only prints. Anything private,
   unknown or technical is left out and listed on stderr, so read the warnings.
 - **Discord:** post with [`scripts/discord/post_changelog.py`](../scripts/discord/README.md). A post
-  shows up to 6 highlights, counts the rest and links to the full changelog.
+  shows short lines for each change and links to the full changelog; later updates the same day edit it.

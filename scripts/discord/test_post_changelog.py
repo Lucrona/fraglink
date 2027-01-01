@@ -7,10 +7,12 @@ import os
 import sys
 import tempfile
 import unittest
+import datetime
+from unittest import mock
 
 import post_changelog as pc
 
-LINK = "Full changelog: https://playfraglink.com/changelog"
+LINK = "[Full changelog](<https://playfraglink.com/changelog>)"
 
 NOTES = """## [1.2.0] - 2026-12-30
 ### New
@@ -297,62 +299,34 @@ class Split(unittest.TestCase):
         public, _ = pc.split(pc.parse_release_notes(section), strict=True)
         self.assertEqual(sorted(public), ["Features", "Fixes", "Improvements"])
 
-    def test_oversized_lines_are_split_not_cut(self):
+    def test_oversized_lines_become_short(self):
         words = " ".join(f"word{i}" for i in range(700))
         out = pc.messages("T", {"Fixes": [words, "last"]})
-        self.assertGreater(len(out), 2)
-        self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
-        self.assertEqual(" ".join(out).split(),
-                         f"**T** **Fixes** - {words} - last {LINK}".split())
-        # nothing to break on: cut mid-word, still losing nothing
-        solid = "q" * 4500
-        out = pc.messages("", {"Fixes": [solid]})
-        self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
-        self.assertEqual("".join(out).count("q"), len(solid))
+        self.assertEqual(len(out), 1)
+        self.assertLessEqual(len(out[0]), pc.LIMIT)
+        self.assertLessEqual(len(out[0].splitlines()[1].split()), 16)
+        solid = pc.messages("", {"Fixes": ["q" * 4500]})
+        self.assertLessEqual(len(solid[0]), 200)
 
-    def test_empty_headings_hidden_and_long_messages_split(self):
+    def test_empty_headings_hidden(self):
         out = pc.messages("T", {"Fixes": ["x" * 900] * 3})
-        self.assertEqual(len(out), 2)
-        self.assertTrue(all(len(m) <= pc.LIMIT for m in out))
-        self.assertNotIn("Features", out[0])
+        self.assertEqual(len(out), 1)
+        self.assertNotIn("✨", out[0])
         self.assertEqual(pc.messages("T", {}), [])
         self.assertEqual(pc.messages("T", {"Fixes": []}), [])
 
-    def test_highlight_counts(self):
-        def make(features=0, improvements=0, fixes=0):
-            counts = {"Features": features, "Improvements": improvements, "Fixes": fixes}
-            return {h: [f"{h} {i}" for i in range(n)] for h, n in counts.items() if n}
-
-        for public, shown, plus in [
-            (make(), 0, ""),
-            (make(fixes=1), 1, ""),
-            (make(features=3), 3, ""),
-            (make(2, 2, 2), 6, ""),
-            (make(fixes=6), 6, ""),
-            (make(fixes=7), 6, "Plus 1 more fix"),
-            (make(fixes=8), 6, "Plus 2 more fixes"),
-            (make(features=7), 6, "Plus 1 more feature"),
-            (make(features=8), 6, "Plus 2 more features"),
-            (make(improvements=7), 6, "Plus 1 more improvement"),
-            (make(6, 1), 6, "Plus 1 more improvement"),
-            (make(6, 2, 3), 6, "Plus 2 more improvements and 3 fixes"),
-            (make(4, 3, 1), 6, "Plus 1 more improvement and 1 fix"),
-            (make(7, 2, 3), 6, "Plus 1 more feature, 2 more improvements and 3 fixes"),
-            (make(8, 0, 1), 6, "Plus 2 more features and 1 fix"),
-        ]:
-            lines = pc.highlight_lines(public)
-            self.assertEqual(sum(x.startswith("- ") for x in lines), shown, public)
-            self.assertEqual([x for x in lines if x.startswith("Plus ")], [plus] if plus else [])
-            if shown:
-                self.assertEqual(lines[-1], LINK)
-            else:
-                self.assertEqual(lines, [])
+    def test_all_changes_have_their_own_line(self):
+        public = {"Features": [f"Feature {i}" for i in range(8)], "Fixes": ["Fixed a crash."]}
+        lines = pc.highlight_lines(public)
+        self.assertEqual(len(lines), 10)
+        self.assertEqual(lines[0], "✨ Feature 0")
+        self.assertEqual(lines[-2:], ["🐛 Fixed a crash", LINK])
+        self.assertNotIn("Plus ", " ".join(lines))
 
     def test_highlight_order_and_message(self):
-        public = {"Fixes": ["f1", "f2"], "Features": ["a", "b", "c"], "Improvements": ["i1", "i2"]}
+        public = {"Fixes": ["f1"], "Features": ["a", "b"], "Improvements": ["i1"]}
         self.assertEqual(pc.messages("T", public), [
-            "**T**\n**Features**\n- a\n- b\n- c\n**Improvements**\n- i1\n- i2\n**Fixes**\n- f1\n"
-            f"Plus 1 more fix\n{LINK}"])
+            f"**T**\n✨ a\n✨ b\n🛠️ i1\n🐛 f1\n{LINK}"])
 
     def test_nested_bold_keeps_its_markers(self):
         notes = "### Fixes\n- Games:\n  - **Civilization VII** fixed"
@@ -374,40 +348,119 @@ class Split(unittest.TestCase):
                              section.split("\n")[0])
 
 
+class FakeDiscord:
+    def __init__(self):
+        self.messages = {}
+        self.sent = []
+        self.edits = []
+
+    def __call__(self, content):
+        self.sent.append(content)
+        mid = str(len(self.messages) + 1)
+        text = content if isinstance(content, str) else content["content"]
+        self.messages[mid] = {"content": text, "flags": 4, "webhook_id": "hook"}
+        return mid
+
+    def read(self, mid):
+        return self.messages[mid]
+
+    def edit(self, mid, msg, payload):
+        self.edits.append((mid, payload))
+        self.messages[mid] = {**msg, "content": payload["content"],
+                              "flags": msg.get("flags", 0) | payload["flags"]}
+        return mid
+
+
+class Transport:
+    """Give a stand-in send function the read and edit methods."""
+    def __new__(cls, fake, fn):
+        def send(content):
+            return fn(content)
+        send.read = fake.read
+        send.edit = fake.edit
+        return send
+
+
 class Post(unittest.TestCase):
     def setUp(self):
         d = tempfile.TemporaryDirectory()
         self.addCleanup(d.cleanup)
+        self.dir = d.name
         self.kw = {"state_file": os.path.join(d.name, "state.json"),
-                   "private_log": os.path.join(d.name, "private.md"), "warn": lambda m: None}
-        self.sent = []
+                   "private_log": os.path.join(d.name, "private.md"),
+                   "daily_file": os.path.join(d.name, "daily.json"), "warn": lambda m: None}
+        with open(self.kw["daily_file"], "w") as f:
+            json.dump({}, f)
+        self.fake = FakeDiscord()
+        self.sent = self.fake.sent
 
     def send(self, content):
-        self.sent.append(content)
-        return str(len(self.sent))
+        return self.fake(content)
+
+    def post(self, data, items, send=None, **kw):
+        return pc.post(data, items, Transport(self.fake, send or self.send), **{**self.kw, **kw})
 
     def log(self):
         with open(self.kw["private_log"], encoding="utf-8") as f:
             return f.read()
 
+    def daily(self):
+        with open(self.kw["daily_file"], encoding="utf-8") as f:
+            return json.load(f)
+
     def test_retry_neither_reposts_nor_relogs(self):
         items = [("fix", "Pictures show again"), ("server", "Restarted the worker")]
-        self.assertEqual(pc.post({"key": "a"}, items, self.send, **self.kw), "posted")
-        self.assertEqual(pc.post({"key": "a"}, items, self.send, **self.kw), "already")
+        self.assertEqual(self.post({"key": "a"}, items), "posted")
+        self.assertEqual(self.post({"key": "a"}, items), "already")
         self.assertEqual(len(self.sent), 1)
-        self.assertNotIn("worker", self.sent[0])
+        self.assertNotIn("worker", str(self.sent[0]))
         self.assertEqual(self.log().count("Restarted the worker"), 1)
+        self.assertEqual(self.sent[0]["flags"], 4)
+        self.assertTrue(self.sent[0]["content"].endswith(LINK))
 
-    def test_every_part_of_a_long_item_is_sent_once(self):
-        text = " ".join(["word"] * 1000) + " the-end"
-        for expected in ["posted", "already"]:
-            self.assertEqual(pc.post({"key": "long"}, [("fix", text)], self.send, **self.kw), expected)
-        self.assertGreater(len(self.sent), 1)
-        self.assertTrue(self.sent[-1].endswith(f"the-end\n{LINK}"))
-        self.assertEqual(" ".join(self.sent).split().count("word"), 1000)
+    def test_same_day_edits_and_next_day_posts(self):
+        day = datetime.date(2027, 1, 2)
+        with mock.patch.object(pc, "today", return_value=day):
+            self.assertEqual(self.post({"key": "a"}, [("fix", "Fixed images")]), "posted")
+            self.assertEqual(self.post({"key": "b"}, [("feature", "New profiles"), ("fix", "Fixed images")]), "edited")
+            self.assertEqual(self.post({"key": "c", "area": "App", "version": "0.3.0-beta.13"},
+                                       [("improvement", "Faster games")]), "posted")
+            self.assertEqual(self.post({"key": "d", "area": "App", "version": "0.3.0-beta.14"},
+                                       [("fix", "Fixed tray")]), "edited")
+        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.fake.messages["1"]["content"],
+                         f"**Website · 2 Jan 2027**\n✨ New profiles\n🐛 Fixed images\n{LINK}")
+        self.assertEqual(self.fake.messages["2"]["content"],
+                         f"**App · beta.14**\n🛠️ Faster games\n🐛 Fixed tray\n{LINK}")
+        self.assertEqual(self.daily(), {"2027-01-02/Website": "1", "2027-01-02/App": "2"})
+        with mock.patch.object(pc, "today", return_value=datetime.date(2027, 1, 3)):
+            self.assertEqual(self.post({"key": "a"}, [("fix", "Fixed images")]), "already")
+            self.assertEqual(self.post({"key": "e"}, [("fix", "Fixed sounds")]), "posted")
+        self.assertEqual(len(self.sent), 3)
+
+    def test_seeded_message_keeps_existing_lines(self):
+        os.unlink(self.kw["daily_file"])
+        mid = "1588418126075138189"
+        self.fake.messages[mid] = {"content": f"**Website · 1 Jan 2027**\n✨ Existing feature\n{LINK}",
+                                   "flags": 5}
+        with mock.patch.object(pc, "today", return_value=datetime.date(2027, 1, 1)):
+            published = []
+            self.assertEqual(self.post({"key": "a"}, [("improvement", "Better lists")],
+                                       publish=published.append), "edited")
+        self.assertEqual(self.sent, [])
+        self.assertEqual(self.fake.edits[0][0], mid)
+        self.assertEqual(self.fake.messages[mid]["content"],
+                         f"**Website · 1 Jan 2027**\n✨ Existing feature\n🛠️ Better lists\n{LINK}")
+        self.assertEqual(published, [])
+
+    def test_too_much_content_does_not_create_another_post(self):
+        items = [("fix", f"Different fix number {i} corrected player profile pictures") for i in range(60)]
+        with self.assertRaises(pc.Rejected):
+            self.post({"key": "long"}, items)
+        self.assertEqual(self.sent, [])
 
     def test_private_only_posts_nothing(self):
-        self.assertEqual(pc.post({}, [("security", "Patched")], self.send, **self.kw), "nothing")
+        self.assertEqual(self.post({}, [("security", "Patched")]), "nothing")
         self.assertEqual(self.sent, [])
         self.assertIn("Patched", self.log())
 
@@ -420,13 +473,40 @@ class Post(unittest.TestCase):
 
         items = [("fix", "A")]
         with self.assertRaises(pc.Rejected):
-            pc.post({"key": "b"}, items, refuse, **self.kw)
+            self.post({"key": "b"}, items, refuse)
         with self.assertRaises(pc.Unsure):
-            pc.post({"key": "b"}, items, vanish, **self.kw)
+            self.post({"key": "b"}, items, vanish)
         with self.assertRaises(pc.Unsure):
-            pc.post({"key": "b"}, items, self.send, **self.kw)
+            self.post({"key": "b"}, items)
+        with self.assertRaises(pc.Unsure):
+            self.post({"key": "other"}, items)
         self.assertEqual(self.sent, [])
-        self.assertEqual(pc.post({"key": "b"}, items, self.send, retry_pending=True, **self.kw), "posted")
+        self.assertEqual(self.post({"key": "b"}, items, retry_pending=True), "posted")
+
+    def test_missing_message_is_not_reposted(self):
+        self.post({"key": "a"}, [("fix", "A")])
+
+        def missing(_):
+            raise pc.Rejected("missing")
+
+        self.fake.read = missing
+        with self.assertRaises(pc.Rejected):
+            self.post({"key": "b"}, [("fix", "B")])
+        self.assertEqual(len(self.sent), 1)
+
+    def test_concurrent_posts_create_one_message(self):
+        import threading
+        results = []
+        def run(i):
+            results.append(self.post({"key": str(i)}, [("fix", f"Fix {i}")]))
+        threads = [threading.Thread(target=run, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+        self.assertEqual(len(self.sent), 1)
+        self.assertEqual(sorted(results), ["edited"] * 5 + ["posted"])
+        self.assertEqual(self.fake.messages["1"]["content"].count("🐛"), 6)
 
     def test_force_and_failed_publish(self):
         items = [("fix", "A"), ("server", "B")]
@@ -436,14 +516,25 @@ class Post(unittest.TestCase):
             raise RuntimeError("crosspost failed")
 
         with self.assertRaises(RuntimeError):
-            pc.post({"key": "c"}, items, self.send, publish=fail, **self.kw)
-        # the retry publishes the recorded message without sending it again
+            self.post({"key": "c"}, items, publish=fail)
         for _ in range(2):
-            self.assertEqual(pc.post({"key": "c"}, items, self.send, publish=published.append, **self.kw), "already")
+            self.assertEqual(self.post({"key": "c"}, items, publish=published.append), "already")
         self.assertEqual((len(self.sent), published), (1, ["1"]))
-        pc.post({"key": "c"}, items, self.send, force=True, **self.kw)
-        self.assertEqual(len(self.sent), 2)
+        self.assertEqual(self.post({"key": "c"}, items, force=True), "edited")
+        self.assertEqual(len(self.sent), 1)
         self.assertEqual(self.log().count("- [server] B"), 1)
+
+    def test_edit_uses_the_author_of_the_message(self):
+        calls = []
+        sender = pc.webhook_sender("https://x.invalid/webhooks/1/token")
+        payload = {"content": "text", "flags": 4}
+        with mock.patch.dict(os.environ, {"DISCORD_BOT_TOKEN": "test-token"}), \
+             mock.patch.object(pc, "_discord_request", side_effect=lambda *a, **k: calls.append((a, k))):
+            sender.edit("10", {"webhook_id": None}, payload)
+            sender.edit("11", {"webhook_id": "1"}, payload)
+        self.assertEqual(calls[0][0][:2], ("PATCH", f"{pc.API}/channels/{pc.CHANNEL_ID}/messages/10"))
+        self.assertEqual(calls[0][1]["token"], "test-token")
+        self.assertEqual(calls[1][0][1], "https://x.invalid/webhooks/1/token/messages/11")
 
 
 class Command(unittest.TestCase):
@@ -455,6 +546,9 @@ class Command(unittest.TestCase):
                 f.write("published = []\n"
                         "def webhook(name): return {'url': 'https://x.invalid/SECRET', 'channel_id': '9'}\n"
                         "def crosspost(channel, message): published.append((channel, message))\n")
+            daily = os.path.join(d, "changelog-daily.json")
+            with open(daily, "w") as f:
+                json.dump({}, f)
             entry = os.path.join(d, "entry.json")
             with open(entry, "w") as f:
                 json.dump({"key": "k", "items": [{"category": "fix", "text": "A"}]}, f)
@@ -500,11 +594,14 @@ class StructuredPrivateMarkers(unittest.TestCase):
     def test_marked_title_is_not_posted(self):
         for title in ["[security] SECRET", "Server: SECRET", "[unknown] SECRET"]:
             with self.subTest(title=title), tempfile.TemporaryDirectory() as d:
+                daily = os.path.join(d, "daily.json")
+                with open(daily, "w") as f:
+                    json.dump({}, f)
                 sent = []
                 pc.post({"title": title, "key": "k"}, [("fix", "Fixed a crash")],
                         lambda m: sent.append(m) or "1",
                         state_file=os.path.join(d, "s.json"),
-                        private_log=os.path.join(d, "p.md"), warn=lambda m: None)
+                        private_log=os.path.join(d, "p.md"), daily_file=daily, warn=lambda m: None)
                 self.assertTrue(sent)
                 self.assertNotIn("SECRET", str(sent))
                 self.assertEqual(pc.public_title({"title": "Fraglink website"}), "Fraglink website")
