@@ -18,6 +18,7 @@ mod milestones;
 mod sounds;
 mod spotify;
 mod sync;
+mod update_toast;
 mod updater;
 mod whatsnew;
 mod windows;
@@ -1221,6 +1222,10 @@ pub fn run() {
                 }
                 if show && !apply_now {
                     windows::show_main(&handle);
+                }
+                // not when a staged update is about to restart us again
+                if !apply_now {
+                    update_toast::on_start(&handle, show);
                 }
             }
             sync::init(&handle);
