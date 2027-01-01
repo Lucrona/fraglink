@@ -41,7 +41,9 @@ function harness(relation, initial = { status: 'online' }) {
   vm.runInContext(between('const LIVE_FRIENDS', 'function applyFriendsSnapshot'), ctx);
   vm.runInContext(between('function listenText', 'function listenOf'), ctx);
   vm.runInContext(between("/* The profile header's status line. */", 'function genreParts'), ctx);
-  ctx.watchProfileStatus({}, { handle: 'bob', relation, presence: initial });
+  const start = () => ctx.watchProfileStatus({}, { handle: 'bob', relation, presence: initial }, h.onShow);
+  start();
+  h.start = start;
   h.el = el;
   h.wait = async ms => { h.now += ms; const fn = h.timer; h.timer = null; if (fn) fn(); await tick(); };
   h.answer = async presence => { h.queue.shift().ok({ presence }); await tick(); };
@@ -185,6 +187,72 @@ test('a stopped watcher takes its friends listener with it, and only its own', a
   await h.friend({ status: 'offline' });
   assert.equal(h.run('others'), 1);
   assert.equal(h.listening(), 1);
+});
+
+test('the watcher hands each presence it shows to Recent activity, including a cleared one', async () => {
+  const h = harness('public');
+  const seen = [];
+  h.onShow = next => seen.push(next && (next.game_name || next.status));
+  h.start();
+  for (const [presence, shown] of [[{ status: 'online', game_name: 'Hades' }, 'Hades'], [{ status: 'online' }, 'online'], [null, null]]) {
+    await h.wait(30000);
+    await h.answer(presence);
+    assert.equal(seen.at(-1), shown);
+  }
+});
+
+test('only the Now row of Recent activity follows the presence', () => {
+  const src = between('/* Recent activity\'s "Now" row', '/* Keeps that line, and onShow');
+  /* Just enough of a panel: the Now row, whether other rows exist, and the empty message. */
+  const panel = (retro, others, empty) => ({
+    now: '', others, empty, writes: 0, closest: () => (retro ? {} : null),
+    insertAdjacentHTML(where, html) {
+      assert.equal(where, 'afterbegin');
+      this.writes++;
+      if (html.includes('data-now')) this.now = html; else this.empty = html;
+    },
+  });
+  const ctx = vm.createContext({
+    document: { activeElement: null },
+    isUnlisted: g => !g || g === 'unlisted', gameLink: (id, n) => n, iconLink: () => '<i></i>', since: () => '5m',
+    $: (s, box) => {
+      if (s === '.ma-row') return box.others || box.now ? {} : null;
+      return box.empty ? { remove: () => { box.empty = ''; } } : null;
+    },
+    $$: (s, box) => {
+      if (s === '.mact') return box.panels;
+      return s === '[data-now]' && box.now ? [{ remove: () => { box.now = ''; } }] : [];
+    },
+  });
+  ctx.Array = Array;
+  vm.runInContext(src.replace('old.flatMap(el => $$("a", el))', '[]'), ctx);
+  const wide = panel(true, false, '<span class="empty">x</span>'), phone = panel(false, true, '');
+  const sync = pres => ctx.syncNowRows({ panels: [wide, phone] }, pres, 'Nothing yet.');
+  const hades = { status: 'online', game_id: 'a', game_name: 'Hades', session_started_at: 'x' };
+  const celeste = { status: 'online', game_id: 'b', game_name: 'Celeste' };
+
+  sync(hades);
+  assert.match(wide.now, /Playing Hades now <span class="ma-tm">for 5m/);
+  assert.match(phone.now, /class="ai ma-row" data-now>.*Playing <b>Hades<\/b>/);
+  assert.equal(wide.empty, '', 'the empty message goes when the row arrives');
+  sync({ ...hades });
+  assert.equal(wide.writes, 1, 'an unchanged row is left alone');
+  sync(celeste);
+  assert.match(wide.now, /Celeste/);
+  assert.doesNotMatch(wide.now + phone.now, /Hades/);
+
+  // the server strips a hidden game, and an offline or private presence has none either
+  for (const gone of [{ status: 'online' }, { status: 'offline', game_name: 'Hades' }, null]) {
+    sync(celeste);
+    sync(gone);
+    assert.equal(wide.now + phone.now, '', JSON.stringify(gone));
+    assert.match(wide.empty, /Nothing yet\./);
+    assert.equal(phone.empty, '', 'no empty message beside other rows');
+  }
+});
+
+test('redrawing the header adds no document listeners', () => {
+  assert.doesNotMatch(between('function fillHeaderRight', 'async function logout'), /document\.addEventListener/);
 });
 
 test('the friends panel shows a listed game with one icon and one link', () => {

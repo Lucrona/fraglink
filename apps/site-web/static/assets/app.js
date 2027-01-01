@@ -267,7 +267,34 @@ function heroStatus(pres) {
   const line = presenceLine(pres, true);
   return { line, cls: `status hero-status${line.kind === "listen" ? " listen" : ""}`, title: line.title, html: presenceMark(line, pres) + presenceHtml(line) };
 }
-/* Keeps that line current while the profile is open; nothing else on the page is redrawn.
+/* Recent activity's "Now" row: the wider-screen (retro) and phone layouts word it differently. */
+function nowRowHtml(pres, retro) {
+  if (!pres || pres.status === "offline" || !pres.game_name) return "";
+  const id = pres.game_id, name = pres.game_name, from = pres.session_started_at;
+  const text = retro
+    ? `<span>${isUnlisted(id) ? "Playing a game now" : `Playing ${gameLink(id, name)} now`}${from ? ` <span class="ma-tm">for ${since(from)}</span>` : ""}</span>`
+    : `<span>${isUnlisted(id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(id, name)}</b>`}</span>${from ? `<span class="t num">${since(from)}</span>` : ""}`;
+  return `<div class="${retro ? "" : "day "}ma-day" data-now>Now</div><div class="${retro ? "" : "ai "}ma-row" data-now>${iconLink(id, name)}${text}</div>`;
+}
+/* Brings that row in line with the presence the header shows; the other rows stay as drawn. */
+function syncNowRows(root, pres, emptyText) {
+  $$(".mact", root).forEach(box => {
+    const html = nowRowHtml(pres, !!box.closest(".retro"));
+    if (box._now === html) return;
+    box._now = html;
+    const old = $$("[data-now]", box), links = old.flatMap(el => $$("a", el)), at = links.indexOf(document.activeElement);
+    old.forEach(el => el.remove());
+    if (html) {
+      const empty = $(".empty", box);
+      if (empty) empty.remove();
+      box.insertAdjacentHTML("afterbegin", html);
+      const link = at >= 0 && $$("[data-now] a", box)[at];
+      if (link) link.focus({ preventScroll: true });
+    } else if (!$(".ma-row", box)) box.insertAdjacentHTML("afterbegin", `<span class="empty">${emptyText}</span>`);
+  });
+}
+/* Keeps that line, and onShow's copy of the presence, current while the profile is open; nothing
+   else on the page is redrawn.
    What it shows always comes from /presence, which follows the profile's privacy rules (the
    friends list doesn't apply all of them). For a friend, the live friends socket says when to
    ask, with a slow check behind it; everyone else asks every 30 s while the tab is visible. */
@@ -275,7 +302,7 @@ const STATUS_TICK_MS = 30000, STATUS_FRIEND_MS = 300000, STATUS_HUNG_MS = 30000,
 let statusWatchStop = null;
 // the socket's hello and /friends order their keys differently
 const presenceSig = p => JSON.stringify(p || null, (k, v) => v && typeof v === "object" ? Object.fromEntries(Object.entries(v).sort()) : v);
-function watchProfileStatus(root, p) {
+function watchProfileStatus(root, p, onShow) {
   if (statusWatchStop) statusWatchStop();
   const el = $(".pinfo .hero-status", root);
   if (!el || !p.presence) return;
@@ -302,6 +329,7 @@ function watchProfileStatus(root, p) {
     // a slow icon must not hold the words back; a later redraw picks it up
     if (next) await Promise.race([loadIcons([next.game_id]), new Promise(done => setTimeout(done, STATUS_ICON_MS))]);
     if (stopped || n !== seq || next !== pres) return;
+    if (onShow) onShow(next);
     const s = next ? heroStatus(next) : null;
     if (s && s.html === shown) return;
     // the line never gets shorter while the page is open, so nothing below it jumps up
@@ -713,6 +741,8 @@ function renderRetroNav(u, page) {
   }).join("");
 }
 /* retro:end */
+/* A click outside closes the account menu. One listener, however often the header is redrawn. */
+document.addEventListener("click", () => $$(".who-menu.open").forEach(m => m.classList.remove("open")));
 function fillHeaderRight(right, u, page) {
   if (u) {
     right.innerHTML = `<form class="find" role="search"><input class="search" type="search" name="q" placeholder="Find a player" aria-label="Find a player" autocomplete="off"></form>
@@ -720,7 +750,6 @@ function fillHeaderRight(right, u, page) {
       <div class="menu" role="menu"><a href="/u/${encodeURIComponent(u.handle)}">Profile</a><a href="/friends">Friends</a><a href="/settings">Settings</a><a href="/faq">FAQ</a>${u.staff_role ? '<a href="/admin">Admin</a>' : ""}<hr><button type="button" data-logout>Log out</button></div></div>`;
     const wm = $(".who-menu", right);
     $("button", wm).addEventListener("click", e => { e.stopPropagation(); if (wm.classList.toggle("open")) growFrom($(".menu", wm), e.currentTarget); });
-    document.addEventListener("click", () => wm.classList.remove("open"));
     $("[data-logout]", right).addEventListener("click", logout);
     $(".find", right).addEventListener("submit", e => {
       e.preventDefault(); const q = e.target.q.value.trim().replace(/^@/, "");
@@ -3133,9 +3162,10 @@ pages.profile = async () => {
   daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played <b>${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)}</b></span><span class="t num">${durShort(g.secs)}</span>` })));
   items.sort((x, y) => y.at - x.at);
   const actCap = () => overviewMobile() ? 4 : 6;
+  let shownPres = pres; // follows the header's status line, so a redraw doesn't bring back the load-time game
   const activityRows = cap => {
-    let html = live ? `<div class="day ma-day">Now</div><div class="ai ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing <b>a game</b>" : `Playing <b>${gameLink(pres.game_id, pres.game_name)}</b>`}</span>${pres.session_started_at ? `<span class="t num">${since(pres.session_started_at)}</span>` : ""}</div>` : "";
-    let lastDay = "", shown = live ? 1 : 0;
+    let html = nowRowHtml(shownPres, false);
+    let lastDay = "", shown = html ? 1 : 0;
     items.forEach(it => {
       if (cap != null && shown >= cap) return;
       const lbl = dayLabel(it.at);
@@ -3146,9 +3176,8 @@ pages.profile = async () => {
     return html;
   };
   const actEmpty = `<span class="empty">${p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared."}</span>`;
-  const actAll = activityRows(null);
-  const miniCard = () => sec("Recent activity", `<div class="act mact">${activityRows(actCap()) || actEmpty}</div>`, (live ? 1 : 0) + items.length > actCap() ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
-  const actFull = sec("Recent activity", `<div class="act mact">${actAll || actEmpty}</div>`, "", "activity");
+  const miniCard = () => sec("Recent activity", `<div class="act mact">${activityRows(actCap()) || actEmpty}</div>`, (nowRowHtml(shownPres, false) ? 1 : 0) + items.length > actCap() ? `<a href="/u/${encodeURIComponent(p.handle)}/activity">See more →</a>` : "", "activity");
+  const activityPane = () => sec("Recent activity", `<div class="act mact">${activityRows(null) || actEmpty}</div>`, "", "activity");
 
   const friendLine = f => {
     const name = f.display_name || f.handle;
@@ -3225,8 +3254,8 @@ pages.profile = async () => {
     daysM.forEach(d => d.games.forEach(g => items.push({ at: g.at, html: `${iconLink(g.id, g.name)}<span>Played ${isUnlisted(g.id) ? "a game" : gameLink(g.id, g.name)} for ${dur(g.secs)}</span>` })));
     items.sort((x, y) => y.at - x.at);
     const ACT_CAP = 12;
-    let act = live ? `<div class="ma-day">Now</div><div class="ma-row">${iconLink(pres.game_id, pres.game_name)}<span>${isUnlisted(pres.game_id) ? "Playing a game now" : `Playing ${gameLink(pres.game_id, pres.game_name)} now`}${pres.session_started_at ? ` <span class="ma-tm">for ${since(pres.session_started_at)}</span>` : ""}</span></div>` : "";
-    let lastDay = "", shown = live ? 1 : 0, extraAct = 0;
+    let act = nowRowHtml(shownPres, true);
+    let lastDay = "", shown = act ? 1 : 0, extraAct = 0;
     items.forEach(it => {
       const lbl = dayLabel(it.at);
       const hide = shown >= ACT_CAP;
@@ -3278,7 +3307,7 @@ pages.profile = async () => {
     });
   };
 /* retro:end */
-  const liveLower = () => `<main class="wrap pbody" data-ptabs>
+  const liveLower = (actFull = activityPane()) => `<main class="wrap pbody" data-ptabs>
     <div class="col-main" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${mostPlayedCard()}${weekCard}${wowc}${ach}</div>
     <aside class="col-side" data-pane="overview"${pane !== "overview" ? " hidden" : ""}>${details}${gprefCard}${miniCard()}${friendsCard()}</aside>
     <div class="col-main" data-pane="games"${pane !== "games" ? " hidden" : ""}>${games}</div>
@@ -3358,7 +3387,8 @@ pages.profile = async () => {
   drawLower();
   intro(root, "profile:" + p.handle.toLowerCase(), ".pstats > div:not(:last-child) > b");
   syncPulse(root);
-  watchProfileStatus(root, p);
+  const noActivity = p.history_visible ? "Nothing in the last few days." : "Activity is visible to friends when shared.";
+  watchProfileStatus(root, p, next => { shownPres = next; syncNowRows(root, next, noActivity); });
   wireConnIcons(root);
   wireProfileMenu(root);
   const onTab = $(".stabs a.on", root);
